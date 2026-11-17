@@ -7,11 +7,18 @@ trailing stops, multi-target booking, and emergency liquidation controls.
 from typing import List, Dict, Optional, Tuple, Any
 from datetime import datetime, timezone
 from pathlib import Path
+import json
+import logging
 import uuid
 
 from app.core.config import settings
 from app.paper_trading.risk_manager import RiskManager
 from app.paper_trading.trade_history import TradeHistoryStore
+logger = logging.getLogger(__name__)
+
+OPEN_POSITIONS_FILE = "open_positions.json"   # kept next to the trade history file
+
+
 from app.schemas.trading import (
     PaperAccountSummary,
     PaperPositionSchema,
@@ -48,6 +55,52 @@ class PaperTradingEngine:
         self.trade_history: List[Dict] = []
         self.audit_log: List[Dict] = []
         self.trade_counter = 0
+
+        # Open (carry-forward) positions survive restarts too, with the cash balance they imply
+        self.open_path: Optional[Path] = (Path(history_path).parent / OPEN_POSITIONS_FILE) if history_path else None
+        self._load_open_positions()
+
+    # ---------- carry-forward persistence ----------
+    def _load_open_positions(self) -> None:
+        if not self.open_path or not self.open_path.exists():
+            return
+        try:
+            data = json.loads(self.open_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            logger.warning("Could not read %s; starting with no open positions", self.open_path)
+            return
+        for pos in data.get("positions", []):
+            if pos.get("status") != "OPEN":
+                continue
+            for key in ("opened_at",):
+                if isinstance(pos.get(key), str):
+                    pos[key] = datetime.fromisoformat(pos[key])
+            self.positions[pos["id"]] = pos
+            self.risk_manager.register_position_opened(pos["symbol"])
+        if "current_balance" in data:
+            self.current_balance = float(data["current_balance"])
+        if self.positions:
+            logger.info("Carried forward %d open paper position(s)", len(self.positions))
+
+    def save_open_positions(self) -> None:
+        if not self.open_path:
+            return
+        open_pos = [p for p in self.positions.values() if p["status"] == "OPEN"]
+        payload = {"current_balance": self.current_balance, "positions": open_pos}
+        tmp = self.open_path.with_suffix(".tmp")
+        try:
+            self.open_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(payload, default=lambda v: _iso(v) if isinstance(v, datetime) else str(v)),
+                           encoding="utf-8")
+            tmp.replace(self.open_path)
+        except OSError:
+            logger.exception("Could not save open positions to %s", self.open_path)
+
+    def set_position_fields(self, position_id: str, **fields) -> None:
+        pos = self.positions.get(position_id)
+        if pos:
+            pos.update(fields)
+            self.save_open_positions()
 
     def calculate_charges(
         self,
@@ -188,6 +241,7 @@ class PaperTradingEngine:
         }
 
         self.risk_manager.register_position_opened(symbol)
+        self.save_open_positions()
         return True, "Simulated order filled successfully.", position_id
 
     def update_price_tick(self, symbol: str, current_price: float, high: float, low: float) -> None:
@@ -229,6 +283,7 @@ class PaperTradingEngine:
                     self._book_partial(pid, pos["target_1"], partial_qty, "TARGET_1")
                     # Trail SL to entry
                     pos["stop_loss"] = pos["entry_price"]
+                    self.save_open_positions()
                     if pos["status"] != "OPEN":
                         continue  # whole position booked (e.g. a single option lot)
 
@@ -307,6 +362,7 @@ class PaperTradingEngine:
             "exit_reason": reason,
             "executed_at": datetime.now(timezone.utc),
         })
+        self.save_open_positions()
 
     def _close_position(self, position_id: str, exit_price: float, exit_reason: str) -> None:
         pos = self.positions.get(position_id)
@@ -344,6 +400,7 @@ class PaperTradingEngine:
 
         self.risk_manager.register_position_closed(pos["symbol"], net_pnl, self.get_current_equity())
         self._record_closed_trade(pos)
+        self.save_open_positions()
 
     def _record_closed_trade(self, pos: Dict) -> None:
         """One history row per finished trade: entry, average exit, invested, net P&L."""

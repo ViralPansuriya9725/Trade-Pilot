@@ -55,3 +55,72 @@ def test_no_history_file_when_no_path():
     _open(eng)
     eng.close_all_positions()
     assert len(eng.closed_trades) == 1 and eng.history.path is None
+
+
+def test_open_positions_carry_forward_across_restart(tmp_path):
+    from app.paper_trading.engine import PaperTradingEngine
+    hist = tmp_path / "trade_history.jsonl"
+    eng = PaperTradingEngine(initial_capital=1_000_000.0, history_path=hist)
+    ok, msg, pid = eng.execute_signal_entry(
+        symbol="RELIANCE 24NOV 1370 CE", side="BUY", price=20.0, stop_loss=18.0,
+        target_1=24.0, target_2=24.0, target_3=24.0, lot_size=500, is_option=True,
+        book_full_at_target=True, capital_per_trade=50_000.0, instrument_key="NSE_FO|X",
+    )
+    assert ok, msg
+    eng.set_position_fields(pid, expiry="2026-11-24")
+    balance = eng.current_balance
+
+    # "restart": a new engine on the same files picks the position up with the same cash
+    eng2 = PaperTradingEngine(initial_capital=1_000_000.0, history_path=hist)
+    pos = eng2.positions[pid]
+    assert pos["status"] == "OPEN" and pos["quantity"] == 2000 and pos["expiry"] == "2026-11-24"
+    assert eng2.current_balance == balance
+    # duplicate guard still knows about it
+    ok_dup, _, _ = eng2.execute_signal_entry(
+        symbol="RELIANCE 24NOV 1370 CE", side="BUY", price=20.0, stop_loss=18.0,
+        target_1=24.0, target_2=24.0, target_3=24.0, lot_size=500, is_option=True,
+        capital_per_trade=50_000.0,
+    )
+    assert not ok_dup
+
+    eng2.update_price_tick("RELIANCE 24NOV 1370 CE", 24.5, 24.5, 24.5)   # target next day
+    assert pos["status"] == "CLOSED"
+    eng3 = PaperTradingEngine(initial_capital=1_000_000.0, history_path=hist)
+    assert not eng3.positions and len(eng3.closed_trades) == 1
+    assert round(eng3.current_balance, 2) == round(eng2.current_balance, 2)
+
+
+def test_eod_keeps_carry_forward_and_closes_only_expiring(monkeypatch):
+    import asyncio
+    from datetime import datetime
+    import pytz
+    import app.main as m
+    from app.core.config import settings
+
+    IST = pytz.timezone("Asia/Kolkata")
+    monkeypatch.setattr(settings, "CARRY_FORWARD", True)
+    eng = m.paper_engine
+    eng.positions.clear(); eng.risk_manager._active_symbols.clear()
+    eng.current_balance = 1_000_000.0
+    monkeypatch.setattr(eng, "open_path", None)
+    monkeypatch.setattr(eng.history, "path", None)
+    ids = {}
+    for name, exp in (("A 24NOV 100 CE", "2026-11-24"), ("B 17NOV 100 CE", "2026-11-17"), ("C 10NOV 100 CE", "2026-11-10")):
+        ok, msg, pid = eng.execute_signal_entry(
+            symbol=name, side="BUY", price=10.0, stop_loss=9.0, target_1=12.0, target_2=12.0,
+            target_3=12.0, lot_size=100, is_option=True, book_full_at_target=True, capital_per_trade=50_000.0,
+        )
+        assert ok, msg
+        eng.set_position_fields(pid, expiry=exp)
+        ids[name[0]] = pid
+
+    class NoQuotes:
+        async def get_ltp_by_key(self, _k):
+            return None
+
+    asyncio.run(m._manage_option_positions(NoQuotes(), IST.localize(datetime(2026, 11, 17, 10, 0))))
+    assert eng.positions[ids["C"]]["status"] == "CLOSED"            # already expired
+    assert eng.positions[ids["B"]]["status"] == "OPEN"
+    asyncio.run(m._manage_option_positions(NoQuotes(), IST.localize(datetime(2026, 11, 17, 15, 16))))
+    assert eng.positions[ids["B"]]["status"] == "CLOSED"            # expires today -> squared off
+    assert eng.positions[ids["A"]]["status"] == "OPEN"              # carried forward overnight

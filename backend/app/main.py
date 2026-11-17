@@ -133,6 +133,7 @@ async def _enter_options(provider, underlying: str, option_type: str, strategy: 
                     opt["moneyness"], premium, msg)
         if ok:
             opened += 1
+            paper_engine.set_position_fields(pos_id, expiry=opt.get("expiry"))
             pos = paper_engine.positions.get(pos_id, {})
             await ws_hub.broadcast_channel("paper_trades", {
                 "action": "ORDER_FILLED", "symbol": opt["name"], "side": "BUY", "price": premium,
@@ -196,11 +197,22 @@ async def _manage_option_positions(provider, now_ist: datetime) -> None:
         ltp = await get_ltp(pos["instrument_key"])
         if ltp:
             paper_engine.update_price_tick(pos["symbol"], ltp, ltp, ltp)
+    today = now_ist.date().isoformat()
+    # An option past its expiry (e.g. TradePilot was off on expiry day) is closed straight away
+    expired = paper_engine.close_positions_where(
+        lambda p: p.get("is_option") and p.get("expiry") and p["expiry"] < today, "EXPIRED")
+    if expired:
+        logger.info("Closed %d option position(s) past expiry", expired)
     if now_ist.time() >= _hhmm(settings.OPTION_EOD_EXIT):
-        closed = paper_engine.close_positions_where(
-            lambda p: p.get("is_option") or p.get("strategy") in BREAKOUT_STRATEGIES, "EOD_CLOSE")
+        if settings.CARRY_FORWARD:
+            # Carry forward: hold overnight; only options expiring today are squared off
+            closed = paper_engine.close_positions_where(
+                lambda p: p.get("is_option") and (not p.get("expiry") or p["expiry"] <= today), "EXPIRY_CLOSE")
+        else:
+            closed = paper_engine.close_positions_where(
+                lambda p: p.get("is_option") or p.get("strategy") in BREAKOUT_STRATEGIES, "EOD_CLOSE")
         if closed:
-            logger.info("EOD square-off: closed %d intraday position(s)", closed)
+            logger.info("EOD square-off: closed %d position(s)", closed)
 
 
 async def live_broadcast_worker():
