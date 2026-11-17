@@ -78,6 +78,7 @@ class PaperTradingEngine:
         is_option: bool = False,
         strategy: str = "SWIFTTREND",
         instrument_key: Optional[str] = None,
+        risk_fraction: float = 1.0,
     ) -> Tuple[bool, Optional[str], Optional[str]]:
         """
         Calculates position size using risk budget and executes simulated order.
@@ -89,7 +90,7 @@ class PaperTradingEngine:
             return False, "Risk per unit must be greater than zero.", None
 
         # Risk budget: 1% of total equity
-        risk_budget = equity * (settings.MAX_RISK_PER_TRADE_PCT / 100.0)
+        risk_budget = equity * (settings.MAX_RISK_PER_TRADE_PCT / 100.0) * max(0.0, min(1.0, risk_fraction))
         lot_size = max(1, int(lot_size))
         if lot_size > 1:
             lots = int(risk_budget / (risk_per_unit * lot_size))

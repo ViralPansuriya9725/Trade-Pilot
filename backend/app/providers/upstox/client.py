@@ -337,8 +337,12 @@ class UpstoxProvider(MarketDataProvider):
 
     # ------------------------------------------------------------------ stock options (paper trades)
     async def get_atm_option(self, symbol: str, option_type: str = "CE") -> Optional[Dict[str, Any]]:
+        return await self.get_option(symbol, option_type, otm_steps=0)
+
+    async def get_option(self, symbol: str, option_type: str = "CE", otm_steps: int = 0) -> Optional[Dict[str, Any]]:
         """
-        Nearest-expiry ATM option of a stock: instrument key, strike, expiry, premium and lot size.
+        Nearest-expiry option: ATM when otm_steps=0, else that many strikes out of the money
+        (higher strikes for CE, lower for PE). Returns key, strike, expiry, premium and lot size.
         On expiry day the next expiry is used (an expiring option is not bought).
         """
         instruments = await self.instruments.sync_instruments()
@@ -357,7 +361,12 @@ class UpstoxProvider(MarketDataProvider):
         spot = float(rows[0].get("underlying_spot_price") or 0.0)
         if not spot:
             return None
-        row = min(rows, key=lambda r: abs(float(r.get("strike_price") or 0.0) - spot))
+        rows = sorted(rows, key=lambda r: float(r.get("strike_price") or 0.0))
+        atm_idx = min(range(len(rows)), key=lambda i: abs(float(rows[i].get("strike_price") or 0.0) - spot))
+        idx = atm_idx + otm_steps if option_type == "CE" else atm_idx - otm_steps
+        if not 0 <= idx < len(rows):
+            return None
+        row = rows[idx]
         leg = row.get("call_options" if option_type == "CE" else "put_options") or {}
         key = leg.get("instrument_key")
         premium = float((leg.get("market_data") or {}).get("ltp") or 0.0)
@@ -377,6 +386,7 @@ class UpstoxProvider(MarketDataProvider):
             "premium": premium,
             "lot_size": inst.lot_size,
             "spot": spot,
+            "moneyness": "ATM" if otm_steps == 0 else f"OTM{otm_steps}",
         }
 
     async def get_ltp_by_key(self, instrument_key: str) -> Optional[float]:

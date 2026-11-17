@@ -69,19 +69,35 @@ class Settings(BaseSettings):
     SEBI_CHARGES_PCT: float = 0.0001
     STAMP_DUTY_BUY_PCT: float = 0.003
 
-    # Previous-Day-High breakout -> buy the stock's ATM option (paper trades only)
+    # Auto paper trades go into options only (no shares). Each signal buys these strikes,
+    # splitting the per-trade risk budget equally: ATM = at the money, OTM1 = one strike out.
+    OPTIONS_ONLY: bool = True
+    OPTION_STRIKES: str = "ATM,OTM1"
+    OPTION_SL_PCT: float = 30.0             # stop loss: premium falls this % below entry
+    OPTION_EOD_EXIT: str = "15:15"          # square off all option positions at this IST time
+
+    # Previous-Day-High breakout: buys calls (and puts on a previous-day-low break if enabled)
     PDH_BREAKOUT_ENABLED: bool = True
-    PDH_TRADE_PDL_BREAKDOWN: bool = False   # also buy ATM PE when price breaks the previous day LOW
-    PDH_OPTION_SL_PCT: float = 30.0         # stop loss: premium falls this % below entry
-    PDH_BUY_STOCK: bool = True              # also paper-buy the shares on the breakout
-    PDH_STOCK_SL_PCT: float = 0.5           # share stop: this % below the previous day high
+    PDH_TRADE_PDL_BREAKDOWN: bool = False
     PDH_ENTRY_CUTOFF: str = "15:00"         # no new breakout entries after this IST time
-    PDH_EOD_EXIT: str = "15:15"             # square off breakout option positions at this IST time
+    PDH_BUY_STOCK: bool = False             # shares too (ignored while OPTIONS_ONLY=true)
+    PDH_STOCK_SL_PCT: float = 0.5
 
     # SwiftTrend Parameters
     SWIFTTREND_PERIOD: int = 100
     SWIFTTREND_BAND_MULTIPLIER: float = 2.5
     SWIFTTREND_TOLERANCE_MULTIPLIER: float = 2.5
+
+    @property
+    def option_strike_steps(self) -> list:
+        """OPTION_STRIKES as OTM step counts, e.g. "ATM,OTM1" -> [0, 1]."""
+        steps = []
+        for part in self.OPTION_STRIKES.replace(" ", "").upper().split(","):
+            if part == "ATM":
+                steps.append(0)
+            elif part.startswith("OTM") and part[3:].isdigit():
+                steps.append(int(part[3:]))
+        return sorted(set(steps)) or [0]
 
     def _read_app_env(self) -> dict:
         values: dict = {}

@@ -89,39 +89,55 @@ async def _refresh_pdh_levels(provider, instruments, today) -> None:
             logger.exception("PDH level load failed for %s", inst.symbol)
 
 
+async def _enter_options(provider, underlying: str, option_type: str, strategy: str, context: dict) -> int:
+    """
+    Paper-buy the configured strikes (e.g. ATM + OTM1) of `underlying`, nearest expiry.
+    The per-trade risk budget is split equally across the strikes. Returns positions opened.
+    """
+    get_option = getattr(provider, "get_option", None)
+    if get_option is None:
+        return 0  # demo provider: no real option chain to trade
+    steps = settings.option_strike_steps
+    opened = 0
+    for otm in steps:
+        opt = await get_option(underlying, option_type, otm_steps=otm)
+        if not opt:
+            logger.info("%s %s: no tradable %s %s found", strategy, underlying,
+                        "ATM" if otm == 0 else f"OTM{otm}", option_type)
+            continue
+        premium = opt["premium"]
+        sl = round(premium * (1 - settings.OPTION_SL_PCT / 100.0), 2)
+        risk = premium - sl
+        t1, t2, t3 = (round(premium + n * risk, 2) for n in (1, 2, 3))
+        ok, msg, pos_id = paper_engine.execute_signal_entry(
+            symbol=opt["name"], side="BUY", price=premium, stop_loss=sl,
+            target_1=t1, target_2=t2, target_3=t3,
+            lot_size=opt["lot_size"], is_option=True, strategy=strategy,
+            instrument_key=opt["instrument_key"], risk_fraction=1.0 / len(steps),
+        )
+        logger.info("%s %s -> paper BUY %s (%s) @ %.2f: %s", strategy, underlying, opt["name"],
+                    opt["moneyness"], premium, msg)
+        if ok:
+            opened += 1
+            pos = paper_engine.positions.get(pos_id, {})
+            await ws_hub.broadcast_channel("paper_trades", {
+                "action": "ORDER_FILLED", "symbol": opt["name"], "side": "BUY", "price": premium,
+                "quantity": pos.get("quantity"), "position_id": pos_id, "stop_loss": sl, "target_1": t1,
+                "strategy": strategy, "moneyness": opt["moneyness"], **context,
+            })
+    return opened
+
+
 async def _enter_breakout_option(provider, symbol: str, event: str, spot: float) -> None:
-    option_type = "CE" if event == "PDH_BREAKOUT" else "PE"
-    get_atm = getattr(provider, "get_atm_option", None)
-    if get_atm is None:
-        return  # demo provider: no real option chain to trade
-    opt = await get_atm(symbol, option_type)
     lv = pdh_detector.levels(symbol)
     level = lv.prev_high if event == "PDH_BREAKOUT" else lv.prev_low
-    if not opt:
-        logger.info("%s %s @ %.2f (level %.2f): no tradable ATM %s found", event, symbol, spot, level, option_type)
-        return
-    premium = opt["premium"]
-    sl = round(premium * (1 - settings.PDH_OPTION_SL_PCT / 100.0), 2)
-    risk = premium - sl
-    t1, t2, t3 = (round(premium + n * risk, 2) for n in (1, 2, 3))
-    ok, msg, pos_id = paper_engine.execute_signal_entry(
-        symbol=opt["name"], side="BUY", price=premium, stop_loss=sl,
-        target_1=t1, target_2=t2, target_3=t3,
-        lot_size=opt["lot_size"], is_option=True, strategy=event, instrument_key=opt["instrument_key"],
-    )
-    logger.info("%s %s @ %.2f broke %.2f -> paper BUY %s @ %.2f: %s", event, symbol, spot, level,
-                opt["name"], premium, msg)
+    option_type = "CE" if event == "PDH_BREAKOUT" else "PE"
+    logger.info("%s %s @ %.2f crossed previous-day level %.2f", event, symbol, spot, level)
     await ws_hub.broadcast_channel("signals", {
-        "symbol": symbol, "timeframe": "LIVE", "signal": "BUY", "strategy": event,
-        "price": spot, "level": level, "option": opt["name"], "premium": premium,
+        "symbol": symbol, "timeframe": "LIVE", "signal": "BUY" if option_type == "CE" else "SELL",
+        "strategy": event, "price": spot, "level": level,
     })
-    if ok:
-        pos = paper_engine.positions.get(pos_id, {})
-        await ws_hub.broadcast_channel("paper_trades", {
-            "action": "ORDER_FILLED", "symbol": opt["name"], "side": "BUY", "price": premium,
-            "quantity": pos.get("quantity"), "position_id": pos_id, "stop_loss": sl, "target_1": t1,
-            "strategy": event,
-        })
+    await _enter_options(provider, symbol, option_type, event, {"underlying": symbol, "level": level})
 
 
 BREAKOUT_STRATEGIES = ("PDH_BREAKOUT", "PDL_BREAKDOWN", "PDH_BREAKOUT_STOCK", "PDL_BREAKDOWN_STOCK")
@@ -164,11 +180,11 @@ async def _manage_option_positions(provider, now_ist: datetime) -> None:
         ltp = await get_ltp(pos["instrument_key"])
         if ltp:
             paper_engine.update_price_tick(pos["symbol"], ltp, ltp, ltp)
-    if now_ist.time() >= _hhmm(settings.PDH_EOD_EXIT):
+    if now_ist.time() >= _hhmm(settings.OPTION_EOD_EXIT):
         closed = paper_engine.close_positions_where(
-            lambda p: p.get("strategy") in BREAKOUT_STRATEGIES, "EOD_CLOSE")
+            lambda p: p.get("is_option") or p.get("strategy") in BREAKOUT_STRATEGIES, "EOD_CLOSE")
         if closed:
-            logger.info("EOD square-off: closed %d breakout position(s)", closed)
+            logger.info("EOD square-off: closed %d intraday position(s)", closed)
 
 
 async def live_broadcast_worker():
@@ -197,7 +213,7 @@ async def live_broadcast_worker():
                     event = pdh_detector.check(sym, q.ltp, now_ist)
                     if event:
                         await _enter_breakout_option(provider, sym, event, q.ltp)
-                        if settings.PDH_BUY_STOCK:
+                        if settings.PDH_BUY_STOCK and not settings.OPTIONS_ONLY:
                             await _enter_breakout_stock(sym, event, q.ltp)
             await _manage_option_positions(provider, now_ist)
 
@@ -244,7 +260,12 @@ async def live_broadcast_worker():
 
                 signal_type = "BUY" if st_res.is_uptrend else "SELL"
 
-                if settings.ENABLE_AUTO_PAPER_TRADING and paper_engine.risk_manager.is_trading_allowed:
+                if (settings.ENABLE_AUTO_PAPER_TRADING and settings.OPTIONS_ONLY
+                        and paper_engine.risk_manager.is_trading_allowed):
+                    # BUY flip -> buy calls, SELL flip -> buy puts (ATM/OTM per OPTION_STRIKES)
+                    await _enter_options(provider, sym, "CE" if st_res.is_uptrend else "PE", "SWIFTTREND",
+                                         {"underlying": sym, "timeframe": SIGNAL_TIMEFRAME})
+                elif settings.ENABLE_AUTO_PAPER_TRADING and paper_engine.risk_manager.is_trading_allowed:
                     sl = st_res.margin_line if st_res.margin_line else (q.ltp * 0.99 if st_res.is_uptrend else q.ltp * 1.01)
                     risk = abs(q.ltp - sl)
                     t1 = q.ltp + risk if st_res.is_uptrend else q.ltp - risk
