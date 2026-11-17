@@ -73,6 +73,8 @@ class Settings(BaseSettings):
     # splitting the per-trade risk budget equally: ATM = at the money, OTM1 = one strike out.
     OPTIONS_ONLY: bool = True
     OPTION_STRIKES: str = "ATM,OTM1"
+    OPTION_STRIKES_CE: Optional[str] = "ATM"        # calls: ATM only (blank -> OPTION_STRIKES)
+    OPTION_STRIKES_PE: Optional[str] = None         # puts: blank -> OPTION_STRIKES (ATM + OTM1)
     OPTION_SL_PCT: float = 30.0             # stop loss: premium falls this % below entry
     OPTION_EOD_EXIT: str = "15:15"          # square off all option positions at this IST time
     ENTRY_START: str = "09:15"              # no automatic entries before this IST time
@@ -92,8 +94,13 @@ class Settings(BaseSettings):
     @property
     def option_strike_steps(self) -> list:
         """OPTION_STRIKES as OTM step counts, e.g. "ATM,OTM1" -> [0, 1]."""
+        return self.strike_steps_for(None)
+
+    def strike_steps_for(self, option_type: Optional[str]) -> list:
+        """Strikes to buy for "CE"/"PE": OPTION_STRIKES_CE/_PE if set, else OPTION_STRIKES."""
+        spec = {"CE": self.OPTION_STRIKES_CE, "PE": self.OPTION_STRIKES_PE}.get(option_type or "") or self.OPTION_STRIKES
         steps = []
-        for part in self.OPTION_STRIKES.replace(" ", "").upper().split(","):
+        for part in spec.replace(" ", "").upper().split(","):
             if part == "ATM":
                 steps.append(0)
             elif part.startswith("OTM") and part[3:].isdigit():

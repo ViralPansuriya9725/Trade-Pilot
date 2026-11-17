@@ -108,7 +108,7 @@ async def _enter_options(provider, underlying: str, option_type: str, strategy: 
         logger.info("%s %s %s signal at %s ignored: outside entry window %s-%s", strategy, underlying,
                     option_type, now_ist.strftime("%H:%M"), settings.ENTRY_START, settings.ENTRY_CUTOFF)
         return 0
-    steps = settings.option_strike_steps
+    steps = settings.strike_steps_for(option_type)
     opened = 0
     for otm in steps:
         opt = await get_option(underlying, option_type, otm_steps=otm)

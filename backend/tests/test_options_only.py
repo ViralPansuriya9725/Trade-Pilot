@@ -72,12 +72,9 @@ def test_signal_buys_atm_and_otm_with_risk_split_and_no_shares(monkeypatch):
 
     m.paper_engine.positions.clear()
     m.paper_engine.risk_manager._active_symbols.clear()
-    old = settings.OPTION_STRIKES
-    settings.OPTION_STRIKES = "ATM,OTM1"
-    try:
-        opened = asyncio.run(m._enter_options(_provider(), "RELIANCE", "CE", "PDH_BREAKOUT", {}))
-    finally:
-        settings.OPTION_STRIKES = old
+    monkeypatch.setattr(settings, "OPTION_STRIKES", "ATM,OTM1")
+    monkeypatch.setattr(settings, "OPTION_STRIKES_CE", None)   # this test checks the 2-strike split
+    opened = asyncio.run(m._enter_options(_provider(), "RELIANCE", "CE", "PDH_BREAKOUT", {}))
     assert opened == 2
     legs = sorted(m.paper_engine.positions.values(), key=lambda p: p["symbol"])
     assert [p["symbol"] for p in legs] == ["RELIANCE 23NOV 1370 CE", "RELIANCE 23NOV 1380 CE"]
@@ -136,3 +133,26 @@ def test_no_option_entries_outside_the_entry_window(monkeypatch):
     monkeypatch.setattr(m, "datetime", OpenClock)
     assert m.entry_window_open(OpenClock.now()) is True
     assert m.entry_window_open(LateClock.now()) is False
+
+
+def test_calls_atm_only_puts_atm_and_otm(monkeypatch):
+    import app.main as m
+
+    monkeypatch.setattr(m, "entry_window_open", lambda _now: True)
+    monkeypatch.setattr(settings, "OPTION_STRIKES", "ATM,OTM1")
+    monkeypatch.setattr(settings, "OPTION_STRIKES_CE", "ATM")
+    monkeypatch.setattr(settings, "OPTION_STRIKES_PE", "ATM,OTM1")
+    assert settings.strike_steps_for("CE") == [0]
+    assert settings.strike_steps_for("PE") == [0, 1]
+
+    m.paper_engine.positions.clear()
+    m.paper_engine.risk_manager._active_symbols.clear()
+    assert asyncio.run(m._enter_options(_provider(), "RELIANCE", "CE", "PDH_BREAKOUT", {})) == 1
+    calls = list(m.paper_engine.positions.values())
+    assert [p["symbol"] for p in calls] == ["RELIANCE 23NOV 1370 CE"]
+    # the single ATM call gets the whole 1% budget: 6/unit risk x 500 = 3,000/lot -> 3 lots
+    assert calls[0]["quantity"] == 1500
+
+    m.paper_engine.positions.clear()
+    m.paper_engine.risk_manager._active_symbols.clear()
+    assert asyncio.run(m._enter_options(_provider(), "RELIANCE", "PE", "SWIFTTREND", {})) == 2
