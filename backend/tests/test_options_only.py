@@ -165,3 +165,10 @@ def test_calls_atm_only_puts_atm_and_otm(monkeypatch):
     m.paper_engine.positions.clear()
     m.paper_engine.risk_manager._active_symbols.clear()
     assert asyncio.run(m._enter_options(_provider(), "RELIANCE", "PE", "SWIFTTREND", {})) == 2
+
+
+def test_swifttrend_does_not_trade_by_default():
+    from app.core.config import Settings
+
+    assert Settings(_env_file=None).SWIFTTREND_AUTO_TRADE is False
+    assert settings.PDH_BREAKOUT_ENABLED is True

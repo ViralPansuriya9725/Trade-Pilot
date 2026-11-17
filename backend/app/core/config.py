@@ -58,6 +58,7 @@ class Settings(BaseSettings):
     MAX_CONCURRENT_POSITIONS: int = 5
     MAX_DAILY_LOSS_PCT: float = 3.0  # 3% daily circuit breaker
     ENABLE_AUTO_PAPER_TRADING: bool = True
+    SWIFTTREND_AUTO_TRADE: bool = False  # SwiftTrend flips only show as signals; they don't open trades
     CONSERVATIVE_SLIPPAGE_BPS: float = 5.0  # 5 bps slippage
 
     # Statutory Charges (Indian Equity/F&O Defaults)

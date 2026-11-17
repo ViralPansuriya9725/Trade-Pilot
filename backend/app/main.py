@@ -273,7 +273,9 @@ async def live_broadcast_worker():
 
                 signal_type = "BUY" if st_res.is_uptrend else "SELL"
 
-                if (settings.ENABLE_AUTO_PAPER_TRADING and settings.OPTIONS_ONLY
+                if not settings.SWIFTTREND_AUTO_TRADE:
+                    pass  # SwiftTrend is display-only: the signal below is broadcast, no trade
+                elif (settings.ENABLE_AUTO_PAPER_TRADING and settings.OPTIONS_ONLY
                         and paper_engine.risk_manager.is_trading_allowed):
                     # BUY flip -> buy calls, SELL flip -> buy puts (ATM/OTM per OPTION_STRIKES)
                     await _enter_options(provider, sym, "CE" if st_res.is_uptrend else "PE", "SWIFTTREND",
