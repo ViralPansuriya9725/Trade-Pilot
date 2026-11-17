@@ -139,6 +139,7 @@ export interface PaperAccountSummary {
   available_balance: number;
   used_margin: number;
   total_invested: number;
+  capital_per_trade?: number;
   current_value: number;
   unrealized_pnl: number;
   realized_pnl: number;

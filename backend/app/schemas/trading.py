@@ -14,6 +14,7 @@ class PaperAccountSummary(BaseModel):
     used_margin: float
     total_invested: float = 0.0     # entry value of open positions (options: premium x qty)
     current_value: float = 0.0      # what those open positions are worth now
+    capital_per_trade: float = 0.0  # fixed ₹ per option buy (0 = sized by 1% risk)
     unrealized_pnl: float
     realized_pnl: float
     total_charges_paid: float

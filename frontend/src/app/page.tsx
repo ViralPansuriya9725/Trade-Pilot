@@ -751,7 +751,7 @@ export default function TradePilotDashboard() {
         {activeTab === "overview" && (
           <div className="space-y-4 max-w-7xl mx-auto">
             {/* Top Metrics Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
               <div className="bg-surface border border-surfaceBorder rounded-lg p-3.5">
                 <div className="text-xs text-mutedText font-mono uppercase">Virtual Capital</div>
                 <div className="text-xl font-bold text-white mt-1 tabular-nums">
@@ -761,6 +761,26 @@ export default function TradePilotDashboard() {
                   <span>Free cash: ₹{paperAcct?.available_balance?.toLocaleString("en-IN", { maximumFractionDigits: 0 }) ?? "0"}</span>
                   <span className="text-white font-semibold">
                     Invested: ₹{paperAcct?.total_invested?.toLocaleString("en-IN", { maximumFractionDigits: 0 }) ?? "0"}
+                  </span>
+                </div>
+              </div>
+
+              <div className="bg-surface border border-warning/50 rounded-lg p-3.5">
+                <div className="text-xs text-mutedText font-mono uppercase">Invested Now</div>
+                <div className="text-xl font-bold text-white mt-1 tabular-nums">
+                  ₹{(paperAcct?.total_invested ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+                </div>
+                <div className="flex items-center justify-between text-xs mt-2 text-mutedText font-mono">
+                  <span>
+                    Worth now:{" "}
+                    <span className={(paperAcct?.current_value ?? 0) >= (paperAcct?.total_invested ?? 0) ? "text-bullish" : "text-bearish"}>
+                      ₹{(paperAcct?.current_value ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+                    </span>
+                  </span>
+                  <span>
+                    {paperAcct?.capital_per_trade
+                      ? `₹${paperAcct.capital_per_trade.toLocaleString("en-IN", { maximumFractionDigits: 0 })}/trade`
+                      : "1% risk/trade"}
                   </span>
                 </div>
               </div>

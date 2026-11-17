@@ -445,6 +445,7 @@ class PaperTradingEngine:
             used_margin=round(used_margin, 2),
             total_invested=round(total_invested, 2),
             current_value=round(current_value, 2),
+            capital_per_trade=float(settings.OPTION_CAPITAL_PER_TRADE or 0),
             unrealized_pnl=round(unrealized, 2),
             realized_pnl=round(realized, 2),
             total_charges_paid=round(total_charges, 2),
