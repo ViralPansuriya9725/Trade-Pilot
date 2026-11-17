@@ -96,6 +96,7 @@ class PaperTradingEngine:
         strategy: str = "SWIFTTREND",
         instrument_key: Optional[str] = None,
         risk_fraction: float = 1.0,
+        book_full_at_target: bool = False,
     ) -> Tuple[bool, Optional[str], Optional[str]]:
         """
         Calculates position size using risk budget and executes simulated order.
@@ -166,6 +167,7 @@ class PaperTradingEngine:
             "realized_pnl": 0.0,
             "total_charges": charges["total_charges"],
             "entry_charges": charges["total_charges"],
+            "book_full_at_target": book_full_at_target,
             "status": "OPEN",
             "opened_at": datetime.now(timezone.utc),
             "lot_size": lot_size,
@@ -199,6 +201,12 @@ class PaperTradingEngine:
             # 1. Stop Loss Hit Check (Conservative first check)
             if (is_long and low <= pos["stop_loss"]) or ((not is_long) and high >= pos["stop_loss"]):
                 self._close_position(pid, pos["stop_loss"], exit_reason="STOP_LOSS")
+                continue
+
+            # 2a. Single profit-booking target: exit the whole position
+            if pos.get("book_full_at_target"):
+                if (is_long and high >= pos["target_1"]) or ((not is_long) and low <= pos["target_1"]):
+                    self._close_position(pid, pos["target_1"], exit_reason="TARGET")
                 continue
 
             # 2. Target 1 Check: Book 1/3 and move SL to breakeven

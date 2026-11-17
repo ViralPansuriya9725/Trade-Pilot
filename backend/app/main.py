@@ -117,14 +117,16 @@ async def _enter_options(provider, underlying: str, option_type: str, strategy: 
                         "ATM" if otm == 0 else f"OTM{otm}", option_type)
             continue
         premium = opt["premium"]
+        # Every buy: stop OPTION_SL_PCT below entry, book the whole position OPTION_TARGET_PCT above
         sl = round(premium * (1 - settings.OPTION_SL_PCT / 100.0), 2)
-        risk = premium - sl
-        t1, t2, t3 = (round(premium + n * risk, 2) for n in (1, 2, 3))
+        target = round(premium * (1 + settings.OPTION_TARGET_PCT / 100.0), 2)
+        t1 = t2 = t3 = target
         ok, msg, pos_id = paper_engine.execute_signal_entry(
             symbol=opt["name"], side="BUY", price=premium, stop_loss=sl,
             target_1=t1, target_2=t2, target_3=t3,
             lot_size=opt["lot_size"], is_option=True, strategy=strategy,
             instrument_key=opt["instrument_key"], risk_fraction=1.0 / len(steps),
+            book_full_at_target=True,
         )
         logger.info("%s %s -> paper BUY %s (%s) @ %.2f: %s", strategy, underlying, opt["name"],
                     opt["moneyness"], premium, msg)

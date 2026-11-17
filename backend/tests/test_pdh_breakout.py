@@ -116,6 +116,7 @@ def test_breakout_also_buys_shares_with_stop_below_previous_high(monkeypatch):
 
     m.paper_engine.positions.clear()
     m.paper_engine.risk_manager._active_symbols.clear()
+    m.paper_engine.current_balance = 1_000_000.0   # independent of the real account
     m.pdh_detector.set_levels("SBIN", DAY, prev_high=1099.50, prev_low=1085.00)
     asyncio.run(m._enter_breakout_stock("SBIN", "PDH_BREAKOUT", 1100.50))
 

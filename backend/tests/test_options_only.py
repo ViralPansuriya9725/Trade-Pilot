@@ -74,6 +74,8 @@ def test_signal_buys_atm_and_otm_with_risk_split_and_no_shares(monkeypatch):
     m.paper_engine.risk_manager._active_symbols.clear()
     monkeypatch.setattr(settings, "OPTION_STRIKES", "ATM,OTM1")
     monkeypatch.setattr(settings, "OPTION_STRIKES_CE", None)   # this test checks the 2-strike split
+    monkeypatch.setattr(settings, "OPTION_SL_PCT", 30.0)       # sizing below assumes a 30% stop
+    m.paper_engine.current_balance = 1_000_000.0               # independent of the real account
     opened = asyncio.run(m._enter_options(_provider(), "RELIANCE", "CE", "PDH_BREAKOUT", {}))
     assert opened == 2
     legs = sorted(m.paper_engine.positions.values(), key=lambda p: p["symbol"])
@@ -151,6 +153,8 @@ def test_calls_atm_only_puts_atm_and_otm(monkeypatch):
     monkeypatch.setattr(settings, "OPTION_STRIKES", "ATM,OTM1")
     monkeypatch.setattr(settings, "OPTION_STRIKES_CE", "ATM")
     monkeypatch.setattr(settings, "OPTION_STRIKES_PE", "ATM,OTM1")
+    monkeypatch.setattr(settings, "OPTION_SL_PCT", 30.0)       # sizing below assumes a 30% stop
+    m.paper_engine.current_balance = 1_000_000.0
     assert settings.strike_steps_for("CE") == [0]
     assert settings.strike_steps_for("PE") == [0, 1]
 
@@ -172,3 +176,45 @@ def test_swifttrend_does_not_trade_by_default():
 
     assert Settings(_env_file=None).SWIFTTREND_AUTO_TRADE is False
     assert settings.PDH_BREAKOUT_ENABLED is True
+
+
+def test_every_buy_gets_10pct_stop_and_20pct_full_target(monkeypatch):
+    import app.main as m
+
+    monkeypatch.setattr(m, "entry_window_open", lambda _now: True)
+    monkeypatch.setattr(settings, "OPTION_STRIKES_CE", None)
+    monkeypatch.setattr(settings, "OPTION_STRIKES", "ATM")
+    monkeypatch.setattr(settings, "OPTION_SL_PCT", 10.0)
+    monkeypatch.setattr(settings, "OPTION_TARGET_PCT", 20.0)
+    m.paper_engine.positions.clear()
+    m.paper_engine.risk_manager._active_symbols.clear()
+    m.paper_engine.history.path = None          # don't write the real history file
+    m.paper_engine.current_balance = 1_000_000.0  # independent of the real account
+
+    assert asyncio.run(m._enter_options(_provider(), "RELIANCE", "CE", "PDH_BREAKOUT", {})) == 1
+    pos = next(iter(m.paper_engine.positions.values()))
+    assert pos["stop_loss"] == 18.0               # premium 20 -> 10% below
+    assert pos["target_1"] == 24.0                # 20% above
+    # 1% budget ₹10,000 / (₹2 risk x 500) = 10 lots
+    assert pos["quantity"] == 5000
+
+    m.paper_engine.update_price_tick(pos["symbol"], 23.0, 23.0, 23.0)   # below target: still open
+    assert pos["status"] == "OPEN" and pos["quantity"] == 5000
+    m.paper_engine.update_price_tick(pos["symbol"], 24.1, 24.1, 24.1)   # target: whole position booked
+    assert pos["status"] == "CLOSED" and m.paper_engine.closed_trades[-1]["exit_reason"] == "TARGET"
+    assert m.paper_engine.closed_trades[-1]["exits"] == [{"reason": "TARGET", "quantity": 5000, "price": 24.0}]
+
+
+def test_stop_at_10pct_closes_everything():
+    from app.paper_trading.engine import PaperTradingEngine
+
+    eng = PaperTradingEngine(1_000_000.0)
+    ok, _, pid = eng.execute_signal_entry(
+        symbol="SBIN 23NOV 1110 CE", side="BUY", price=15.0, stop_loss=13.5,
+        target_1=18.0, target_2=18.0, target_3=18.0, lot_size=750, is_option=True,
+        book_full_at_target=True,
+    )
+    assert ok
+    eng.update_price_tick("SBIN 23NOV 1110 CE", 13.4, 13.4, 13.4)
+    assert eng.positions[pid]["status"] == "CLOSED"
+    assert eng.closed_trades[-1]["exit_reason"] == "STOP_LOSS"

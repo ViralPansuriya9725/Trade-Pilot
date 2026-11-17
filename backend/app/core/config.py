@@ -76,7 +76,8 @@ class Settings(BaseSettings):
     OPTION_STRIKES: str = "ATM"                     # buy at the money only
     OPTION_STRIKES_CE: Optional[str] = None         # calls override (blank -> OPTION_STRIKES)
     OPTION_STRIKES_PE: Optional[str] = None         # puts override (blank -> OPTION_STRIKES)
-    OPTION_SL_PCT: float = 30.0             # stop loss: premium falls this % below entry
+    OPTION_SL_PCT: float = 10.0             # stop loss: exit all if price falls this % below entry
+    OPTION_TARGET_PCT: float = 20.0         # profit booking: exit all when price rises this % above entry
     OPTION_EOD_EXIT: str = "15:15"          # square off all option positions at this IST time
     ENTRY_START: str = "09:15"              # no automatic entries before this IST time
     ENTRY_CUTOFF: str = "15:00"             # no automatic entries (any strategy) after this IST time
