@@ -82,7 +82,7 @@ def test_signal_buys_atm_and_otm_with_risk_split_and_no_shares(monkeypatch):
     assert [p["symbol"] for p in legs] == ["RELIANCE 23NOV 1370 CE", "RELIANCE 23NOV 1380 CE"]
     assert all(p["is_option"] and p["quantity"] % 500 == 0 for p in legs)
     # premium 20, SL 30% -> 6/unit, 3,000/lot; each leg gets half of the ₹10,000 budget -> 1 lot each
-    assert [p["quantity"] for p in legs] == [500, 500]
+    assert [p["quantity"] for p in legs] == [1000, 1000]   # ₹25,000 each leg -> 2 lots
     assert not any(p["symbol"] == "RELIANCE" for p in m.paper_engine.positions.values())
     assert settings.OPTIONS_ONLY is True
 
@@ -164,7 +164,7 @@ def test_calls_atm_only_puts_atm_and_otm(monkeypatch):
     calls = list(m.paper_engine.positions.values())
     assert [p["symbol"] for p in calls] == ["RELIANCE 23NOV 1370 CE"]
     # the single ATM call gets the whole 1% budget: 6/unit risk x 500 = 3,000/lot -> 3 lots
-    assert calls[0]["quantity"] == 1500
+    assert calls[0]["quantity"] == 2000   # ₹50,000 fixed -> 4 lots of 500 @ 20
 
     m.paper_engine.positions.clear()
     m.paper_engine.risk_manager._active_symbols.clear()
@@ -196,13 +196,13 @@ def test_every_buy_gets_10pct_stop_and_20pct_full_target(monkeypatch):
     assert pos["stop_loss"] == 18.0               # premium 20 -> 10% below
     assert pos["target_1"] == 24.0                # 20% above
     # 1% budget ₹10,000 / (₹2 risk x 500) = 10 lots
-    assert pos["quantity"] == 5000
+    assert pos["quantity"] == 2000              # ₹50,000 fixed -> 4 lots
 
     m.paper_engine.update_price_tick(pos["symbol"], 23.0, 23.0, 23.0)   # below target: still open
-    assert pos["status"] == "OPEN" and pos["quantity"] == 5000
+    assert pos["status"] == "OPEN" and pos["quantity"] == 2000
     m.paper_engine.update_price_tick(pos["symbol"], 24.1, 24.1, 24.1)   # target: whole position booked
     assert pos["status"] == "CLOSED" and m.paper_engine.closed_trades[-1]["exit_reason"] == "TARGET"
-    assert m.paper_engine.closed_trades[-1]["exits"] == [{"reason": "TARGET", "quantity": 5000, "price": 24.0}]
+    assert m.paper_engine.closed_trades[-1]["exits"] == [{"reason": "TARGET", "quantity": 2000, "price": 24.0}]
 
 
 def test_stop_at_10pct_closes_everything():

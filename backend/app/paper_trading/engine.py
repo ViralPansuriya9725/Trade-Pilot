@@ -97,6 +97,7 @@ class PaperTradingEngine:
         instrument_key: Optional[str] = None,
         risk_fraction: float = 1.0,
         book_full_at_target: bool = False,
+        capital_per_trade: Optional[float] = None,
     ) -> Tuple[bool, Optional[str], Optional[str]]:
         """
         Calculates position size using risk budget and executes simulated order.
@@ -110,7 +111,16 @@ class PaperTradingEngine:
         # Risk budget: 1% of total equity
         risk_budget = equity * (settings.MAX_RISK_PER_TRADE_PCT / 100.0) * max(0.0, min(1.0, risk_fraction))
         lot_size = max(1, int(lot_size))
-        if lot_size > 1:
+        if capital_per_trade and capital_per_trade > 0:
+            # Fixed amount per trade: as many whole lots as fit in capital_per_trade (incl. slippage)
+            unit_cost = price * (1 + settings.CONSERVATIVE_SLIPPAGE_BPS / 10000.0)
+            lots = int(capital_per_trade / (unit_cost * lot_size))
+            if lots < 1:
+                return False, (f"1 lot ({lot_size} qty) costs ₹{unit_cost * lot_size:,.0f}, "
+                               f"over the fixed ₹{capital_per_trade:,.0f} per trade."), None
+            quantity = lots * lot_size
+            risk_budget = quantity * risk_per_unit
+        elif lot_size > 1:
             lots = int(risk_budget / (risk_per_unit * lot_size))
             if lots < 1:
                 return False, (f"1 lot ({lot_size} qty) risks ₹{risk_per_unit * lot_size:,.0f}, "
@@ -124,7 +134,8 @@ class PaperTradingEngine:
             symbol=symbol,
             current_open_positions_count=self.open_position_count(),
             equity=equity,
-            risk_per_trade_inr=quantity * risk_per_unit
+            # a fixed per-trade amount sets its own risk (amount x SL %), so skip the 1% risk cap
+            risk_per_trade_inr=0.0 if capital_per_trade else quantity * risk_per_unit
         )
         if not allowed:
             return False, reason, None

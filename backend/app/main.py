@@ -127,6 +127,7 @@ async def _enter_options(provider, underlying: str, option_type: str, strategy: 
             lot_size=opt["lot_size"], is_option=True, strategy=strategy,
             instrument_key=opt["instrument_key"], risk_fraction=1.0 / len(steps),
             book_full_at_target=True,
+            capital_per_trade=settings.OPTION_CAPITAL_PER_TRADE / len(steps) or None,
         )
         logger.info("%s %s -> paper BUY %s (%s) @ %.2f: %s", strategy, underlying, opt["name"],
                     opt["moneyness"], premium, msg)

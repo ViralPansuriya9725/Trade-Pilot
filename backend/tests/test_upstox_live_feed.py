@@ -107,7 +107,9 @@ def test_provider_turns_ticks_into_live_quotes():
 def test_forming_bar_detection():
     now = datetime.now(IST)
     closed = UpstoxHistoricalData._bar_is_closed(now - timedelta(minutes=40), "minutes", 15)
-    forming = UpstoxHistoricalData._bar_is_closed(now - timedelta(minutes=3), "minutes", 15)
+    # a bar whose 15-minute window has not ended yet (tomorrow 10:00, so it works at any clock time)
+    forming_start = (now + timedelta(days=1)).replace(hour=10, minute=0, second=0, microsecond=0)
+    forming = UpstoxHistoricalData._bar_is_closed(forming_start, "minutes", 15)
     assert closed is True
     assert forming is False
     yesterday = (now - timedelta(days=1)).replace(hour=9, minute=15)

@@ -137,3 +137,24 @@ def test_stop_is_checked_on_live_price_not_the_days_low():
     # what the worker now passes: live price for all three (day low 1335 is ignored)
     eng.update_price_tick("RELIANCE", 1352.0, 1352.0, 1352.0)
     assert eng.positions[pid]["status"] == "OPEN"
+
+
+def test_fixed_capital_per_trade_buys_whole_lots_within_amount():
+    eng = PaperTradingEngine(initial_capital=1_000_000.0)
+    # premium 20, lot 500 -> ~10,005 per lot; ₹50,000 fits 4 lots (5 would be 50,025)
+    ok, msg, pid = eng.execute_signal_entry(
+        symbol="RELIANCE 25NOV 1370 CE", side="BUY", price=20.0, stop_loss=18.0,
+        target_1=24.0, target_2=24.0, target_3=24.0, lot_size=500, is_option=True,
+        book_full_at_target=True, capital_per_trade=50_000.0,
+    )
+    assert ok, msg
+    pos = eng.positions[pid]
+    assert pos["quantity"] == 2000
+    assert eng.invested_amount(pos) <= 50_000.0
+
+    ok2, msg2, _ = eng.execute_signal_entry(
+        symbol="MARUTI 25NOV 12000 CE", side="BUY", price=400.0, stop_loss=360.0,
+        target_1=480.0, target_2=480.0, target_3=480.0, lot_size=150, is_option=True,
+        capital_per_trade=50_000.0,
+    )
+    assert not ok2 and "fixed" in msg2   # 1 lot = ₹60,000 > ₹50,000
