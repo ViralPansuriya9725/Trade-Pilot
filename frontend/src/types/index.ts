@@ -138,6 +138,8 @@ export interface PaperAccountSummary {
   current_equity: number;
   available_balance: number;
   used_margin: number;
+  total_invested: number;
+  current_value: number;
   unrealized_pnl: number;
   realized_pnl: number;
   total_charges_paid: number;
@@ -166,6 +168,12 @@ export interface PaperPosition {
   status: string;
   opened_at: string;
   pnl_pct: number;
+  invested_amount: number;
+  current_value: number;
+  lot_size: number;
+  lots: number | null;
+  is_option: boolean;
+  strategy: string | null;
 }
 
 export interface PaperTradeAudit {

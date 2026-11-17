@@ -12,6 +12,8 @@ class PaperAccountSummary(BaseModel):
     current_equity: float
     available_balance: float
     used_margin: float
+    total_invested: float = 0.0     # entry value of open positions (options: premium x qty)
+    current_value: float = 0.0      # what those open positions are worth now
     unrealized_pnl: float
     realized_pnl: float
     total_charges_paid: float
@@ -53,6 +55,12 @@ class PaperPositionSchema(BaseModel):
     status: str
     opened_at: datetime
     pnl_pct: float
+    invested_amount: float = 0.0
+    current_value: float = 0.0
+    lot_size: int = 1
+    lots: Optional[int] = None
+    is_option: bool = False
+    strategy: Optional[str] = None
 
 
 class PaperTradeAuditSchema(BaseModel):

@@ -49,6 +49,12 @@ async def get_paper_positions():
                 status=p["status"],
                 opened_at=p["opened_at"],
                 pnl_pct=round(pnl_pct, 2),
+                invested_amount=round(paper_engine.invested_amount(p), 2),
+                current_value=round(p["current_price"] * p["quantity"], 2),
+                lot_size=p.get("lot_size", 1),
+                lots=(p["quantity"] // p["lot_size"]) if p.get("lot_size", 1) > 1 else None,
+                is_option=p.get("is_option", False),
+                strategy=p.get("strategy"),
             ))
     return res
 

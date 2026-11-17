@@ -84,3 +84,28 @@ def test_signal_buys_atm_and_otm_with_risk_split_and_no_shares():
     assert [p["quantity"] for p in legs] == [500, 500]
     assert not any(p["symbol"] == "RELIANCE" for p in m.paper_engine.positions.values())
     assert settings.OPTIONS_ONLY is True
+
+
+def test_invested_amount_full_premium_and_free_cash_limit():
+    from app.paper_trading.engine import PaperTradingEngine
+
+    eng = PaperTradingEngine(initial_capital=1_000_000.0)
+    ok, _, pid = eng.execute_signal_entry(
+        symbol="RELIANCE 23NOV 1370 CE", side="BUY", price=20.0, stop_loss=14.0,
+        target_1=26.0, target_2=32.0, target_3=38.0, lot_size=500, is_option=True,
+    )
+    assert ok
+    pos = eng.positions[pid]
+    fill = pos["entry_price"]                         # 20 + 5 bps slippage
+    summary = eng.get_summary()
+    assert summary.total_invested == round(fill * pos["quantity"], 2)   # full premium x qty
+    assert summary.used_margin == summary.total_invested               # options: no /5 leverage
+    assert summary.available_balance == round(eng.current_balance - summary.used_margin, 2)
+
+    # free cash, not total balance, limits new trades
+    eng.capital_in_use = lambda: eng.current_balance - 1_000   # almost all cash tied up in trades
+    ok2, msg2, _ = eng.execute_signal_entry(
+        symbol="SBIN 23NOV 1110 CE", side="BUY", price=15.0, stop_loss=10.5,
+        target_1=19.5, target_2=24.0, target_3=28.5, lot_size=750, is_option=True,
+    )
+    assert not ok2 and "free cash" in msg2

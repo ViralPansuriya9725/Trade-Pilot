@@ -120,8 +120,10 @@ class PaperTradingEngine:
         # Option buying needs the full premium; equity intraday uses 5x MIS leverage
         margin_required = fill_price * quantity if is_option else (fill_price * quantity) / 5.0
 
-        if self.current_balance < margin_required + charges["total_charges"]:
-            return False, "Insufficient virtual balance for margin requirements.", None
+        free_cash = self.current_balance - self.capital_in_use()
+        if free_cash < margin_required + charges["total_charges"]:
+            return False, (f"Not enough free cash: needs ₹{margin_required + charges['total_charges']:,.0f}, "
+                           f"₹{free_cash:,.0f} available."), None
 
         position_id = str(uuid.uuid4())[:8]
         order_id = f"ORD_{uuid.uuid4().hex[:6].upper()}"
@@ -213,6 +215,20 @@ class PaperTradingEngine:
         lot = pos.get("lot_size", 1) or 1
         lots_open = pos["quantity"] // lot
         return max(1, lots_open // parts) * lot if lot > 1 else max(1, pos["quantity"] // parts)
+
+    @staticmethod
+    def invested_amount(pos: Dict) -> float:
+        """Money put into the open quantity at entry (options: premium x qty)."""
+        return pos["entry_price"] * pos["quantity"]
+
+    @staticmethod
+    def capital_blocked(pos: Dict) -> float:
+        """Cash blocked by a position: full premium for options, 1/5 (MIS margin) for shares."""
+        value = pos["entry_price"] * pos["quantity"]
+        return value if pos.get("is_option") else value / 5.0
+
+    def capital_in_use(self) -> float:
+        return sum(self.capital_blocked(p) for p in self.positions.values() if p["status"] == "OPEN")
 
     def open_position_count(self) -> int:
         return sum(1 for p in self.positions.values() if p["status"] == "OPEN")
@@ -321,13 +337,17 @@ class PaperTradingEngine:
         gross_loss = abs(sum(t["net_realized_pnl"] for t in losing))
         profit_factor = (gross_win / gross_loss) if gross_loss > 0 else (1.0 if gross_win == 0 else 99.0)
 
-        used_margin = sum((p["current_price"] * p["quantity"]) / 5.0 for p in open_pos)
+        used_margin = self.capital_in_use()
+        total_invested = sum(self.invested_amount(p) for p in open_pos)
+        current_value = sum(p["current_price"] * p["quantity"] for p in open_pos)
 
         return PaperAccountSummary(
             initial_capital=self.initial_capital,
             current_equity=round(self.get_current_equity(), 2),
-            available_balance=round(self.current_balance, 2),
+            available_balance=round(self.current_balance - used_margin, 2),
             used_margin=round(used_margin, 2),
+            total_invested=round(total_invested, 2),
+            current_value=round(current_value, 2),
             unrealized_pnl=round(unrealized, 2),
             realized_pnl=round(realized, 2),
             total_charges_paid=round(total_charges, 2),

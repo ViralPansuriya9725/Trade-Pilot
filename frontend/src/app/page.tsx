@@ -745,8 +745,10 @@ export default function TradePilotDashboard() {
                   ₹{paperAcct?.current_equity?.toLocaleString("en-IN") || "10,00,000.00"}
                 </div>
                 <div className="flex items-center justify-between text-xs mt-2 text-mutedText font-mono">
-                  <span>Balance: ₹{paperAcct?.available_balance?.toLocaleString("en-IN")}</span>
-                  <span>Used: ₹{paperAcct?.used_margin?.toLocaleString("en-IN")}</span>
+                  <span>Free cash: ₹{paperAcct?.available_balance?.toLocaleString("en-IN", { maximumFractionDigits: 0 }) ?? "0"}</span>
+                  <span className="text-white font-semibold">
+                    Invested: ₹{paperAcct?.total_invested?.toLocaleString("en-IN", { maximumFractionDigits: 0 }) ?? "0"}
+                  </span>
                 </div>
               </div>
 
@@ -1371,8 +1373,14 @@ export default function TradePilotDashboard() {
                 <div className="text-xl font-bold text-white mt-1 tabular-nums">
                   ₹{paperAcct?.current_equity?.toLocaleString("en-IN") || "10,00,000.00"}
                 </div>
-                <div className="text-xs text-mutedText font-mono mt-1">
-                  Available: ₹{paperAcct?.available_balance?.toLocaleString("en-IN")}
+                <div className="flex items-center justify-between text-xs text-mutedText font-mono mt-1">
+                  <span>Free cash: ₹{paperAcct?.available_balance?.toLocaleString("en-IN", { maximumFractionDigits: 0 }) ?? "0"}</span>
+                  <span className="text-white font-semibold">
+                    Invested: ₹{paperAcct?.total_invested?.toLocaleString("en-IN", { maximumFractionDigits: 0 }) ?? "0"}
+                  </span>
+                </div>
+                <div className="text-xs text-mutedText font-mono mt-0.5">
+                  Worth now: ₹{paperAcct?.current_value?.toLocaleString("en-IN", { maximumFractionDigits: 0 }) ?? "0"}
                 </div>
               </div>
 
@@ -1428,6 +1436,8 @@ export default function TradePilotDashboard() {
                       <th className="py-2.5 px-3">Qty</th>
                       <th className="py-2.5 px-3">Entry (₹)</th>
                       <th className="py-2.5 px-3">Current (₹)</th>
+                      <th className="py-2.5 px-3">Invested (₹)</th>
+                      <th className="py-2.5 px-3">Value Now (₹)</th>
                       <th className="py-2.5 px-3">Stop Loss</th>
                       <th className="py-2.5 px-3">Target 1</th>
                       <th className="py-2.5 px-3">Target 2</th>
@@ -1450,11 +1460,18 @@ export default function TradePilotDashboard() {
                             {pos.side}
                           </span>
                         </td>
-                        <td className="py-2.5 px-3 tabular-nums">{pos.quantity}</td>
+                        <td className="py-2.5 px-3 tabular-nums">
+                          {pos.quantity}
+                          {pos.lots ? <span className="text-mutedText"> ({pos.lots} lot{pos.lots > 1 ? "s" : ""})</span> : null}
+                        </td>
                         <td className="py-2.5 px-3 tabular-nums">{pos.entry_price.toFixed(2)}</td>
                         <td className="py-2.5 px-3 font-semibold text-white tabular-nums">
                           {pos.current_price.toFixed(2)}
                         </td>
+                        <td className="py-2.5 px-3 font-semibold text-white tabular-nums">
+                          ₹{pos.invested_amount?.toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+                        </td>
+                        <td className="py-2.5 px-3 tabular-nums">₹{pos.current_value?.toLocaleString("en-IN", { maximumFractionDigits: 0 })}</td>
                         <td className="py-2.5 px-3 text-bearish tabular-nums">{pos.stop_loss.toFixed(2)}</td>
                         <td className="py-2.5 px-3 text-bullish tabular-nums">{pos.target_1.toFixed(2)}</td>
                         <td className="py-2.5 px-3 text-bullish tabular-nums">{pos.target_2.toFixed(2)}</td>
@@ -1471,7 +1488,7 @@ export default function TradePilotDashboard() {
                     ))}
                     {paperPositions.length === 0 && (
                       <tr>
-                        <td colSpan={10} className="py-8 text-center text-mutedText text-xs font-mono">
+                        <td colSpan={12} className="py-8 text-center text-mutedText text-xs font-mono">
                           No open positions. Automated signals will execute when confirmed.
                         </td>
                       </tr>
