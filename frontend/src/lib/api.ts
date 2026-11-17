@@ -166,3 +166,44 @@ export async function fetchUpstoxStatus(): Promise<UpstoxStatus> {
   if (!res.ok) throw new Error("Failed to fetch Upstox status");
   return res.json();
 }
+
+export interface ClosedTrade {
+  id: string;
+  symbol: string;
+  strategy: string | null;
+  is_option: boolean;
+  side: "LONG" | "SHORT";
+  quantity: number;
+  lot_size: number;
+  lots: number | null;
+  entry_price: number;
+  exit_price: number;
+  invested: number;
+  gross_pnl: number;
+  charges: number;
+  net_pnl: number;
+  pnl_pct: number;
+  exit_reason: string | null;
+  exits: { reason: string; quantity: number; price: number }[];
+  opened_at: string;
+  closed_at: string | null;
+}
+
+export interface TradeHistorySummary {
+  trades: number;
+  wins: number;
+  losses: number;
+  win_rate_pct: number;
+  net_pnl: number;
+  total_invested: number;
+  charges: number;
+  best_trade: number;
+  worst_trade: number;
+  profit_factor: number | null;
+}
+
+export async function fetchTradeHistory(days: number = 0): Promise<{ summary: TradeHistorySummary; trades: ClosedTrade[] }> {
+  const res = await fetch(`${API_BASE}/paper/history?days=${days}`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch trade history");
+  return res.json();
+}

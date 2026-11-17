@@ -19,3 +19,6 @@ frontend/out/
 # Saved Upstox login
 backend/.upstox_session.json
 backend/.upstox_session.tmp
+
+# Paper trade history
+backend/data/

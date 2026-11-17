@@ -16,7 +16,13 @@ from app.schemas.trading import (
 router = APIRouter(prefix="/paper", tags=["Paper Trading"])
 
 # Global shared paper trading engine instance
-paper_engine = PaperTradingEngine()
+from app.core.config import settings
+from app.paper_trading.trade_history import DEFAULT_HISTORY_FILE
+
+paper_engine = PaperTradingEngine(
+    initial_capital=settings.INITIAL_VIRTUAL_CAPITAL,
+    history_path=DEFAULT_HISTORY_FILE,
+)
 
 
 @router.get("/account", response_model=PaperAccountSummary)
@@ -57,6 +63,29 @@ async def get_paper_positions():
                 strategy=p.get("strategy"),
             ))
     return res
+
+
+@router.get("/history")
+async def get_trade_history(days: int = 0):
+    """Finished trades (newest first) with P&L, plus totals. days=0: all; 1: today; N: last N days."""
+    from datetime import datetime, timedelta
+    import pytz
+
+    ist = pytz.timezone("Asia/Kolkata")
+    trades = list(paper_engine.closed_trades)
+    if days > 0:
+        start = (datetime.now(ist) - timedelta(days=days - 1)).date()
+
+        def closed_day(t):
+            ts = t.get("closed_at") or t.get("opened_at")
+            ts = datetime.fromisoformat(ts) if isinstance(ts, str) else ts
+            if ts.tzinfo is None:
+                ts = pytz.utc.localize(ts)
+            return ts.astimezone(ist).date()
+
+        trades = [t for t in trades if closed_day(t) >= start]
+    trades.sort(key=lambda t: str(t.get("closed_at") or ""), reverse=True)
+    return {"summary": paper_engine.history_summary(trades), "trades": trades}
 
 
 @router.get("/trades", response_model=List[PaperTradeAuditSchema])

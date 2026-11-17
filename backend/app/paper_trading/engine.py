@@ -4,12 +4,14 @@ Simulates realistic trade execution, order fills, statutory charges,
 trailing stops, multi-target booking, and emergency liquidation controls.
 """
 
-from typing import List, Dict, Optional, Tuple
-from datetime import datetime
+from typing import List, Dict, Optional, Tuple, Any
+from datetime import datetime, timezone
+from pathlib import Path
 import uuid
 
 from app.core.config import settings
 from app.paper_trading.risk_manager import RiskManager
+from app.paper_trading.trade_history import TradeHistoryStore
 from app.schemas.trading import (
     PaperAccountSummary,
     PaperPositionSchema,
@@ -17,10 +19,25 @@ from app.schemas.trading import (
 )
 
 
+def _iso(ts) -> Optional[str]:
+    if ts is None:
+        return None
+    if isinstance(ts, str):
+        return ts
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return ts.isoformat()
+
+
 class PaperTradingEngine:
-    def __init__(self, initial_capital: float = 1_000_000.0):
+    def __init__(self, initial_capital: float = 1_000_000.0, history_path: Optional[Path] = None):
         self.initial_capital = initial_capital
         self.current_balance = initial_capital
+        # Finished trades persist on disk (when a path is given) and carry the account's
+        # realised P&L across restarts.
+        self.history = TradeHistoryStore(history_path)
+        self.closed_trades: List[Dict[str, Any]] = self.history.load()
+        self.current_balance += sum(t.get("net_pnl", 0.0) for t in self.closed_trades)
         self.risk_manager = RiskManager(
             max_risk_pct=settings.MAX_RISK_PER_TRADE_PCT,
             max_positions=settings.MAX_CONCURRENT_POSITIONS,
@@ -148,8 +165,9 @@ class PaperTradingEngine:
             "unrealized_pnl": 0.0,
             "realized_pnl": 0.0,
             "total_charges": charges["total_charges"],
+            "entry_charges": charges["total_charges"],
             "status": "OPEN",
-            "opened_at": datetime.utcnow(),
+            "opened_at": datetime.now(timezone.utc),
             "lot_size": lot_size,
             "is_option": is_option,
             "strategy": strategy,
@@ -268,7 +286,7 @@ class PaperTradingEngine:
             "total_charges": charges["total_charges"],
             "net_realized_pnl": net_pnl,
             "exit_reason": reason,
-            "executed_at": datetime.utcnow(),
+            "executed_at": datetime.now(timezone.utc),
         })
 
     def _close_position(self, position_id: str, exit_price: float, exit_reason: str) -> None:
@@ -288,7 +306,7 @@ class PaperTradingEngine:
         pos["total_charges"] += charges["total_charges"]
         pos["unrealized_pnl"] = 0.0
         pos["status"] = "CLOSED"
-        pos["closed_at"] = datetime.utcnow()
+        pos["closed_at"] = datetime.now(timezone.utc)
         self.current_balance += net_pnl
 
         self.trade_counter += 1
@@ -302,10 +320,70 @@ class PaperTradingEngine:
             "total_charges": charges["total_charges"],
             "net_realized_pnl": net_pnl,
             "exit_reason": exit_reason,
-            "executed_at": datetime.utcnow(),
+            "executed_at": datetime.now(timezone.utc),
         })
 
         self.risk_manager.register_position_closed(pos["symbol"], net_pnl, self.get_current_equity())
+        self._record_closed_trade(pos)
+
+    def _record_closed_trade(self, pos: Dict) -> None:
+        """One history row per finished trade: entry, average exit, invested, net P&L."""
+        exits = [a for a in self.audit_log if a["position_id"] == pos["id"]]
+        qty = pos.get("initial_quantity") or sum(e["quantity"] for e in exits)
+        exit_qty = sum(e["quantity"] for e in exits) or qty
+        avg_exit = sum(e["price"] * e["quantity"] for e in exits) / exit_qty if exits else pos["current_price"]
+        entry_charges = pos.get("entry_charges", 0.0)
+        net_pnl = sum(e["net_realized_pnl"] for e in exits) - entry_charges
+        invested = pos["entry_price"] * qty
+        lot = pos.get("lot_size", 1) or 1
+        trade = {
+            "id": pos["id"],
+            "symbol": pos["symbol"],
+            "strategy": pos.get("strategy"),
+            "is_option": pos.get("is_option", False),
+            "side": pos["side"],
+            "quantity": qty,
+            "lot_size": lot,
+            "lots": qty // lot if lot > 1 else None,
+            "entry_price": round(pos["entry_price"], 2),
+            "exit_price": round(avg_exit, 2),
+            "invested": round(invested, 2),
+            "gross_pnl": round(net_pnl + pos["total_charges"], 2),
+            "charges": round(pos["total_charges"], 2),
+            "net_pnl": round(net_pnl, 2),
+            "pnl_pct": round(net_pnl / invested * 100.0, 2) if invested else 0.0,
+            "exit_reason": exits[-1]["exit_reason"] if exits else None,
+            "exits": [{"reason": e["exit_reason"], "quantity": e["quantity"], "price": round(e["price"], 2)}
+                      for e in exits],
+            "opened_at": _iso(pos["opened_at"]),
+            "closed_at": _iso(pos.get("closed_at")),
+        }
+        self.closed_trades.append(trade)
+        try:
+            self.history.append(trade)
+        except OSError:
+            import logging
+            logging.getLogger(__name__).exception("Could not save trade %s to history", pos["id"])
+
+    def history_summary(self, trades: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+        trades = self.closed_trades if trades is None else trades
+        wins = [t for t in trades if t["net_pnl"] > 0]
+        losses = [t for t in trades if t["net_pnl"] < 0]
+        total = sum(t["net_pnl"] for t in trades)
+        gross_win = sum(t["net_pnl"] for t in wins)
+        gross_loss = abs(sum(t["net_pnl"] for t in losses))
+        return {
+            "trades": len(trades),
+            "wins": len(wins),
+            "losses": len(losses),
+            "win_rate_pct": round(len(wins) / len(trades) * 100.0, 1) if trades else 0.0,
+            "net_pnl": round(total, 2),
+            "total_invested": round(sum(t["invested"] for t in trades), 2),
+            "charges": round(sum(t["charges"] for t in trades), 2),
+            "best_trade": round(max((t["net_pnl"] for t in trades), default=0.0), 2),
+            "worst_trade": round(min((t["net_pnl"] for t in trades), default=0.0), 2),
+            "profit_factor": round(gross_win / gross_loss, 2) if gross_loss else None,
+        }
 
     def close_all_positions(self) -> int:
         """Emergency panic liquidation of all open paper positions."""

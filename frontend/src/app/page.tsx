@@ -46,6 +46,9 @@ import {
   fetchUpstoxStatus,
   UPSTOX_LOGIN_URL,
   UpstoxStatus,
+  fetchTradeHistory,
+  ClosedTrade,
+  TradeHistorySummary,
 } from "@/lib/api";
 
 import {
@@ -97,6 +100,8 @@ export default function TradePilotDashboard() {
   const [backtestMode, setBacktestMode] = useState<string>("SWIFTTREND_ONLY");
   const [systemHealth, setSystemHealth] = useState<any>(null);
   const [upstox, setUpstox] = useState<UpstoxStatus | null>(null);
+  const [historyDays, setHistoryDays] = useState<number>(0);
+  const [history, setHistory] = useState<{ summary: TradeHistorySummary; trades: ClosedTrade[] } | null>(null);
 
   // Filters & search
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -167,6 +172,14 @@ export default function TradePilotDashboard() {
     const t = setInterval(load, 15000);
     return () => clearInterval(t);
   }, []);
+
+  // Trade history: reload on period change and every 30s
+  useEffect(() => {
+    const load = () => fetchTradeHistory(historyDays).then(setHistory).catch(() => {});
+    load();
+    const t = setInterval(load, 30000);
+    return () => clearInterval(t);
+  }, [historyDays]);
 
   // Initial Data Fetch
   useEffect(() => {
@@ -516,7 +529,7 @@ export default function TradePilotDashboard() {
           { id: "options", label: "Options Scanner & Greeks", icon: Layers },
           { id: "chart", label: "Live Interactive Charts", icon: BarChart2 },
           { id: "paper", label: "Paper Trading Terminal", icon: Shield },
-          { id: "history", label: "Trade & Charges Audit", icon: History },
+          { id: "history", label: "Trade History & P&L", icon: History },
           { id: "backtest", label: "Backtesting Lab", icon: Sliders },
           { id: "settings", label: "API & Daily Routine", icon: ExternalLink },
         ].map((tab) => {
@@ -1503,8 +1516,150 @@ export default function TradePilotDashboard() {
         {/* ======================= TAB 8: TRADE HISTORY & CHARGES AUDIT ======================= */}
         {activeTab === "history" && (
           <div className="space-y-3 max-w-7xl mx-auto">
+            {/* ---- Finished trades with profit & loss ---- */}
+            <div className="bg-surface border border-surfaceBorder rounded-lg p-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-bold text-sm text-white">Trade History &amp; Profit / Loss</h3>
+                <p className="text-xs text-mutedText font-mono mt-0.5">
+                  One row per finished paper trade. P&amp;L is after all charges (entry + exit).
+                </p>
+              </div>
+              <div className="flex items-center gap-1 text-xs font-mono">
+                {[
+                  { d: 1, label: "Today" },
+                  { d: 7, label: "7 days" },
+                  { d: 30, label: "30 days" },
+                  { d: 0, label: "All" },
+                ].map((p) => (
+                  <button
+                    key={p.d}
+                    onClick={() => setHistoryDays(p.d)}
+                    className={`px-2.5 py-1 rounded border transition ${
+                      historyDays === p.d
+                        ? "bg-surfaceHover text-white border-white/30"
+                        : "text-mutedText border-surfaceBorder hover:text-white"
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+              <div className="bg-surface border border-surfaceBorder rounded-lg p-3">
+                <div className="text-xs text-mutedText font-mono uppercase">Net Profit / Loss</div>
+                <div
+                  className={`text-xl font-bold mt-1 tabular-nums ${
+                    (history?.summary.net_pnl || 0) >= 0 ? "text-bullish" : "text-bearish"
+                  }`}
+                >
+                  {(history?.summary.net_pnl || 0) >= 0 ? "+" : "-"}₹
+                  {Math.abs(history?.summary.net_pnl || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+                </div>
+              </div>
+              <div className="bg-surface border border-surfaceBorder rounded-lg p-3">
+                <div className="text-xs text-mutedText font-mono uppercase">Trades</div>
+                <div className="text-xl font-bold text-white mt-1 tabular-nums">{history?.summary.trades || 0}</div>
+                <div className="text-xs font-mono mt-1">
+                  <span className="text-bullish">{history?.summary.wins || 0} won</span>
+                  <span className="text-mutedText"> · </span>
+                  <span className="text-bearish">{history?.summary.losses || 0} lost</span>
+                </div>
+              </div>
+              <div className="bg-surface border border-surfaceBorder rounded-lg p-3">
+                <div className="text-xs text-mutedText font-mono uppercase">Win Rate</div>
+                <div className="text-xl font-bold text-white mt-1 tabular-nums">
+                  {(history?.summary.win_rate_pct || 0).toFixed(1)}%
+                </div>
+                <div className="text-xs text-mutedText font-mono mt-1">
+                  Profit factor: {history?.summary.profit_factor ?? "–"}
+                </div>
+              </div>
+              <div className="bg-surface border border-surfaceBorder rounded-lg p-3">
+                <div className="text-xs text-mutedText font-mono uppercase">Best / Worst</div>
+                <div className="text-sm font-bold mt-1.5 tabular-nums">
+                  <span className="text-bullish">+₹{Math.max(0, history?.summary.best_trade || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}</span>
+                  <span className="text-mutedText"> / </span>
+                  <span className="text-bearish">₹{Math.min(0, history?.summary.worst_trade || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}</span>
+                </div>
+              </div>
+              <div className="bg-surface border border-surfaceBorder rounded-lg p-3">
+                <div className="text-xs text-mutedText font-mono uppercase">Invested / Charges</div>
+                <div className="text-sm font-bold text-white mt-1.5 tabular-nums">
+                  ₹{(history?.summary.total_invested || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+                </div>
+                <div className="text-xs text-amber-400 font-mono mt-0.5">
+                  Charges ₹{(history?.summary.charges || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-surface border border-surfaceBorder rounded-lg overflow-x-auto">
+              <table className="w-full text-left text-xs font-mono">
+                <thead className="bg-surfaceHover/80 text-mutedText uppercase">
+                  <tr>
+                    <th className="py-2.5 px-3">Closed</th>
+                    <th className="py-2.5 px-3">Symbol</th>
+                    <th className="py-2.5 px-3">Strategy</th>
+                    <th className="py-2.5 px-3">Qty</th>
+                    <th className="py-2.5 px-3">Buy (₹)</th>
+                    <th className="py-2.5 px-3">Sell (₹)</th>
+                    <th className="py-2.5 px-3">Invested (₹)</th>
+                    <th className="py-2.5 px-3">Profit / Loss</th>
+                    <th className="py-2.5 px-3">Exit</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-surfaceBorder">
+                  {(history?.trades || []).map((t) => (
+                    <tr key={t.id + (t.closed_at || "")} className="hover:bg-surfaceHover/50 transition">
+                      <td className="py-2.5 px-3 text-mutedText whitespace-nowrap">
+                        {t.closed_at
+                          ? new Date(t.closed_at).toLocaleString("en-IN", {
+                              day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit",
+                            })
+                          : "–"}
+                      </td>
+                      <td className="py-2.5 px-3 font-bold text-white whitespace-nowrap">{t.symbol}</td>
+                      <td className="py-2.5 px-3 text-mutedText">{(t.strategy || "MANUAL").replace(/_/g, " ")}</td>
+                      <td className="py-2.5 px-3 tabular-nums whitespace-nowrap">
+                        {t.quantity}
+                        {t.lots ? <span className="text-mutedText"> ({t.lots} lot{t.lots > 1 ? "s" : ""})</span> : null}
+                      </td>
+                      <td className="py-2.5 px-3 tabular-nums">{t.entry_price.toFixed(2)}</td>
+                      <td className="py-2.5 px-3 tabular-nums">{t.exit_price.toFixed(2)}</td>
+                      <td className="py-2.5 px-3 tabular-nums">₹{t.invested.toLocaleString("en-IN", { maximumFractionDigits: 0 })}</td>
+                      <td
+                        className={`py-2.5 px-3 font-bold tabular-nums whitespace-nowrap ${
+                          t.net_pnl >= 0 ? "text-bullish" : "text-bearish"
+                        }`}
+                      >
+                        {t.net_pnl >= 0 ? "+" : "-"}₹{Math.abs(t.net_pnl).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                        <span className="font-normal"> ({t.pnl_pct >= 0 ? "+" : ""}{t.pnl_pct.toFixed(1)}%)</span>
+                      </td>
+                      <td
+                        className="py-2.5 px-3 font-semibold text-warning whitespace-nowrap"
+                        title={t.exits.map((e) => `${e.reason}: ${e.quantity} @ ₹${e.price}`).join("\n")}
+                      >
+                        {(t.exit_reason || "–").replace(/_/g, " ")}
+                        {t.exits.length > 1 ? <span className="text-mutedText font-normal"> +{t.exits.length - 1}</span> : null}
+                      </td>
+                    </tr>
+                  ))}
+                  {(!history || history.trades.length === 0) && (
+                    <tr>
+                      <td colSpan={9} className="py-8 text-center text-mutedText text-xs font-mono">
+                        No finished trades {historyDays === 1 ? "today" : historyDays ? `in the last ${historyDays} days` : "yet"}.
+                        Trades appear here once they close (stop loss, target, or 15:15 square-off).
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
             <div className="bg-surface border border-surfaceBorder rounded-lg p-3">
-              <h3 className="font-bold text-sm text-white">Auditable Simulated Trade Log & Tax Deductions</h3>
+              <h3 className="font-bold text-sm text-white">Fill-by-Fill Log &amp; Charges (this session)</h3>
               <p className="text-xs text-mutedText font-mono mt-0.5">
                 Full breakdown of brokerage, STT, exchange turnover fees, GST, and SEBI charges.
               </p>
