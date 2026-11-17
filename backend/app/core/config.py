@@ -72,9 +72,9 @@ class Settings(BaseSettings):
     # Auto paper trades go into options only (no shares). Each signal buys these strikes,
     # splitting the per-trade risk budget equally: ATM = at the money, OTM1 = one strike out.
     OPTIONS_ONLY: bool = True
-    OPTION_STRIKES: str = "ATM,OTM1"
-    OPTION_STRIKES_CE: Optional[str] = "ATM"        # calls: ATM only (blank -> OPTION_STRIKES)
-    OPTION_STRIKES_PE: Optional[str] = None         # puts: blank -> OPTION_STRIKES (ATM + OTM1)
+    OPTION_STRIKES: str = "ATM"                     # buy at the money only
+    OPTION_STRIKES_CE: Optional[str] = None         # calls override (blank -> OPTION_STRIKES)
+    OPTION_STRIKES_PE: Optional[str] = None         # puts override (blank -> OPTION_STRIKES)
     OPTION_SL_PCT: float = 30.0             # stop loss: premium falls this % below entry
     OPTION_EOD_EXIT: str = "15:15"          # square off all option positions at this IST time
     ENTRY_START: str = "09:15"              # no automatic entries before this IST time

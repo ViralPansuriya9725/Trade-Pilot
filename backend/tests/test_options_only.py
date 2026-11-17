@@ -85,6 +85,15 @@ def test_signal_buys_atm_and_otm_with_risk_split_and_no_shares(monkeypatch):
     assert settings.OPTIONS_ONLY is True
 
 
+
+def test_defaults_buy_atm_only_for_calls_and_puts():
+    from app.core.config import Settings
+
+    fresh = Settings(_env_file=None)
+    assert fresh.strike_steps_for("CE") == [0]
+    assert fresh.strike_steps_for("PE") == [0]
+
+
 def test_invested_amount_full_premium_and_free_cash_limit():
     from app.paper_trading.engine import PaperTradingEngine
 
