@@ -67,8 +67,14 @@ def _hhmm(value: str) -> dt_time:
     return dt_time(int(h), int(m))
 
 
+def entry_window_open(now_ist: datetime) -> bool:
+    """Automatic entries (every strategy) only between ENTRY_START and ENTRY_CUTOFF IST."""
+    return _hhmm(settings.ENTRY_START) <= now_ist.time() <= _hhmm(settings.ENTRY_CUTOFF)
+
+
 pdh_detector = PDHBreakoutDetector(
-    entry_cutoff=_hhmm(settings.PDH_ENTRY_CUTOFF),
+    entry_start=_hhmm(settings.ENTRY_START),
+    entry_cutoff=_hhmm(settings.ENTRY_CUTOFF),
     trade_pdl_breakdown=settings.PDH_TRADE_PDL_BREAKDOWN,
 )
 
@@ -97,6 +103,11 @@ async def _enter_options(provider, underlying: str, option_type: str, strategy: 
     get_option = getattr(provider, "get_option", None)
     if get_option is None:
         return 0  # demo provider: no real option chain to trade
+    now_ist = datetime.now(IST)
+    if not entry_window_open(now_ist):
+        logger.info("%s %s %s signal at %s ignored: outside entry window %s-%s", strategy, underlying,
+                    option_type, now_ist.strftime("%H:%M"), settings.ENTRY_START, settings.ENTRY_CUTOFF)
+        return 0
     steps = settings.option_strike_steps
     opened = 0
     for otm in steps:
@@ -145,6 +156,8 @@ BREAKOUT_STRATEGIES = ("PDH_BREAKOUT", "PDL_BREAKDOWN", "PDH_BREAKOUT_STOCK", "P
 
 async def _enter_breakout_stock(symbol: str, event: str, ltp: float) -> None:
     """Paper-trade the shares on the same breakout: long above PDH, short below PDL."""
+    if not entry_window_open(datetime.now(IST)):
+        return
     lv = pdh_detector.levels(symbol)
     is_long = event == "PDH_BREAKOUT"
     buffer = settings.PDH_STOCK_SL_PCT / 100.0
@@ -265,7 +278,8 @@ async def live_broadcast_worker():
                     # BUY flip -> buy calls, SELL flip -> buy puts (ATM/OTM per OPTION_STRIKES)
                     await _enter_options(provider, sym, "CE" if st_res.is_uptrend else "PE", "SWIFTTREND",
                                          {"underlying": sym, "timeframe": SIGNAL_TIMEFRAME})
-                elif settings.ENABLE_AUTO_PAPER_TRADING and paper_engine.risk_manager.is_trading_allowed:
+                elif (settings.ENABLE_AUTO_PAPER_TRADING and paper_engine.risk_manager.is_trading_allowed
+                        and entry_window_open(datetime.now(IST))):
                     sl = st_res.margin_line if st_res.margin_line else (q.ltp * 0.99 if st_res.is_uptrend else q.ltp * 1.01)
                     risk = abs(q.ltp - sl)
                     t1 = q.ltp + risk if st_res.is_uptrend else q.ltp - risk

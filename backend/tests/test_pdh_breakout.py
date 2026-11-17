@@ -108,7 +108,9 @@ def test_closed_positions_do_not_block_new_trades():
         eng.close_positions_where(lambda p: True, "MANUAL")
 
 
-def test_breakout_also_buys_shares_with_stop_below_previous_high():
+def test_breakout_also_buys_shares_with_stop_below_previous_high(monkeypatch):
+    import app.main as m
+    monkeypatch.setattr(m, "entry_window_open", lambda _now: True)   # run as if during market hours
     import asyncio
     import app.main as m
 

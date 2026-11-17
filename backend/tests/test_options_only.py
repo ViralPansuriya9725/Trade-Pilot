@@ -65,7 +65,9 @@ def test_strike_setting_parsing():
         settings.OPTION_STRIKES = old
 
 
-def test_signal_buys_atm_and_otm_with_risk_split_and_no_shares():
+def test_signal_buys_atm_and_otm_with_risk_split_and_no_shares(monkeypatch):
+    import app.main as m
+    monkeypatch.setattr(m, "entry_window_open", lambda _now: True)   # run as if during market hours
     import app.main as m
 
     m.paper_engine.positions.clear()
@@ -109,3 +111,28 @@ def test_invested_amount_full_premium_and_free_cash_limit():
         target_1=19.5, target_2=24.0, target_3=28.5, lot_size=750, is_option=True,
     )
     assert not ok2 and "free cash" in msg2
+
+
+def test_no_option_entries_outside_the_entry_window(monkeypatch):
+    import app.main as m
+    from datetime import datetime as real_datetime
+
+    class LateClock(real_datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return m.IST.localize(real_datetime(2026, 11, 17, 15, 7))   # after the 15:00 cutoff
+
+    monkeypatch.setattr(m, "datetime", LateClock)
+    m.paper_engine.positions.clear()
+    m.paper_engine.risk_manager._active_symbols.clear()
+    assert asyncio.run(m._enter_options(_provider(), "LT", "PE", "SWIFTTREND", {})) == 0
+    assert m.paper_engine.positions == {}
+
+    class OpenClock(LateClock):
+        @classmethod
+        def now(cls, tz=None):
+            return m.IST.localize(real_datetime(2026, 11, 17, 11, 0))
+
+    monkeypatch.setattr(m, "datetime", OpenClock)
+    assert m.entry_window_open(OpenClock.now()) is True
+    assert m.entry_window_open(LateClock.now()) is False

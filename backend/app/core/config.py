@@ -75,11 +75,12 @@ class Settings(BaseSettings):
     OPTION_STRIKES: str = "ATM,OTM1"
     OPTION_SL_PCT: float = 30.0             # stop loss: premium falls this % below entry
     OPTION_EOD_EXIT: str = "15:15"          # square off all option positions at this IST time
+    ENTRY_START: str = "09:15"              # no automatic entries before this IST time
+    ENTRY_CUTOFF: str = "15:00"             # no automatic entries (any strategy) after this IST time
 
     # Previous-Day-High breakout: buys calls (and puts on a previous-day-low break if enabled)
     PDH_BREAKOUT_ENABLED: bool = True
     PDH_TRADE_PDL_BREAKDOWN: bool = False
-    PDH_ENTRY_CUTOFF: str = "15:00"         # no new breakout entries after this IST time
     PDH_BUY_STOCK: bool = False             # shares too (ignored while OPTIONS_ONLY=true)
     PDH_STOCK_SL_PCT: float = 0.5
 
