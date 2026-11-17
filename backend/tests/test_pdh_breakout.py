@@ -106,3 +106,31 @@ def test_closed_positions_do_not_block_new_trades():
         )
         assert ok, msg
         eng.close_positions_where(lambda p: True, "MANUAL")
+
+
+def test_breakout_also_buys_shares_with_stop_below_previous_high():
+    import asyncio
+    import app.main as m
+
+    m.paper_engine.positions.clear()
+    m.paper_engine.risk_manager._active_symbols.clear()
+    m.pdh_detector.set_levels("SBIN", DAY, prev_high=1099.50, prev_low=1085.00)
+    asyncio.run(m._enter_breakout_stock("SBIN", "PDH_BREAKOUT", 1100.50))
+
+    pos = next(p for p in m.paper_engine.positions.values() if p["symbol"] == "SBIN")
+    assert pos["side"] == "LONG" and pos["strategy"] == "PDH_BREAKOUT_STOCK"
+    assert pos["stop_loss"] == round(1099.50 * 0.995, 2)          # 0.5% under yesterday's high
+    risk = 1100.50 - pos["stop_loss"]
+    assert pos["quantity"] == int(10_000 / risk)                    # 1% of ₹10L
+    assert pos["target_1"] == round(1100.50 + risk, 2)
+
+
+def test_stop_is_checked_on_live_price_not_the_days_low():
+    eng = PaperTradingEngine(initial_capital=1_000_000.0)
+    ok, _, pid = eng.execute_signal_entry(
+        symbol="RELIANCE", side="BUY", price=1350.0, stop_loss=1340.0,
+        target_1=1360.0, target_2=1370.0, target_3=1380.0,
+    )
+    # what the worker now passes: live price for all three (day low 1335 is ignored)
+    eng.update_price_tick("RELIANCE", 1352.0, 1352.0, 1352.0)
+    assert eng.positions[pid]["status"] == "OPEN"

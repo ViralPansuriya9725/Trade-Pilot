@@ -73,6 +73,8 @@ class Settings(BaseSettings):
     PDH_BREAKOUT_ENABLED: bool = True
     PDH_TRADE_PDL_BREAKDOWN: bool = False   # also buy ATM PE when price breaks the previous day LOW
     PDH_OPTION_SL_PCT: float = 30.0         # stop loss: premium falls this % below entry
+    PDH_BUY_STOCK: bool = True              # also paper-buy the shares on the breakout
+    PDH_STOCK_SL_PCT: float = 0.5           # share stop: this % below the previous day high
     PDH_ENTRY_CUTOFF: str = "15:00"         # no new breakout entries after this IST time
     PDH_EOD_EXIT: str = "15:15"             # square off breakout option positions at this IST time
 

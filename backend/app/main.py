@@ -124,6 +124,37 @@ async def _enter_breakout_option(provider, symbol: str, event: str, spot: float)
         })
 
 
+BREAKOUT_STRATEGIES = ("PDH_BREAKOUT", "PDL_BREAKDOWN", "PDH_BREAKOUT_STOCK", "PDL_BREAKDOWN_STOCK")
+
+
+async def _enter_breakout_stock(symbol: str, event: str, ltp: float) -> None:
+    """Paper-trade the shares on the same breakout: long above PDH, short below PDL."""
+    lv = pdh_detector.levels(symbol)
+    is_long = event == "PDH_BREAKOUT"
+    buffer = settings.PDH_STOCK_SL_PCT / 100.0
+    sl = round(lv.prev_high * (1 - buffer), 2) if is_long else round(lv.prev_low * (1 + buffer), 2)
+    risk = abs(ltp - sl)
+    if risk <= 0 or (is_long and sl >= ltp) or ((not is_long) and sl <= ltp):
+        logger.info("%s %s stock entry skipped: price %.2f already past stop %.2f", event, symbol, ltp, sl)
+        return
+    sign = 1 if is_long else -1
+    t1, t2, t3 = (round(ltp + sign * n * risk, 2) for n in (1, 2, 3))
+    strategy = event + "_STOCK"
+    ok, msg, pos_id = paper_engine.execute_signal_entry(
+        symbol=symbol, side="BUY" if is_long else "SELL", price=ltp, stop_loss=sl,
+        target_1=t1, target_2=t2, target_3=t3, strategy=strategy,
+    )
+    logger.info("%s -> paper %s %s shares @ %.2f (SL %.2f): %s", event, "BUY" if is_long else "SELL",
+                symbol, ltp, sl, msg)
+    if ok:
+        pos = paper_engine.positions.get(pos_id, {})
+        await ws_hub.broadcast_channel("paper_trades", {
+            "action": "ORDER_FILLED", "symbol": symbol, "side": "BUY" if is_long else "SELL",
+            "price": ltp, "quantity": pos.get("quantity"), "position_id": pos_id,
+            "stop_loss": sl, "target_1": t1, "strategy": strategy,
+        })
+
+
 async def _manage_option_positions(provider, now_ist: datetime) -> None:
     """Mark open option positions to their live premium; square off breakout trades at EOD."""
     get_ltp = getattr(provider, "get_ltp_by_key", None)
@@ -135,9 +166,9 @@ async def _manage_option_positions(provider, now_ist: datetime) -> None:
             paper_engine.update_price_tick(pos["symbol"], ltp, ltp, ltp)
     if now_ist.time() >= _hhmm(settings.PDH_EOD_EXIT):
         closed = paper_engine.close_positions_where(
-            lambda p: p.get("strategy") in ("PDH_BREAKOUT", "PDL_BREAKDOWN"), "EOD_CLOSE")
+            lambda p: p.get("strategy") in BREAKOUT_STRATEGIES, "EOD_CLOSE")
         if closed:
-            logger.info("EOD square-off: closed %d breakout option position(s)", closed)
+            logger.info("EOD square-off: closed %d breakout position(s)", closed)
 
 
 async def live_broadcast_worker():
@@ -166,6 +197,8 @@ async def live_broadcast_worker():
                     event = pdh_detector.check(sym, q.ltp, now_ist)
                     if event:
                         await _enter_breakout_option(provider, sym, event, q.ltp)
+                        if settings.PDH_BUY_STOCK:
+                            await _enter_breakout_stock(sym, event, q.ltp)
             await _manage_option_positions(provider, now_ist)
 
             if loop.time() - last_refresh >= SIGNAL_REFRESH_SECONDS:
@@ -174,11 +207,13 @@ async def live_broadcast_worker():
 
             for sym, q in quotes.items():
                 # 1. Update open paper positions with live tick prices (Trailing SL & Target checks)
+                # Use the live price for SL/target checks. q.high/q.low are the whole session's
+                # range, which would stop out a trade opened after an earlier dip.
                 paper_engine.update_price_tick(
                     symbol=sym,
                     current_price=q.ltp,
-                    high=q.high,
-                    low=q.low
+                    high=q.ltp,
+                    low=q.ltp
                 )
 
                 # 2. Broadcast tick data
