@@ -174,21 +174,32 @@ export default function TradePilotDashboard() {
     const interval = setInterval(() => {
       refreshMarketQuotes();
     }, 4000);
-    return () => clearInterval(interval);
+    // Scanner, MTF matrix, positions and signals must follow the market too, not just load once
+    const fullRefresh = setInterval(() => {
+      refreshAllData(true);
+    }, 30000);
+    return () => {
+      clearInterval(interval);
+      clearInterval(fullRefresh);
+    };
   }, []);
 
   // Fetch chart when symbol or timeframe changes
   useEffect(() => {
     loadChart(selectedSymbol, selectedTimeframe);
+    const t = setInterval(() => loadChart(selectedSymbol, selectedTimeframe), 30000);
+    return () => clearInterval(t);
   }, [selectedSymbol, selectedTimeframe]);
 
   // Fetch option chain when underlying changes
   useEffect(() => {
     loadOptionChain(selectedOptionUnderlying);
+    const t = setInterval(() => loadOptionChain(selectedOptionUnderlying), 30000);
+    return () => clearInterval(t);
   }, [selectedOptionUnderlying]);
 
-  async function refreshAllData() {
-    setLoading(true);
+  async function refreshAllData(silent: boolean = false) {
+    if (!silent) setLoading(true);
     try {
       const [mStatus, mQuotes, stData, mtx, pAcct, pPos, pTrd, health] = await Promise.all([
         fetchMarketStatus().catch(() => null),
@@ -380,7 +391,7 @@ export default function TradePilotDashboard() {
             >
               CONNECT UPSTOX
             </a>
-          ) : upstox?.live_mode && !upstox.feed_connected ? (
+          ) : !upstox || (upstox.live_mode && !upstox.feed_connected) ? (
             <span className="text-xs bg-surfaceBorder text-mutedText px-2 py-0.5 rounded font-mono">
               UPSTOX CONNECTING…
             </span>
@@ -484,7 +495,7 @@ export default function TradePilotDashboard() {
           </button>
 
           <button
-            onClick={refreshAllData}
+            onClick={() => refreshAllData()}
             disabled={loading}
             className="p-1.5 rounded bg-surfaceHover border border-surfaceBorder text-mutedText hover:text-white transition"
             title="Refresh All"

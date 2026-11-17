@@ -4,10 +4,11 @@ Institutional-Grade Indian Financial Market Intelligence & Paper Trading Platfor
 """
 
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, time as dt_time
 from typing import AsyncGenerator, Dict
 import asyncio
 import logging
+import pytz
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -24,6 +25,7 @@ from app.api.v1.charts import router as charts_router
 from app.api.v1.backtest import router as backtest_router
 from app.api.v1.system import router as system_router
 from app.api.websocket_router import router as ws_router, ws_hub
+from app.strategies.pdh_breakout import PDHBreakoutDetector
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("tradepilot")
@@ -57,6 +59,87 @@ async def _refresh_signal_timeframe(provider, symbols) -> None:
             logger.exception("SwiftTrend refresh failed for %s", sym)
 
 
+IST = pytz.timezone("Asia/Kolkata")
+
+
+def _hhmm(value: str) -> dt_time:
+    h, m = value.split(":")
+    return dt_time(int(h), int(m))
+
+
+pdh_detector = PDHBreakoutDetector(
+    entry_cutoff=_hhmm(settings.PDH_ENTRY_CUTOFF),
+    trade_pdl_breakdown=settings.PDH_TRADE_PDL_BREAKDOWN,
+)
+
+
+async def _refresh_pdh_levels(provider, instruments, today) -> None:
+    """Load previous-session high/low for F&O stocks (once per day per symbol)."""
+    for inst in instruments:
+        if inst.segment != "EQUITY" or not inst.is_fno_eligible:
+            continue
+        if pdh_detector.has_levels_for(inst.symbol, today):
+            continue
+        try:
+            daily = await provider.get_historical_candles(inst.symbol, timeframe="1d", limit=5)
+            prev = [c for c in daily if c.timestamp.astimezone(IST).date() < today]
+            if prev:
+                pdh_detector.set_levels(inst.symbol, today, prev[-1].high, prev[-1].low)
+        except Exception:
+            logger.exception("PDH level load failed for %s", inst.symbol)
+
+
+async def _enter_breakout_option(provider, symbol: str, event: str, spot: float) -> None:
+    option_type = "CE" if event == "PDH_BREAKOUT" else "PE"
+    get_atm = getattr(provider, "get_atm_option", None)
+    if get_atm is None:
+        return  # demo provider: no real option chain to trade
+    opt = await get_atm(symbol, option_type)
+    lv = pdh_detector.levels(symbol)
+    level = lv.prev_high if event == "PDH_BREAKOUT" else lv.prev_low
+    if not opt:
+        logger.info("%s %s @ %.2f (level %.2f): no tradable ATM %s found", event, symbol, spot, level, option_type)
+        return
+    premium = opt["premium"]
+    sl = round(premium * (1 - settings.PDH_OPTION_SL_PCT / 100.0), 2)
+    risk = premium - sl
+    t1, t2, t3 = (round(premium + n * risk, 2) for n in (1, 2, 3))
+    ok, msg, pos_id = paper_engine.execute_signal_entry(
+        symbol=opt["name"], side="BUY", price=premium, stop_loss=sl,
+        target_1=t1, target_2=t2, target_3=t3,
+        lot_size=opt["lot_size"], is_option=True, strategy=event, instrument_key=opt["instrument_key"],
+    )
+    logger.info("%s %s @ %.2f broke %.2f -> paper BUY %s @ %.2f: %s", event, symbol, spot, level,
+                opt["name"], premium, msg)
+    await ws_hub.broadcast_channel("signals", {
+        "symbol": symbol, "timeframe": "LIVE", "signal": "BUY", "strategy": event,
+        "price": spot, "level": level, "option": opt["name"], "premium": premium,
+    })
+    if ok:
+        pos = paper_engine.positions.get(pos_id, {})
+        await ws_hub.broadcast_channel("paper_trades", {
+            "action": "ORDER_FILLED", "symbol": opt["name"], "side": "BUY", "price": premium,
+            "quantity": pos.get("quantity"), "position_id": pos_id, "stop_loss": sl, "target_1": t1,
+            "strategy": event,
+        })
+
+
+async def _manage_option_positions(provider, now_ist: datetime) -> None:
+    """Mark open option positions to their live premium; square off breakout trades at EOD."""
+    get_ltp = getattr(provider, "get_ltp_by_key", None)
+    for pos in list(paper_engine.positions.values()):
+        if pos["status"] != "OPEN" or not pos.get("instrument_key") or get_ltp is None:
+            continue
+        ltp = await get_ltp(pos["instrument_key"])
+        if ltp:
+            paper_engine.update_price_tick(pos["symbol"], ltp, ltp, ltp)
+    if now_ist.time() >= _hhmm(settings.PDH_EOD_EXIT):
+        closed = paper_engine.close_positions_where(
+            lambda p: p.get("strategy") in ("PDH_BREAKOUT", "PDL_BREAKDOWN"), "EOD_CLOSE")
+        if closed:
+            logger.info("EOD square-off: closed %d breakout option position(s)", closed)
+
+
 async def live_broadcast_worker():
     """
     Automated Intelligence Worker:
@@ -73,6 +156,17 @@ async def live_broadcast_worker():
             instruments = await provider.get_instruments()
             symbols = [i.symbol for i in instruments[:20]]
             quotes = await provider.get_quotes(symbols)
+            now_ist = datetime.now(IST)
+
+            if settings.PDH_BREAKOUT_ENABLED:
+                await _refresh_pdh_levels(provider, instruments, now_ist.date())
+                for sym, q in quotes.items():
+                    if q.is_demo or q.freshness == "STALE":
+                        continue
+                    event = pdh_detector.check(sym, q.ltp, now_ist)
+                    if event:
+                        await _enter_breakout_option(provider, sym, event, q.ltp)
+            await _manage_option_positions(provider, now_ist)
 
             if loop.time() - last_refresh >= SIGNAL_REFRESH_SECONDS:
                 await _refresh_signal_timeframe(provider, symbols)

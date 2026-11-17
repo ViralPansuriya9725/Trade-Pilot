@@ -72,7 +72,7 @@ class UpstoxProvider(MarketDataProvider):
         self._ticks: Dict[str, Dict[str, Any]] = {}      # instrument_key -> merged tick fields
         self._tick_seen_at: Dict[str, float] = {}        # instrument_key -> wall-clock receive time
         self._rest_quotes: Dict[str, QuoteSchema] = {}
-        self._rest_quotes_at: float = 0.0
+        self._rest_fetched_at: Dict[str, float] = {}     # instrument_key -> last REST fetch (monotonic)
         self._last_rest_error: Optional[str] = None
 
     # ------------------------------------------------------------------ lifecycle
@@ -91,7 +91,7 @@ class UpstoxProvider(MarketDataProvider):
         self.options.last_error = None
         self._last_rest_error = None
         self.ws.last_error = None
-        self._rest_quotes_at = 0.0
+        self._rest_fetched_at.clear()
         self.ws.wake()
 
     async def disconnect(self) -> None:
@@ -138,12 +138,16 @@ class UpstoxProvider(MarketDataProvider):
         )
 
     async def _refresh_rest_quotes(self, keys: List[str]) -> None:
-        if not keys or time.monotonic() - self._rest_quotes_at < REST_QUOTE_TTL_SECONDS:
+        now_m = time.monotonic()
+        keys = [k for k in keys
+                if k not in self._rest_fetched_at or now_m - self._rest_fetched_at[k] >= REST_QUOTE_TTL_SECONDS]
+        if not keys:
             return
         token = self.auth.get_token()
         if not token:
             return
-        self._rest_quotes_at = time.monotonic()
+        for k in keys:
+            self._rest_fetched_at[k] = now_m
         headers = {"Accept": "application/json", "Authorization": f"Bearer {token}"}
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
@@ -330,6 +334,72 @@ class UpstoxProvider(MarketDataProvider):
             "theta": round(float(gk.get("theta") or 0.0), 4),
             "vega": round(float(gk.get("vega") or 0.0), 4),
         }
+
+    # ------------------------------------------------------------------ stock options (paper trades)
+    async def get_atm_option(self, symbol: str, option_type: str = "CE") -> Optional[Dict[str, Any]]:
+        """
+        Nearest-expiry ATM option of a stock: instrument key, strike, expiry, premium and lot size.
+        On expiry day the next expiry is used (an expiring option is not bought).
+        """
+        instruments = await self.instruments.sync_instruments()
+        inst = next((i for i in instruments if i.symbol == symbol.upper()), None)
+        if inst is None or not inst.is_fno_eligible:
+            return None
+        expiries = await self.options.get_expiries(inst.id)
+        today = datetime.now(IST).strftime("%Y-%m-%d")
+        upcoming = [e for e in expiries if e > today]
+        if not upcoming:
+            return None
+        expiry = upcoming[0]
+        rows = await self.options.get_option_chain(inst.id, expiry)
+        if not rows:
+            return None
+        spot = float(rows[0].get("underlying_spot_price") or 0.0)
+        if not spot:
+            return None
+        row = min(rows, key=lambda r: abs(float(r.get("strike_price") or 0.0) - spot))
+        leg = row.get("call_options" if option_type == "CE" else "put_options") or {}
+        key = leg.get("instrument_key")
+        premium = float((leg.get("market_data") or {}).get("ltp") or 0.0)
+        if not key or premium <= 0:
+            return None
+        strike = float(row["strike_price"])
+        exp_label = datetime.strptime(expiry, "%Y-%m-%d").strftime("%d%b").upper()
+        strike_label = int(strike) if strike.is_integer() else strike
+        await self.ws.subscribe([key])  # stream the premium for SL/target tracking
+        return {
+            "name": f"{inst.symbol} {exp_label} {strike_label} {option_type}",
+            "underlying": inst.symbol,
+            "instrument_key": key,
+            "strike": strike,
+            "expiry": expiry,
+            "option_type": option_type,
+            "premium": premium,
+            "lot_size": inst.lot_size,
+            "spot": spot,
+        }
+
+    async def get_ltp_by_key(self, instrument_key: str) -> Optional[float]:
+        """Live LTP for any instrument key (option premium): feed tick if fresh, else REST."""
+        tick = self._ticks.get(instrument_key)
+        age = time.time() - self._tick_seen_at.get(instrument_key, 0.0)
+        if tick and tick.get("ltp") and self.ws.is_connected and age < TICK_STALE_SECONDS:
+            return float(tick["ltp"])
+        token = self.auth.get_token()
+        if not token:
+            return float(tick["ltp"]) if tick and tick.get("ltp") else None
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.get(f"{UPSTOX_V2_URL}/market-quote/ltp",
+                                        params={"instrument_key": instrument_key},
+                                        headers={"Accept": "application/json", "Authorization": f"Bearer {token}"})
+            if resp.status_code == 200:
+                for item in resp.json().get("data", {}).values():
+                    if item.get("last_price"):
+                        return float(item["last_price"])
+        except Exception as exc:
+            logger.warning("Upstox LTP for %s failed: %s", instrument_key, exc)
+        return float(tick["ltp"]) if tick and tick.get("ltp") else None
 
     async def get_market_status(self) -> MarketStatusSchema:
         return await self.status.get_status(

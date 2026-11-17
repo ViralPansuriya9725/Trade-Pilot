@@ -69,6 +69,13 @@ class Settings(BaseSettings):
     SEBI_CHARGES_PCT: float = 0.0001
     STAMP_DUTY_BUY_PCT: float = 0.003
 
+    # Previous-Day-High breakout -> buy the stock's ATM option (paper trades only)
+    PDH_BREAKOUT_ENABLED: bool = True
+    PDH_TRADE_PDL_BREAKDOWN: bool = False   # also buy ATM PE when price breaks the previous day LOW
+    PDH_OPTION_SL_PCT: float = 30.0         # stop loss: premium falls this % below entry
+    PDH_ENTRY_CUTOFF: str = "15:00"         # no new breakout entries after this IST time
+    PDH_EOD_EXIT: str = "15:15"             # square off breakout option positions at this IST time
+
     # SwiftTrend Parameters
     SWIFTTREND_PERIOD: int = 100
     SWIFTTREND_BAND_MULTIPLIER: float = 2.5

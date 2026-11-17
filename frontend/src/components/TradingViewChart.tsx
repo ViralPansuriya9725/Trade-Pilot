@@ -10,6 +10,10 @@ interface ChartProps {
   timeframe: string;
 }
 
+// Lightweight Charts renders UTC; shift by +5:30 so candles show NSE (IST) clock times.
+const IST_OFFSET_SECONDS = 19800;
+const toIST = (t: number): Time => (t + IST_OFFSET_SECONDS) as Time;
+
 export default function TradingViewChart({ candles, symbol, timeframe }: ChartProps) {
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -60,7 +64,7 @@ export default function TradingViewChart({ candles, symbol, timeframe }: ChartPr
     });
 
     const formattedCandles: CandlestickData<Time>[] = candles.map((c) => ({
-      time: c.time as Time,
+      time: toIST(c.time),
       open: c.open,
       high: c.high,
       low: c.low,
@@ -81,7 +85,7 @@ export default function TradingViewChart({ candles, symbol, timeframe }: ChartPr
     });
     volumeSeries.setData(
       candles.map((c) => ({
-        time: c.time as Time,
+        time: toIST(c.time),
         value: c.volume,
         color: c.close >= c.open ? "rgba(8, 153, 129, 0.3)" : "rgba(242, 54, 69, 0.3)",
       }))
@@ -96,7 +100,7 @@ export default function TradingViewChart({ candles, symbol, timeframe }: ChartPr
     const avgLineData: LineData<Time>[] = candles
       .filter((c) => c.avg_line !== null && c.avg_line !== undefined)
       .map((c) => ({
-        time: c.time as Time,
+        time: toIST(c.time),
         value: c.avg_line as number,
       }));
     if (avgLineData.length > 0) {
@@ -113,7 +117,7 @@ export default function TradingViewChart({ candles, symbol, timeframe }: ChartPr
     const marginLineData: LineData<Time>[] = candles
       .filter((c) => c.margin_line !== null && c.margin_line !== undefined)
       .map((c) => ({
-        time: c.time as Time,
+        time: toIST(c.time),
         value: c.margin_line as number,
       }));
     if (marginLineData.length > 0) {
@@ -125,7 +129,7 @@ export default function TradingViewChart({ candles, symbol, timeframe }: ChartPr
     candles.forEach((c) => {
       if (c.signal === "BUY") {
         markers.push({
-          time: c.time as Time,
+          time: toIST(c.time),
           position: "belowBar",
           color: "#089981",
           shape: "arrowUp",
@@ -133,7 +137,7 @@ export default function TradingViewChart({ candles, symbol, timeframe }: ChartPr
         });
       } else if (c.signal === "SELL") {
         markers.push({
-          time: c.time as Time,
+          time: toIST(c.time),
           position: "aboveBar",
           color: "#f23645",
           shape: "arrowDown",

@@ -31,16 +31,12 @@ else
 fi
 
 # 3. Launch Desktop Trading Window
-#    If today's Upstox login is missing, open the Upstox login first; it returns to the dashboard.
+#    Always open the dashboard; if today's Upstox login is missing it shows a CONNECT UPSTOX button.
 URL="http://localhost:3000"
 for _ in $(seq 1 20); do
-    curl -s -o /dev/null http://127.0.0.1:8000/api/v1/system/upstox/status && break
+    curl -s -o /dev/null "$URL" && break
     sleep 1
 done
-if curl -s http://127.0.0.1:8000/api/v1/system/upstox/status | grep -q '"needs_login":true'; then
-    echo "Upstox login needed today - opening Upstox login..."
-    URL="http://localhost:8000/api/v1/system/upstox/login"
-fi
 
 echo "Opening TradePilot..."
 if [ -d "/Applications/Google Chrome.app" ]; then

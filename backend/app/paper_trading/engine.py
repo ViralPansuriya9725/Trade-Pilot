@@ -73,10 +73,15 @@ class PaperTradingEngine:
         target_1: float,
         target_2: float,
         target_3: float,
-        signal_id: Optional[int] = None
+        signal_id: Optional[int] = None,
+        lot_size: int = 1,
+        is_option: bool = False,
+        strategy: str = "SWIFTTREND",
+        instrument_key: Optional[str] = None,
     ) -> Tuple[bool, Optional[str], Optional[str]]:
         """
         Calculates position size using risk budget and executes simulated order.
+        Options: quantity is whole lots and the full premium is paid (no leverage).
         """
         equity = self.get_current_equity()
         risk_per_unit = abs(price - stop_loss)
@@ -85,12 +90,20 @@ class PaperTradingEngine:
 
         # Risk budget: 1% of total equity
         risk_budget = equity * (settings.MAX_RISK_PER_TRADE_PCT / 100.0)
-        quantity = max(1, int(risk_budget / risk_per_unit))
+        lot_size = max(1, int(lot_size))
+        if lot_size > 1:
+            lots = int(risk_budget / (risk_per_unit * lot_size))
+            if lots < 1:
+                return False, (f"1 lot ({lot_size} qty) risks ₹{risk_per_unit * lot_size:,.0f}, "
+                               f"over the ₹{risk_budget:,.0f} per-trade risk budget."), None
+            quantity = lots * lot_size
+        else:
+            quantity = max(1, int(risk_budget / risk_per_unit))
 
         # Check risk limits
         allowed, reason = self.risk_manager.validate_new_order(
             symbol=symbol,
-            current_open_positions_count=len(self.positions),
+            current_open_positions_count=self.open_position_count(),
             equity=equity,
             risk_per_trade_inr=quantity * risk_per_unit
         )
@@ -102,8 +115,9 @@ class PaperTradingEngine:
         slippage = price * slippage_pct
         fill_price = price + slippage if side == "BUY" else price - slippage
 
-        charges = self.calculate_charges(side, fill_price, quantity)
-        margin_required = (fill_price * quantity) / 5.0  # 5x intraday MIS leverage
+        charges = self.calculate_charges(side, fill_price, quantity, is_option=is_option)
+        # Option buying needs the full premium; equity intraday uses 5x MIS leverage
+        margin_required = fill_price * quantity if is_option else (fill_price * quantity) / 5.0
 
         if self.current_balance < margin_required + charges["total_charges"]:
             return False, "Insufficient virtual balance for margin requirements.", None
@@ -133,6 +147,10 @@ class PaperTradingEngine:
             "total_charges": charges["total_charges"],
             "status": "OPEN",
             "opened_at": datetime.utcnow(),
+            "lot_size": lot_size,
+            "is_option": is_option,
+            "strategy": strategy,
+            "instrument_key": instrument_key,
         }
 
         self.risk_manager.register_position_opened(symbol)
@@ -167,29 +185,53 @@ class PaperTradingEngine:
                 if (is_long and high >= pos["target_1"]) or ((not is_long) and low <= pos["target_1"]):
                     pos["target_1_hit"] = True
                     # Book partial
-                    partial_qty = max(1, qty // 3)
+                    partial_qty = self._partial_qty(pos, 3)
                     self._book_partial(pid, pos["target_1"], partial_qty, "TARGET_1")
                     # Trail SL to entry
                     pos["stop_loss"] = pos["entry_price"]
+                    if pos["status"] != "OPEN":
+                        continue  # whole position booked (e.g. a single option lot)
 
             # 3. Target 2 Check: Book 1/3
             if pos["target_1_hit"] and (not pos["target_2_hit"]):
                 if (is_long and high >= pos["target_2"]) or ((not is_long) and low <= pos["target_2"]):
                     pos["target_2_hit"] = True
-                    partial_qty = max(1, pos["quantity"] // 2)
+                    partial_qty = self._partial_qty(pos, 2)
                     self._book_partial(pid, pos["target_2"], partial_qty, "TARGET_2")
+                    if pos["status"] != "OPEN":
+                        continue
 
             # 4. Target 3 Check: Exit final runner
             if pos["target_2_hit"]:
                 if (is_long and high >= pos["target_3"]) or ((not is_long) and low <= pos["target_3"]):
                     self._close_position(pid, pos["target_3"], exit_reason="TARGET_3")
 
+    @staticmethod
+    def _partial_qty(pos: Dict, parts: int) -> int:
+        """Quantity to book at a target: a 1/parts share, rounded to whole lots for options."""
+        lot = pos.get("lot_size", 1) or 1
+        lots_open = pos["quantity"] // lot
+        return max(1, lots_open // parts) * lot if lot > 1 else max(1, pos["quantity"] // parts)
+
+    def open_position_count(self) -> int:
+        return sum(1 for p in self.positions.values() if p["status"] == "OPEN")
+
+    def close_positions_where(self, predicate, exit_reason: str) -> int:
+        """Close every open position matching predicate(pos) at its last price (e.g. EOD square-off)."""
+        ids = [pid for pid, p in self.positions.items() if p["status"] == "OPEN" and predicate(p)]
+        for pid in ids:
+            self._close_position(pid, self.positions[pid]["current_price"], exit_reason=exit_reason)
+        return len(ids)
+
     def _book_partial(self, position_id: str, exit_price: float, qty_to_book: int, reason: str) -> None:
         pos = self.positions[position_id]
+        if qty_to_book >= pos["quantity"]:
+            self._close_position(position_id, exit_price, exit_reason=reason)
+            return
         is_long = pos["side"] == "LONG"
         exit_side = "SELL" if is_long else "BUY"
 
-        charges = self.calculate_charges(exit_side, exit_price, qty_to_book)
+        charges = self.calculate_charges(exit_side, exit_price, qty_to_book, is_option=pos.get("is_option", False))
         gross_pnl = (exit_price - pos["entry_price"]) * qty_to_book if is_long else (pos["entry_price"] - exit_price) * qty_to_book
         net_pnl = gross_pnl - charges["total_charges"]
 
@@ -221,7 +263,7 @@ class PaperTradingEngine:
         is_long = pos["side"] == "LONG"
         exit_side = "SELL" if is_long else "BUY"
 
-        charges = self.calculate_charges(exit_side, exit_price, qty)
+        charges = self.calculate_charges(exit_side, exit_price, qty, is_option=pos.get("is_option", False))
         gross_pnl = (exit_price - pos["entry_price"]) * qty if is_long else (pos["entry_price"] - exit_price) * qty
         net_pnl = gross_pnl - charges["total_charges"]
 
