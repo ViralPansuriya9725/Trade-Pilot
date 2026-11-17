@@ -66,6 +66,11 @@ import {
 
 import TradingViewChart from "@/components/TradingViewChart";
 
+const fmtDay = (d?: string | null) =>
+  d ? new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : "—";
+const inr0 = (n?: number | null) => `₹${(n ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+const heldLabel = (days?: number) => (days && days > 0 ? `${days}d` : "Today");
+
 export default function TradePilotDashboard() {
   // Navigation tabs
   const [activeTab, setActiveTab] = useState<
@@ -783,6 +788,10 @@ export default function TradePilotDashboard() {
                       : "1% risk/trade"}
                   </span>
                 </div>
+                <div className="text-xs mt-1 font-mono text-warning">
+                  Carried forward: {paperAcct?.carried_count ?? 0}
+                  {paperAcct?.carried_count ? ` (${inr0(paperAcct?.carried_invested)})` : ""}
+                </div>
               </div>
 
               <div className="bg-surface border border-surfaceBorder rounded-lg p-3.5">
@@ -898,6 +907,69 @@ export default function TradePilotDashboard() {
                     </div>
                   )}
                 </div>
+              </div>
+            </div>
+
+            {/* Carried Forward Positions */}
+            <div className="bg-surface border border-warning/40 rounded-lg p-4">
+              <div className="flex items-center justify-between pb-3 border-b border-surfaceBorder mb-3">
+                <h3 className="font-bold text-sm text-white">
+                  Carried Forward Positions ({paperPositions.filter((p) => p.carried_forward).length})
+                </h3>
+                <span className="text-xs text-mutedText font-mono">
+                  Held overnight · exit at stop loss, target or expiry day 15:15
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs font-mono">
+                  <thead className="bg-surfaceHover/80 text-mutedText uppercase">
+                    <tr>
+                      <th className="py-2.5 px-3">Symbol</th>
+                      <th className="py-2.5 px-3">Bought On</th>
+                      <th className="py-2.5 px-3">Held</th>
+                      <th className="py-2.5 px-3">Expiry</th>
+                      <th className="py-2.5 px-3">Qty</th>
+                      <th className="py-2.5 px-3">Entry → Now</th>
+                      <th className="py-2.5 px-3">Invested</th>
+                      <th className="py-2.5 px-3">SL / Target</th>
+                      <th className="py-2.5 px-3">P&L</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-surfaceBorder">
+                    {paperPositions
+                      .filter((p) => p.carried_forward)
+                      .map((pos) => (
+                        <tr key={pos.id} className="hover:bg-surfaceHover/50 transition">
+                          <td className="py-2.5 px-3 font-bold text-white">{pos.symbol}</td>
+                          <td className="py-2.5 px-3">{fmtDay(pos.opened_on)}</td>
+                          <td className="py-2.5 px-3 text-warning font-semibold">{heldLabel(pos.days_held)}</td>
+                          <td className="py-2.5 px-3">{fmtDay(pos.expiry)}</td>
+                          <td className="py-2.5 px-3 tabular-nums">
+                            {pos.quantity}
+                            {pos.lots ? <span className="text-mutedText"> ({pos.lots}L)</span> : null}
+                          </td>
+                          <td className="py-2.5 px-3 tabular-nums">
+                            {pos.entry_price.toFixed(2)} → <span className="text-white font-semibold">{pos.current_price.toFixed(2)}</span>
+                          </td>
+                          <td className="py-2.5 px-3 tabular-nums">{inr0(pos.invested_amount)}</td>
+                          <td className="py-2.5 px-3 tabular-nums">
+                            <span className="text-bearish">{pos.stop_loss.toFixed(2)}</span> /{" "}
+                            <span className="text-bullish">{pos.target_1.toFixed(2)}</span>
+                          </td>
+                          <td className={`py-2.5 px-3 font-bold tabular-nums ${pos.unrealized_pnl >= 0 ? "text-bullish" : "text-bearish"}`}>
+                            {pos.unrealized_pnl >= 0 ? "+" : ""}₹{pos.unrealized_pnl.toFixed(2)} ({pos.pnl_pct.toFixed(2)}%)
+                          </td>
+                        </tr>
+                      ))}
+                    {paperPositions.filter((p) => p.carried_forward).length === 0 && (
+                      <tr>
+                        <td colSpan={9} className="py-6 text-center text-mutedText text-xs font-mono">
+                          No positions carried forward. Today&apos;s buys appear here from the next trading day.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
               </div>
             </div>
           </div>
@@ -1472,9 +1544,9 @@ export default function TradePilotDashboard() {
                       <th className="py-2.5 px-3">Invested (₹)</th>
                       <th className="py-2.5 px-3">Value Now (₹)</th>
                       <th className="py-2.5 px-3">Stop Loss</th>
-                      <th className="py-2.5 px-3">Target 1</th>
-                      <th className="py-2.5 px-3">Target 2</th>
-                      <th className="py-2.5 px-3">Target 3</th>
+                      <th className="py-2.5 px-3">Target</th>
+                      <th className="py-2.5 px-3">Held</th>
+                      <th className="py-2.5 px-3">Expiry</th>
                       <th className="py-2.5 px-3">Unrealized P&L</th>
                     </tr>
                   </thead>
@@ -1507,8 +1579,16 @@ export default function TradePilotDashboard() {
                         <td className="py-2.5 px-3 tabular-nums">₹{pos.current_value?.toLocaleString("en-IN", { maximumFractionDigits: 0 })}</td>
                         <td className="py-2.5 px-3 text-bearish tabular-nums">{pos.stop_loss.toFixed(2)}</td>
                         <td className="py-2.5 px-3 text-bullish tabular-nums">{pos.target_1.toFixed(2)}</td>
-                        <td className="py-2.5 px-3 text-bullish tabular-nums">{pos.target_2.toFixed(2)}</td>
-                        <td className="py-2.5 px-3 text-bullish tabular-nums">{pos.target_3.toFixed(2)}</td>
+                        <td className="py-2.5 px-3">
+                          {pos.carried_forward ? (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-warning/15 text-warning">
+                              CARRIED · {heldLabel(pos.days_held)}
+                            </span>
+                          ) : (
+                            <span className="text-mutedText">Today</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 tabular-nums">{fmtDay(pos.expiry)}</td>
                         <td
                           className={`py-2.5 px-3 font-bold tabular-nums ${
                             pos.unrealized_pnl >= 0 ? "text-bullish" : "text-bearish"

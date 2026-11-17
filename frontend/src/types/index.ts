@@ -140,6 +140,8 @@ export interface PaperAccountSummary {
   used_margin: number;
   total_invested: number;
   capital_per_trade?: number;
+  carried_count?: number;
+  carried_invested?: number;
   current_value: number;
   unrealized_pnl: number;
   realized_pnl: number;
@@ -175,6 +177,10 @@ export interface PaperPosition {
   lots: number | null;
   is_option: boolean;
   strategy: string | null;
+  expiry?: string | null;
+  opened_on?: string | null;
+  days_held?: number;
+  carried_forward?: boolean;
 }
 
 export interface PaperTradeAudit {

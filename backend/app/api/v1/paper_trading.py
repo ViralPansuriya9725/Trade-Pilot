@@ -32,9 +32,14 @@ async def get_paper_account():
 
 @router.get("/positions", response_model=List[PaperPositionSchema])
 async def get_paper_positions():
+    from datetime import datetime
+    import pytz
+
+    today = datetime.now(pytz.timezone("Asia/Kolkata")).date()
     res: List[PaperPositionSchema] = []
     for p in paper_engine.positions.values():
         if p["status"] == "OPEN":
+            opened_on = paper_engine.opened_on_ist(p)
             pnl_pct = ((p["current_price"] - p["entry_price"]) / p["entry_price"] * 100.0) if p["side"] == "LONG" else (
                 (p["entry_price"] - p["current_price"]) / p["entry_price"] * 100.0
             )
@@ -61,7 +66,13 @@ async def get_paper_positions():
                 lots=(p["quantity"] // p["lot_size"]) if p.get("lot_size", 1) > 1 else None,
                 is_option=p.get("is_option", False),
                 strategy=p.get("strategy"),
+                expiry=p.get("expiry"),
+                opened_on=opened_on.isoformat() if opened_on else None,
+                days_held=(today - opened_on).days if opened_on else 0,
+                carried_forward=bool(opened_on and opened_on < today),
             ))
+    # carried-forward (oldest) first
+    res.sort(key=lambda r: (not r.carried_forward, r.opened_on or ""))
     return res
 
 

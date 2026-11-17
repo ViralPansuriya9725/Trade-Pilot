@@ -15,6 +15,8 @@ class PaperAccountSummary(BaseModel):
     total_invested: float = 0.0     # entry value of open positions (options: premium x qty)
     current_value: float = 0.0      # what those open positions are worth now
     capital_per_trade: float = 0.0  # fixed ₹ per option buy (0 = sized by 1% risk)
+    carried_count: int = 0          # open positions bought on an earlier day
+    carried_invested: float = 0.0
     unrealized_pnl: float
     realized_pnl: float
     total_charges_paid: float
@@ -62,6 +64,10 @@ class PaperPositionSchema(BaseModel):
     lots: Optional[int] = None
     is_option: bool = False
     strategy: Optional[str] = None
+    expiry: Optional[str] = None          # option expiry, YYYY-MM-DD
+    opened_on: Optional[str] = None       # IST trading date the buy was made
+    days_held: int = 0                    # calendar days since opened_on
+    carried_forward: bool = False         # bought on an earlier day and held overnight
 
 
 class PaperTradeAuditSchema(BaseModel):

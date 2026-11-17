@@ -96,6 +96,25 @@ class PaperTradingEngine:
         except OSError:
             logger.exception("Could not save open positions to %s", self.open_path)
 
+    @staticmethod
+    def opened_on_ist(pos: Dict):
+        """IST calendar date the position was opened."""
+        import pytz
+        ts = pos.get("opened_at")
+        if isinstance(ts, str):
+            ts = datetime.fromisoformat(ts)
+        if ts is None:
+            return None
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        return ts.astimezone(pytz.timezone("Asia/Kolkata")).date()
+
+    def is_carried_forward(self, pos: Dict, today=None) -> bool:
+        import pytz
+        today = today or datetime.now(pytz.timezone("Asia/Kolkata")).date()
+        opened = self.opened_on_ist(pos)
+        return bool(opened and opened < today)
+
     def set_position_fields(self, position_id: str, **fields) -> None:
         pos = self.positions.get(position_id)
         if pos:
@@ -503,6 +522,8 @@ class PaperTradingEngine:
             total_invested=round(total_invested, 2),
             current_value=round(current_value, 2),
             capital_per_trade=float(settings.OPTION_CAPITAL_PER_TRADE or 0),
+            carried_count=sum(1 for p in open_pos if self.is_carried_forward(p)),
+            carried_invested=round(sum(self.invested_amount(p) for p in open_pos if self.is_carried_forward(p)), 2),
             unrealized_pnl=round(unrealized, 2),
             realized_pnl=round(realized, 2),
             total_charges_paid=round(total_charges, 2),

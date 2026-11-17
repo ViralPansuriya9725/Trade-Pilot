@@ -124,3 +124,30 @@ def test_eod_keeps_carry_forward_and_closes_only_expiring(monkeypatch):
     asyncio.run(m._manage_option_positions(NoQuotes(), IST.localize(datetime(2026, 11, 17, 15, 16))))
     assert eng.positions[ids["B"]]["status"] == "CLOSED"            # expires today -> squared off
     assert eng.positions[ids["A"]]["status"] == "OPEN"              # carried forward overnight
+
+
+def test_positions_api_flags_carried_forward():
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+    from app.api.v1 import paper_trading as api
+
+    eng = api.paper_engine
+    eng.positions.clear(); eng.risk_manager._active_symbols.clear()
+    eng.current_balance = 1_000_000.0
+    for name in ("OLD 24NOV 100 CE", "NEW 24NOV 100 CE"):
+        ok, msg, pid = eng.execute_signal_entry(
+            symbol=name, side="BUY", price=10.0, stop_loss=9.0, target_1=12.0, target_2=12.0,
+            target_3=12.0, lot_size=100, is_option=True, book_full_at_target=True, capital_per_trade=50_000.0,
+        )
+        assert ok, msg
+        eng.set_position_fields(pid, expiry="2026-11-24")
+        if name.startswith("OLD"):
+            eng.positions[pid]["opened_at"] = datetime.now(timezone.utc) - timedelta(days=2)
+
+    rows = asyncio.run(api.get_paper_positions())
+    assert [r.symbol for r in rows] == ["OLD 24NOV 100 CE", "NEW 24NOV 100 CE"]   # carried first
+    assert rows[0].carried_forward and rows[0].days_held == 2 and rows[0].expiry == "2026-11-24"
+    assert not rows[1].carried_forward and rows[1].days_held == 0
+    summary = eng.get_summary()
+    assert summary.carried_count == 1 and summary.carried_invested == round(eng.invested_amount(eng.positions[[k for k, p in eng.positions.items() if p["symbol"].startswith("OLD")][0]]), 2)
+    eng.positions.clear(); eng.risk_manager._active_symbols.clear()
