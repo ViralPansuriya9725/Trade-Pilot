@@ -1,0 +1,123 @@
+"""
+Application Configuration Settings.
+Loaded from environment variables and .env file.
+"""
+
+import os
+from pathlib import Path
+from typing import List, Optional
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field
+
+
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
+_PROJECT_DIR = _BACKEND_DIR.parent
+
+
+class Settings(BaseSettings):
+    # Project-root .env first, backend/.env overrides; works no matter which folder uvicorn starts from.
+    model_config = SettingsConfigDict(
+        env_file=(str(_PROJECT_DIR / ".env"), str(_BACKEND_DIR / ".env")),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # App Identity
+    APP_NAME: str = "TradePilot"
+    APP_ENV: str = "development"
+    DEBUG: bool = True
+    PORT: int = 8000
+    HOST: str = "0.0.0.0"
+    CORS_ORIGINS: List[str] = ["http://localhost:3000", "http://127.0.0.1:3000", "*"]
+    TIMEZONE: str = "Asia/Kolkata"
+
+    # Market Data Mode
+    DATA_PROVIDER: str = "upstox"  # "upstox" or "demo"
+    DEMO_MODE: bool = False  # Force demo even when a token is present. Demo is used anyway if no token.
+
+    # Upstox API V3 Credentials
+    UPSTOX_CLIENT_ID: Optional[str] = None
+    UPSTOX_CLIENT_SECRET: Optional[str] = None
+    UPSTOX_REDIRECT_URI: str = "http://127.0.0.1:3000/callback"
+    # Optional manual override; normally left blank and filled by the "Connect Upstox" login.
+    UPSTOX_ACCESS_TOKEN: Optional[str] = None
+    # Optional: another .env holding UPSTOX_API_KEY / UPSTOX_API_SECRET / UPSTOX_REDIRECT_URI
+    # (your Upstox developer app), so the keys live in one place.
+    UPSTOX_APP_ENV_FILE: Optional[str] = None
+
+    # Where the browser lands after the Upstox login
+    FRONTEND_URL: str = "http://localhost:3000"
+
+    # Database & Cache
+    DATABASE_URL: str = "sqlite+aiosqlite:///./tradepilot.db"
+    REDIS_URL: str = "redis://localhost:6379/0"
+
+    # Paper Trading Controls
+    INITIAL_VIRTUAL_CAPITAL: float = 1_000_000.0  # 10 Lakhs INR
+    MAX_RISK_PER_TRADE_PCT: float = 1.0  # 1% per trade
+    MAX_CONCURRENT_POSITIONS: int = 5
+    MAX_DAILY_LOSS_PCT: float = 3.0  # 3% daily circuit breaker
+    ENABLE_AUTO_PAPER_TRADING: bool = True
+    CONSERVATIVE_SLIPPAGE_BPS: float = 5.0  # 5 bps slippage
+
+    # Statutory Charges (Indian Equity/F&O Defaults)
+    BROKERAGE_FLAT_INR: float = 20.0
+    STT_EQUITY_INTRA_SELL_PCT: float = 0.025  # 0.025% on sell side for intraday equity
+    STT_OPTIONS_SELL_PCT: float = 0.125  # 0.125% on premium
+    EXCHANGE_TURNOVER_PCT: float = 0.00325
+    GST_PCT: float = 18.0  # 18% on (brokerage + exchange charges)
+    SEBI_CHARGES_PCT: float = 0.0001
+    STAMP_DUTY_BUY_PCT: float = 0.003
+
+    # SwiftTrend Parameters
+    SWIFTTREND_PERIOD: int = 100
+    SWIFTTREND_BAND_MULTIPLIER: float = 2.5
+    SWIFTTREND_TOLERANCE_MULTIPLIER: float = 2.5
+
+    def _read_app_env(self) -> dict:
+        values: dict = {}
+        if not self.UPSTOX_APP_ENV_FILE:
+            return values
+        try:
+            with open(os.path.expanduser(self.UPSTOX_APP_ENV_FILE), encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if line and not line.startswith("#") and "=" in line:
+                        k, v = line.split("=", 1)
+                        values[k.strip()] = v.strip().strip("'\"")
+        except OSError:
+            pass
+        return values
+
+    def get_upstox_app_credentials(self) -> tuple:
+        """(client_id, client_secret, redirect_uri) of your Upstox developer app."""
+        ext = self._read_app_env()
+        client_id = self.UPSTOX_CLIENT_ID or ext.get("UPSTOX_CLIENT_ID") or ext.get("UPSTOX_API_KEY")
+        secret = self.UPSTOX_CLIENT_SECRET or ext.get("UPSTOX_CLIENT_SECRET") or ext.get("UPSTOX_API_SECRET")
+        redirect = ext.get("UPSTOX_REDIRECT_URI") or self.UPSTOX_REDIRECT_URI
+        return client_id or None, secret or None, redirect
+
+    def get_upstox_token(self) -> Optional[str]:
+        """Token from today's "Connect Upstox" login, else the optional manual override."""
+        from app.providers.upstox import session_store  # local import: avoids a cycle
+        token = session_store.get_token()
+        if token:
+            return token
+        manual = (self.UPSTOX_ACCESS_TOKEN or "").strip().strip("'\"")
+        return manual or None
+
+    @property
+    def is_upstox_login_configured(self) -> bool:
+        client_id, secret, _ = self.get_upstox_app_credentials()
+        return bool(client_id and secret)
+
+    @property
+    def is_upstox_configured(self) -> bool:
+        return self.is_upstox_login_configured or bool(self.get_upstox_token())
+
+    @property
+    def use_live_data(self) -> bool:
+        return self.is_upstox_configured and not self.DEMO_MODE
+
+
+settings = Settings()

@@ -1,0 +1,168 @@
+import {
+  MarketStatus,
+  Quote,
+  SwiftTrendScannerItem,
+  MTFMatrixRow,
+  OptionChainResponse,
+  CandleResponse,
+  PaperAccountSummary,
+  PaperPosition,
+  PaperTradeAudit,
+  BacktestSummary,
+} from "@/types";
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
+
+export async function fetchMarketStatus(): Promise<MarketStatus> {
+  const res = await fetch(`${API_BASE}/market/status`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch market status");
+  return res.json();
+}
+
+export async function fetchMarketQuotes(): Promise<Quote[]> {
+  const res = await fetch(`${API_BASE}/market/scanner`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch market quotes");
+  return res.json();
+}
+
+export async function fetchSwiftTrendScanner(
+  timeframe: string = "15m",
+  signal?: string
+): Promise<SwiftTrendScannerItem[]> {
+  let url = `${API_BASE}/swifttrend/scanner?timeframe=${timeframe}`;
+  if (signal) url += `&filter_signal=${signal}`;
+  const res = await fetch(url, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch SwiftTrend scanner");
+  return res.json();
+}
+
+export async function fetchSwiftTrendMatrix(): Promise<MTFMatrixRow[]> {
+  const res = await fetch(`${API_BASE}/swifttrend/matrix`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch SwiftTrend matrix");
+  return res.json();
+}
+
+export async function fetchOptionChain(
+  symbol: string = "NIFTY",
+  expiry?: string
+): Promise<OptionChainResponse> {
+  let url = `${API_BASE}/options/chain/${symbol}`;
+  if (expiry) url += `?expiry_date=${expiry}`;
+  const res = await fetch(url, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch option chain");
+  return res.json();
+}
+
+export async function fetchChartCandles(
+  symbol: string,
+  timeframe: string = "15m",
+  limit: number = 150
+): Promise<CandleResponse[]> {
+  const res = await fetch(
+    `${API_BASE}/charts/candles/${symbol}?timeframe=${timeframe}&limit=${limit}`,
+    { cache: "no-store" }
+  );
+  if (!res.ok) throw new Error("Failed to fetch chart candles");
+  return res.json();
+}
+
+export async function fetchPaperAccount(): Promise<PaperAccountSummary> {
+  const res = await fetch(`${API_BASE}/paper/account`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch paper account");
+  return res.json();
+}
+
+export async function fetchPaperPositions(): Promise<PaperPosition[]> {
+  const res = await fetch(`${API_BASE}/paper/positions`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch paper positions");
+  return res.json();
+}
+
+export async function fetchPaperTrades(): Promise<PaperTradeAudit[]> {
+  const res = await fetch(`${API_BASE}/paper/trades`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch paper trades");
+  return res.json();
+}
+
+export async function togglePaperPause(): Promise<{ is_paused: boolean; message: string }> {
+  const res = await fetch(`${API_BASE}/paper/pause`, { method: "POST" });
+  if (!res.ok) throw new Error("Failed to toggle pause");
+  return res.json();
+}
+
+export async function emergencyCloseAll(): Promise<{ status: string; closed_positions_count: number }> {
+  const res = await fetch(`${API_BASE}/paper/close-all`, { method: "POST" });
+  if (!res.ok) throw new Error("Failed to close all positions");
+  return res.json();
+}
+
+export async function placeManualOrder(order: {
+  symbol: string;
+  side: string;
+  price?: number;
+  quantity: number;
+}): Promise<any> {
+  const res = await fetch(`${API_BASE}/paper/orders`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      instrument_id: `NSE_EQ|${order.symbol}`,
+      symbol: order.symbol,
+      side: order.side,
+      quantity: order.quantity,
+      price: order.price,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.detail || "Failed to place order");
+  }
+  return res.json();
+}
+
+export async function runBacktest(params: {
+  symbol: string;
+  timeframe: string;
+  days_back?: number;
+  confirmation_mode?: string;
+  swifttrend_period: number;
+  swifttrend_band_mult: number;
+  swifttrend_tol_mult: number;
+}): Promise<BacktestSummary> {
+  const res = await fetch(`${API_BASE}/backtest/run`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      days_back: params.days_back || 1095,
+      confirmation_mode: params.confirmation_mode || "SWIFTTREND_ONLY",
+      ...params,
+    }),
+  });
+  if (!res.ok) throw new Error("Backtest execution failed");
+  return res.json();
+}
+
+export async function fetchSystemHealth(): Promise<any> {
+  const res = await fetch(`${API_BASE}/system/health`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch health");
+  return res.json();
+}
+
+export interface UpstoxStatus {
+  live_mode: boolean;
+  login_configured: boolean;
+  connected: boolean;
+  needs_login: boolean;
+  feed_connected: boolean;
+  user_name: string | null;
+  expires_at: string | null;
+  login_path: string;
+}
+
+export const UPSTOX_LOGIN_URL = `${API_BASE}/system/upstox/login`;
+
+export async function fetchUpstoxStatus(): Promise<UpstoxStatus> {
+  const res = await fetch(`${API_BASE}/system/upstox/status`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch Upstox status");
+  return res.json();
+}

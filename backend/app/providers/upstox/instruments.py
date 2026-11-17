@@ -1,0 +1,117 @@
+"""
+Upstox Instrument Master & TradePilot Watchlist.
+
+The full NSE instrument master (~tens of thousands of rows) is downloaded at most
+once per day and only used to resolve trading symbols -> instrument keys.
+The dashboard works on a fixed watchlist (indices + liquid F&O stocks), kept small
+so the live feed, scanner and matrix stay within Upstox rate limits.
+"""
+
+import gzip
+import json
+import logging
+import time
+from typing import Dict, List, Optional
+
+import httpx
+
+from app.schemas.market import InstrumentSchema
+
+logger = logging.getLogger(__name__)
+
+UPSTOX_NSE_URL = "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz"
+MASTER_TTL_SECONDS = 12 * 3600
+
+# Index keys are fixed names in Upstox, not ISIN-based
+INDEX_KEYS: Dict[str, Dict[str, object]] = {
+    "NIFTY": {"key": "NSE_INDEX|Nifty 50", "name": "Nifty 50 Index", "lot": 75},
+    "BANKNIFTY": {"key": "NSE_INDEX|Nifty Bank", "name": "Nifty Bank Index", "lot": 35},
+    "FINNIFTY": {"key": "NSE_INDEX|Nifty Fin Service", "name": "Nifty Financial Services", "lot": 65},
+}
+
+DEFAULT_WATCHLIST: List[str] = [
+    "NIFTY", "BANKNIFTY",
+    "RELIANCE", "TCS", "INFY", "HDFCBANK", "ICICIBANK", "SBIN", "BHARTIARTL", "ITC",
+    "LT", "AXISBANK", "TMPV", "MARUTI", "SUNPHARMA", "BAJFINANCE", "TITAN",
+]
+
+
+class UpstoxInstruments:
+    def __init__(self, watchlist: Optional[List[str]] = None):
+        self.watchlist = [s.upper() for s in (watchlist or DEFAULT_WATCHLIST)]
+        self._symbol_map: Dict[str, str] = {k: v["key"] for k, v in INDEX_KEYS.items()}
+        self._key_to_symbol: Dict[str, str] = {v: k for k, v in self._symbol_map.items()}
+        self._meta: Dict[str, dict] = {}
+        self._loaded_at: float = 0.0
+        self._watchlist_cache: List[InstrumentSchema] = []
+
+    async def _load_master(self) -> None:
+        if self._meta and time.monotonic() - self._loaded_at < MASTER_TTL_SECONDS:
+            return
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.get(UPSTOX_NSE_URL)
+            if resp.status_code != 200:
+                logger.warning("Upstox instrument master HTTP %s", resp.status_code)
+                return
+            raw_list = json.loads(gzip.decompress(resp.content).decode("utf-8"))
+        except Exception as exc:
+            logger.warning("Upstox instrument master download failed: %s", exc)
+            return
+
+        meta: Dict[str, dict] = {}
+        lots: Dict[str, int] = {}
+        for item in raw_list:
+            seg = item.get("segment")
+            if seg == "NSE_EQ" and item.get("instrument_type") == "EQ":
+                sym = item.get("trading_symbol")
+                if sym and item.get("instrument_key"):
+                    meta[sym] = item
+            elif seg == "NSE_FO" and item.get("instrument_type") == "FUT":
+                underlying = item.get("underlying_symbol")
+                if underlying and item.get("lot_size"):
+                    lots[underlying] = int(item["lot_size"])
+
+        for sym, item in meta.items():
+            self._symbol_map[sym] = item["instrument_key"]
+            self._key_to_symbol[item["instrument_key"]] = sym
+        self._meta = meta
+        self._lots = lots
+        self._loaded_at = time.monotonic()
+        logger.info("Upstox instrument master loaded: %d NSE equities", len(self._symbol_map))
+
+    async def sync_instruments(self) -> List[InstrumentSchema]:
+        """Returns the watchlist as instruments, resolving keys from the master (cached)."""
+        if self._watchlist_cache and time.monotonic() - self._loaded_at < MASTER_TTL_SECONDS:
+            return self._watchlist_cache
+        await self._load_master()
+
+        instruments: List[InstrumentSchema] = []
+        lots = getattr(self, "_lots", {})
+        for sym in self.watchlist:
+            if sym in INDEX_KEYS:
+                idx = INDEX_KEYS[sym]
+                instruments.append(InstrumentSchema(
+                    id=str(idx["key"]), symbol=sym, name=str(idx["name"]), exchange="NSE",
+                    segment="INDEX", lot_size=lots.get(sym, int(idx["lot"])), tick_size=0.05, is_fno_eligible=True,
+                ))
+                continue
+            item = self._meta.get(sym)
+            if not item:
+                logger.warning("Watchlist symbol %s not found in Upstox NSE master; skipped", sym)
+                continue
+            lot = lots.get(sym) or item.get("lot_size") or 1
+            instruments.append(InstrumentSchema(
+                id=item["instrument_key"], symbol=sym, name=item.get("name", sym), exchange="NSE",
+                segment="EQUITY", lot_size=int(lot), tick_size=float(item.get("tick_size") or 0.05),
+                is_fno_eligible=sym in lots,
+            ))
+        if instruments:
+            self._watchlist_cache = instruments
+        return instruments
+
+    def get_instrument_key(self, symbol: str) -> Optional[str]:
+        return self._symbol_map.get(symbol.upper())
+
+    def get_symbol(self, instrument_key: str) -> Optional[str]:
+        return self._key_to_symbol.get(instrument_key)

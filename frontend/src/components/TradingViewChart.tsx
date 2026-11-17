@@ -1,0 +1,192 @@
+"use client";
+
+import React, { useEffect, useRef } from "react";
+import { createChart, IChartApi, ISeriesApi, CandlestickData, LineData, Time } from "lightweight-charts";
+import { CandleResponse } from "@/types";
+
+interface ChartProps {
+  candles: CandleResponse[];
+  symbol: string;
+  timeframe: string;
+}
+
+export default function TradingViewChart({ candles, symbol, timeframe }: ChartProps) {
+  const chartContainerRef = useRef<HTMLDivElement>(null);
+  const chartRef = useRef<IChartApi | null>(null);
+
+  useEffect(() => {
+    if (!chartContainerRef.current || candles.length === 0) return;
+
+    // Clean up previous instance
+    if (chartRef.current) {
+      chartRef.current.remove();
+      chartRef.current = null;
+    }
+
+    const chart = createChart(chartContainerRef.current, {
+      width: chartContainerRef.current.clientWidth,
+      height: 520,
+      layout: {
+        background: { color: "#131722" },
+        textColor: "#d1d4dc",
+      },
+      grid: {
+        vertLines: { color: "#1e222d" },
+        horzLines: { color: "#1e222d" },
+      },
+      timeScale: {
+        borderColor: "#2a2e39",
+        timeVisible: true,
+        secondsVisible: false,
+      },
+      rightPriceScale: {
+        borderColor: "#2a2e39",
+        autoScale: true,
+      },
+      crosshair: {
+        mode: 1,
+      },
+    });
+    chartRef.current = chart;
+
+    // 1. Candlestick Series
+    const candleSeries = chart.addCandlestickSeries({
+      upColor: "#089981",
+      downColor: "#f23645",
+      borderUpColor: "#089981",
+      borderDownColor: "#f23645",
+      wickUpColor: "#089981",
+      wickDownColor: "#f23645",
+    });
+
+    const formattedCandles: CandlestickData<Time>[] = candles.map((c) => ({
+      time: c.time as Time,
+      open: c.open,
+      high: c.high,
+      low: c.low,
+      close: c.close,
+    }));
+    candleSeries.setData(formattedCandles);
+
+    // 2. Volume Histogram Series
+    const volumeSeries = chart.addHistogramSeries({
+      priceFormat: { type: "volume" },
+      priceScaleId: "", // Overlay on separate subscale
+    });
+    volumeSeries.priceScale().applyOptions({
+      scaleMargins: {
+        top: 0.8,
+        bottom: 0,
+      },
+    });
+    volumeSeries.setData(
+      candles.map((c) => ({
+        time: c.time as Time,
+        value: c.volume,
+        color: c.close >= c.open ? "rgba(8, 153, 129, 0.3)" : "rgba(242, 54, 69, 0.3)",
+      }))
+    );
+
+    // 3. SwiftTrend Avg Line Series
+    const avgLineSeries = chart.addLineSeries({
+      color: "#f59e0b",
+      lineWidth: 2,
+      title: "AvgLine",
+    });
+    const avgLineData: LineData<Time>[] = candles
+      .filter((c) => c.avg_line !== null && c.avg_line !== undefined)
+      .map((c) => ({
+        time: c.time as Time,
+        value: c.avg_line as number,
+      }));
+    if (avgLineData.length > 0) {
+      avgLineSeries.setData(avgLineData);
+    }
+
+    // 4. SwiftTrend Margin Line Series
+    const marginLineSeries = chart.addLineSeries({
+      color: "#787b86",
+      lineWidth: 1,
+      lineStyle: 2, // Dashed
+      title: "MarginLine",
+    });
+    const marginLineData: LineData<Time>[] = candles
+      .filter((c) => c.margin_line !== null && c.margin_line !== undefined)
+      .map((c) => ({
+        time: c.time as Time,
+        value: c.margin_line as number,
+      }));
+    if (marginLineData.length > 0) {
+      marginLineSeries.setData(marginLineData);
+    }
+
+    // 5. Markers for Canonical BUY / SELL signals
+    const markers: any[] = [];
+    candles.forEach((c) => {
+      if (c.signal === "BUY") {
+        markers.push({
+          time: c.time as Time,
+          position: "belowBar",
+          color: "#089981",
+          shape: "arrowUp",
+          text: "BUY",
+        });
+      } else if (c.signal === "SELL") {
+        markers.push({
+          time: c.time as Time,
+          position: "aboveBar",
+          color: "#f23645",
+          shape: "arrowDown",
+          text: "SELL",
+        });
+      }
+    });
+    if (markers.length > 0) {
+      candleSeries.setMarkers(markers);
+    }
+
+    // Resize Handler
+    const handleResize = () => {
+      if (chartContainerRef.current && chartRef.current) {
+        chartRef.current.applyOptions({
+          width: chartContainerRef.current.clientWidth,
+        });
+      }
+    };
+    window.addEventListener("resize", handleResize);
+
+    return () => {
+      window.removeEventListener("resize", handleResize);
+      if (chartRef.current) {
+        chartRef.current.remove();
+        chartRef.current = null;
+      }
+    };
+  }, [candles, symbol, timeframe]);
+
+  return (
+    <div className="w-full bg-surface border border-surfaceBorder rounded-lg p-3">
+      <div className="flex items-center justify-between pb-3 border-b border-surfaceBorder mb-2">
+        <div className="flex items-center space-x-3">
+          <span className="font-bold text-lg text-lightText tracking-wide">{symbol}</span>
+          <span className="text-xs bg-surfaceBorder px-2 py-0.5 rounded text-mutedText uppercase font-mono">
+            {timeframe}
+          </span>
+          <span className="text-xs text-bullish font-semibold flex items-center">
+            <span className="inline-block w-2 h-2 rounded-full bg-bullish mr-1.5 animate-pulse"></span>
+            SwiftTrend Pine Script v6 Active
+          </span>
+        </div>
+        <div className="flex items-center space-x-4 text-xs font-mono">
+          <span className="text-mutedText">
+            AvgLine: <span className="text-warning">●</span>
+          </span>
+          <span className="text-mutedText">
+            MarginLine: <span className="text-mutedText">┄</span>
+          </span>
+        </div>
+      </div>
+      <div ref={chartContainerRef} className="w-full" style={{ height: "520px" }} />
+    </div>
+  );
+}

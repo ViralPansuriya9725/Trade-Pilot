@@ -1,0 +1,116 @@
+"""
+Paper Trading Management & Execution Endpoints.
+"""
+
+from typing import List
+from fastapi import APIRouter, HTTPException
+
+from app.paper_trading.engine import PaperTradingEngine
+from app.schemas.trading import (
+    PaperAccountSummary,
+    PaperPositionSchema,
+    PaperOrderCreate,
+    PaperTradeAuditSchema,
+)
+
+router = APIRouter(prefix="/paper", tags=["Paper Trading"])
+
+# Global shared paper trading engine instance
+paper_engine = PaperTradingEngine()
+
+
+@router.get("/account", response_model=PaperAccountSummary)
+async def get_paper_account():
+    return paper_engine.get_summary()
+
+
+@router.get("/positions", response_model=List[PaperPositionSchema])
+async def get_paper_positions():
+    res: List[PaperPositionSchema] = []
+    for p in paper_engine.positions.values():
+        if p["status"] == "OPEN":
+            pnl_pct = ((p["current_price"] - p["entry_price"]) / p["entry_price"] * 100.0) if p["side"] == "LONG" else (
+                (p["entry_price"] - p["current_price"]) / p["entry_price"] * 100.0
+            )
+            res.append(PaperPositionSchema(
+                id=p["id"],
+                symbol=p["symbol"],
+                side=p["side"],
+                quantity=p["quantity"],
+                entry_price=round(p["entry_price"], 2),
+                current_price=round(p["current_price"], 2),
+                stop_loss=round(p["stop_loss"], 2),
+                target_1=round(p["target_1"], 2),
+                target_2=round(p["target_2"], 2),
+                target_3=round(p["target_3"], 2),
+                unrealized_pnl=round(p["unrealized_pnl"], 2),
+                realized_pnl=round(p["realized_pnl"], 2),
+                total_charges=round(p["total_charges"], 2),
+                status=p["status"],
+                opened_at=p["opened_at"],
+                pnl_pct=round(pnl_pct, 2),
+            ))
+    return res
+
+
+@router.get("/trades", response_model=List[PaperTradeAuditSchema])
+async def get_paper_trade_audit():
+    res: List[PaperTradeAuditSchema] = []
+    for t in paper_engine.audit_log:
+        res.append(PaperTradeAuditSchema(
+            id=t["id"],
+            position_id=t["position_id"],
+            symbol=t["symbol"],
+            side=t["side"],
+            price=round(t["price"], 2),
+            quantity=t["quantity"],
+            brokerage=20.0,
+            stt=0.0,
+            exchange_charges=0.0,
+            gst=0.0,
+            sebi_charges=0.0,
+            stamp_duty=0.0,
+            total_charges=round(t["total_charges"], 2),
+            net_realized_pnl=round(t["net_realized_pnl"], 2),
+            exit_reason=t.get("exit_reason"),
+            executed_at=t["executed_at"],
+        ))
+    return res
+
+
+@router.post("/orders")
+async def place_paper_order(order: PaperOrderCreate):
+    fill_price = order.price or 1000.0
+    sl = order.stop_loss or (fill_price * 0.99 if order.side == "BUY" else fill_price * 1.01)
+    t1 = order.target_1 or (fill_price * 1.01 if order.side == "BUY" else fill_price * 0.99)
+    t2 = order.target_2 or (fill_price * 1.02 if order.side == "BUY" else fill_price * 0.98)
+    t3 = order.target_3 or (fill_price * 1.03 if order.side == "BUY" else fill_price * 0.97)
+
+    success, msg, pos_id = paper_engine.execute_signal_entry(
+        symbol=order.symbol.upper(),
+        side=order.side.upper(),
+        price=fill_price,
+        stop_loss=sl,
+        target_1=t1,
+        target_2=t2,
+        target_3=t3,
+    )
+    if not success:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"status": "FILLED", "message": msg, "position_id": pos_id}
+
+
+@router.post("/pause")
+async def toggle_paper_trading_pause():
+    if paper_engine.risk_manager._is_paused:
+        paper_engine.risk_manager.resume_trading()
+        return {"is_paused": False, "message": "Paper trading resumed."}
+    else:
+        paper_engine.risk_manager.pause_trading()
+        return {"is_paused": True, "message": "Paper trading PAUSED."}
+
+
+@router.post("/close-all")
+async def emergency_close_all():
+    closed_count = paper_engine.close_all_positions()
+    return {"status": "SUCCESS", "closed_positions_count": closed_count}

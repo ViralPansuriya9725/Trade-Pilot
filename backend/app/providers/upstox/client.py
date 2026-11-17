@@ -1,0 +1,373 @@
+"""
+Primary Upstox Market Data Provider Adapter.
+
+- Live prices: Market Data Feed V3 WebSocket (protobuf) -> in-memory tick cache.
+- Quote fallback: REST /v2/market-quote/quotes for symbols with no tick yet
+  (e.g. right after start-up, or outside market hours).
+- Candles: v3 historical + intraday endpoints, all 9 TradePilot timeframes.
+- Option chain: /v2/option/chain with Upstox-provided greeks, PCR and Max Pain.
+
+The access token is re-read on every request (see Settings.get_upstox_token), so
+refreshing the token file in the morning does not need a TradePilot restart.
+"""
+
+import base64
+import json
+import logging
+import time
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+import httpx
+import pytz
+
+from app.core.config import settings
+from app.options.option_chain_engine import OptionChainEngine
+from app.providers.base import MarketDataProvider
+from app.schemas.market import (
+    InstrumentSchema,
+    MarketStatusSchema,
+    OptionChainResponse,
+    OptionStrikeData,
+    QuoteSchema,
+)
+from app.strategies.swifttrend.models import CandleBar
+from .authentication import UpstoxAuthenticator
+from .historical_data import UpstoxHistoricalData
+from .instruments import INDEX_KEYS, UpstoxInstruments
+from .market_status import UpstoxMarketStatus
+from .options import UpstoxOptions
+from .websocket import UpstoxWebSocketClient
+
+logger = logging.getLogger(__name__)
+
+IST = pytz.timezone("Asia/Kolkata")
+UPSTOX_V2_URL = "https://api.upstox.com/v2"
+TICK_STALE_SECONDS = 30.0
+REST_QUOTE_TTL_SECONDS = 5.0
+CHAIN_STRIKES_EACH_SIDE = 20
+
+
+def _token_expiry(token: Optional[str]) -> Optional[datetime]:
+    try:
+        payload = token.split(".")[1]  # type: ignore[union-attr]
+        payload += "=" * (-len(payload) % 4)
+        exp = json.loads(base64.urlsafe_b64decode(payload)).get("exp")
+        return datetime.fromtimestamp(exp, IST) if exp else None
+    except Exception:
+        return None
+
+
+class UpstoxProvider(MarketDataProvider):
+    def __init__(self):
+        self.auth = UpstoxAuthenticator()
+        token_getter = self.auth.get_token
+        self.instruments = UpstoxInstruments()
+        self.historical = UpstoxHistoricalData(token_getter)
+        self.options = UpstoxOptions(token_getter)
+        self.status = UpstoxMarketStatus(token_getter)
+        self.ws = UpstoxWebSocketClient(token_getter)
+        self.ws.register_callback(self._on_feed)
+
+        self._ticks: Dict[str, Dict[str, Any]] = {}      # instrument_key -> merged tick fields
+        self._tick_seen_at: Dict[str, float] = {}        # instrument_key -> wall-clock receive time
+        self._rest_quotes: Dict[str, QuoteSchema] = {}
+        self._rest_quotes_at: float = 0.0
+        self._last_rest_error: Optional[str] = None
+
+    # ------------------------------------------------------------------ lifecycle
+    async def connect(self) -> bool:
+        # Start even without a token: the feed loop waits and connects as soon as you log in.
+        instruments = await self.instruments.sync_instruments()
+        await self.ws.subscribe([i.id for i in instruments])
+        self.ws.start()
+        logged_in = self.auth.is_authenticated()
+        logger.info("Upstox provider started: %d instruments; logged in=%s", len(instruments), logged_in)
+        return logged_in
+
+    def on_login(self) -> None:
+        """Called right after a successful Connect Upstox login."""
+        self.historical.last_error = None
+        self.options.last_error = None
+        self._last_rest_error = None
+        self.ws.last_error = None
+        self._rest_quotes_at = 0.0
+        self.ws.wake()
+
+    async def disconnect(self) -> None:
+        await self.ws.disconnect()
+
+    async def authenticate(self) -> bool:
+        return self.auth.is_authenticated()
+
+    # ------------------------------------------------------------------ live feed
+    def _on_feed(self, decoded: Dict[str, Any]) -> None:
+        now = time.time()
+        for key, tick in decoded.get("ticks", {}).items():
+            merged = self._ticks.setdefault(key, {})
+            merged.update(tick)
+            self._tick_seen_at[key] = now
+
+    def _quote_from_tick(self, symbol: str, key: str) -> Optional[QuoteSchema]:
+        tick = self._ticks.get(key)
+        if not tick or not tick.get("ltp"):
+            return None
+        ltp = float(tick["ltp"])
+        prev_close = float(tick.get("cp") or 0.0)
+        change_pct = round((ltp - prev_close) / prev_close * 100.0, 2) if prev_close else 0.0
+        ltt = tick.get("ltt")
+        ts = datetime.fromtimestamp(ltt / 1000.0, IST) if ltt else datetime.now(IST)
+        age = time.time() - self._tick_seen_at.get(key, 0.0)
+        return QuoteSchema(
+            symbol=symbol,
+            exchange="NSE",
+            ltp=ltp,
+            open=float(tick.get("open") or ltp),
+            high=float(tick.get("high") or ltp),
+            low=float(tick.get("low") or ltp),
+            close=prev_close or ltp,
+            volume=int(tick.get("volume") or 0),
+            vwap=float(tick.get("atp") or ltp),
+            change_pct=change_pct,
+            bid=tick.get("bid"),
+            ask=tick.get("ask"),
+            timestamp=ts,
+            data_source="UPSTOX",
+            is_demo=False,
+            freshness="LIVE" if (self.ws.is_connected and age < TICK_STALE_SECONDS) else "STALE",
+        )
+
+    async def _refresh_rest_quotes(self, keys: List[str]) -> None:
+        if not keys or time.monotonic() - self._rest_quotes_at < REST_QUOTE_TTL_SECONDS:
+            return
+        token = self.auth.get_token()
+        if not token:
+            return
+        self._rest_quotes_at = time.monotonic()
+        headers = {"Accept": "application/json", "Authorization": f"Bearer {token}"}
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.get(f"{UPSTOX_V2_URL}/market-quote/quotes",
+                                        params={"instrument_key": ",".join(keys)}, headers=headers)
+            if resp.status_code != 200:
+                self._last_rest_error = f"market-quote HTTP {resp.status_code}: {resp.text[:200]}"
+                logger.warning("Upstox %s", self._last_rest_error)
+                return
+            self._last_rest_error = None
+            for item in resp.json().get("data", {}).values():
+                key = item.get("instrument_token")
+                symbol = self.instruments.get_symbol(key) if key else None
+                if not symbol or not item.get("last_price"):
+                    continue
+                ltp = float(item["last_price"])
+                net_change = float(item.get("net_change") or 0.0)
+                prev_close = ltp - net_change
+                ohlc = item.get("ohlc") or {}
+                depth = item.get("depth") or {}
+                buy = (depth.get("buy") or [{}])[0]
+                sell = (depth.get("sell") or [{}])[0]
+                ts_raw = item.get("timestamp")
+                try:
+                    ts = datetime.fromisoformat(ts_raw) if ts_raw else datetime.now(IST)
+                except ValueError:
+                    ts = datetime.now(IST)
+                self._rest_quotes[symbol] = QuoteSchema(
+                    symbol=symbol,
+                    exchange="NSE",
+                    ltp=ltp,
+                    open=float(ohlc.get("open") or ltp),
+                    high=float(ohlc.get("high") or ltp),
+                    low=float(ohlc.get("low") or ltp),
+                    close=prev_close,
+                    volume=int(item.get("volume") or 0),
+                    vwap=float(item.get("average_price") or ltp),
+                    change_pct=round(net_change / prev_close * 100.0, 2) if prev_close else 0.0,
+                    bid=buy.get("price") or None,
+                    ask=sell.get("price") or None,
+                    timestamp=ts,
+                    data_source="UPSTOX",
+                    is_demo=False,
+                    freshness="DELAYED",
+                )
+        except Exception as exc:
+            self._last_rest_error = f"market-quote failed: {exc}"
+            logger.warning("Upstox %s", self._last_rest_error)
+
+    # ------------------------------------------------------------------ provider API
+    async def get_instruments(self) -> List[InstrumentSchema]:
+        return await self.instruments.sync_instruments()
+
+    async def get_quotes(self, symbols: List[str]) -> Dict[str, QuoteSchema]:
+        await self.instruments.sync_instruments()
+        quotes: Dict[str, QuoteSchema] = {}
+        missing_keys: List[str] = []
+        for sym in symbols:
+            key = self.instruments.get_instrument_key(sym)
+            if not key:
+                continue
+            q = self._quote_from_tick(sym, key)
+            if q is not None and q.freshness == "LIVE":
+                quotes[sym] = q
+            else:
+                missing_keys.append(key)
+                if q is not None:
+                    quotes[sym] = q  # stale tick is still better than nothing
+
+        if missing_keys:
+            await self._refresh_rest_quotes(missing_keys)
+            for key in missing_keys:
+                sym = self.instruments.get_symbol(key)
+                if sym and sym in self._rest_quotes and sym in symbols:
+                    rest_q = self._rest_quotes[sym]
+                    if sym not in quotes or rest_q.timestamp >= quotes[sym].timestamp:
+                        quotes[sym] = rest_q
+        return quotes
+
+    async def subscribe_ticks(self, symbols: List[str]) -> bool:
+        await self.instruments.sync_instruments()
+        keys = [k for k in (self.instruments.get_instrument_key(s) for s in symbols) if k]
+        return await self.ws.subscribe(keys)
+
+    async def unsubscribe_ticks(self, symbols: List[str]) -> bool:
+        keys = [k for k in (self.instruments.get_instrument_key(s) for s in symbols) if k]
+        return await self.ws.unsubscribe(keys)
+
+    async def get_historical_candles(
+        self,
+        symbol: str,
+        timeframe: str,
+        limit: int = 300,
+        to_date: Optional[datetime] = None,
+    ) -> List[CandleBar]:
+        await self.instruments.sync_instruments()
+        key = self.instruments.get_instrument_key(symbol)
+        if not key:
+            logger.warning("Upstox candles: unknown symbol %s", symbol)
+            return []
+        return await self.historical.get_candles(key, timeframe=timeframe, limit=limit, to_date=to_date)
+
+    async def get_option_chain(
+        self,
+        underlying_symbol: str,
+        expiry_date: Optional[str] = None,
+    ) -> OptionChainResponse:
+        await self.instruments.sync_instruments()
+        sym = underlying_symbol.upper()
+        key = INDEX_KEYS[sym]["key"] if sym in INDEX_KEYS else self.instruments.get_instrument_key(sym)
+        expiries = await self.options.get_expiries(str(key)) if key else []
+        today = datetime.now(IST).strftime("%Y-%m-%d")
+        upcoming = [e for e in expiries if e >= today]
+        chosen = expiry_date if expiry_date in expiries else (upcoming[0] if upcoming else "")
+
+        rows = await self.options.get_option_chain(str(key), chosen) if key and chosen else []
+        spot = float(rows[0].get("underlying_spot_price") or 0.0) if rows else 0.0
+        if not spot:
+            q = (await self.get_quotes([sym])).get(sym)
+            spot = q.ltp if q else 0.0
+
+        rows = sorted(rows, key=lambda r: r.get("strike_price") or 0)
+        if rows and spot:
+            atm_idx = min(range(len(rows)), key=lambda i: abs(float(rows[i]["strike_price"]) - spot))
+            rows = rows[max(0, atm_idx - CHAIN_STRIKES_EACH_SIDE): atm_idx + CHAIN_STRIKES_EACH_SIDE + 1]
+
+        strikes: List[OptionStrikeData] = []
+        for r in rows:
+            strike = float(r.get("strike_price") or 0.0)
+            ce = self._leg(r.get("call_options") or {})
+            pe = self._leg(r.get("put_options") or {})
+            strikes.append(OptionStrikeData(
+                strike_price=strike,
+                ce_ltp=ce["ltp"], ce_change_pct=ce["chg"], ce_volume=ce["vol"], ce_oi=ce["oi"],
+                ce_oi_change=ce["oi_chg"], ce_iv=ce["iv"], ce_delta=ce["delta"], ce_gamma=ce["gamma"],
+                ce_theta=ce["theta"], ce_vega=ce["vega"],
+                ce_intrinsic=round(max(0.0, spot - strike), 2),
+                ce_time_value=round(max(0.0, ce["ltp"] - max(0.0, spot - strike)), 2),
+                pe_ltp=pe["ltp"], pe_change_pct=pe["chg"], pe_volume=pe["vol"], pe_oi=pe["oi"],
+                pe_oi_change=pe["oi_chg"], pe_iv=pe["iv"], pe_delta=pe["delta"], pe_gamma=pe["gamma"],
+                pe_theta=pe["theta"], pe_vega=pe["vega"],
+                pe_intrinsic=round(max(0.0, strike - spot), 2),
+                pe_time_value=round(max(0.0, pe["ltp"] - max(0.0, strike - spot)), 2),
+            ))
+
+        if strikes:
+            pcr_oi, pcr_vol = OptionChainEngine.calculate_pcr(strikes)
+            max_pain = OptionChainEngine.calculate_max_pain(strikes)
+            atm = OptionChainEngine.identify_atm_strike(spot, [s.strike_price for s in strikes])
+        else:
+            pcr_oi = pcr_vol = 0.0
+            max_pain = atm = 0.0
+
+        return OptionChainResponse(
+            underlying_symbol=sym,
+            underlying_price=round(spot, 2),
+            expiry_date=chosen,
+            available_expiries=upcoming[:8],
+            atm_strike=atm,
+            pcr_oi=pcr_oi,
+            pcr_volume=pcr_vol,
+            max_pain=max_pain,
+            strikes=strikes,
+            data_source="UPSTOX",
+            is_demo=False,
+        )
+
+    @staticmethod
+    def _leg(opt: Dict[str, Any]) -> Dict[str, float]:
+        md = opt.get("market_data") or {}
+        gk = opt.get("option_greeks") or {}
+        ltp = float(md.get("ltp") or 0.0)
+        close = float(md.get("close_price") or 0.0)
+        oi = int(md.get("oi") or 0)
+        return {
+            "ltp": round(ltp, 2),
+            "chg": round((ltp - close) / close * 100.0, 2) if close else 0.0,
+            "vol": int(md.get("volume") or 0),
+            "oi": oi,
+            "oi_chg": oi - int(md.get("prev_oi") or 0),
+            "iv": round(float(gk.get("iv") or 0.0), 2),
+            "delta": round(float(gk.get("delta") or 0.0), 4),
+            "gamma": round(float(gk.get("gamma") or 0.0), 6),
+            "theta": round(float(gk.get("theta") or 0.0), 4),
+            "vega": round(float(gk.get("vega") or 0.0), 4),
+        }
+
+    async def get_market_status(self) -> MarketStatusSchema:
+        return await self.status.get_status(
+            provider_connected=self.ws.is_connected,
+            subscriptions=len(self.ws.active_subscriptions),
+        )
+
+    async def health_check(self) -> Dict[str, Any]:
+        token = self.auth.get_token()
+        expiry = _token_expiry(token)
+        expired = bool(expiry and expiry <= datetime.now(IST))
+        last_tick_age = None
+        if self._tick_seen_at:
+            last_tick_age = round(time.time() - max(self._tick_seen_at.values()), 1)
+        if not token:
+            status = "LOGIN_REQUIRED"
+        elif expired:
+            status = "TOKEN_EXPIRED"
+        elif any("HTTP 401" in (e or "") for e in (self.ws.last_error, self.historical.last_error,
+                                                     self._last_rest_error, self.options.last_error)):
+            status = "TOKEN_INVALID"  # Upstox rejected it: generate a fresh access token
+        elif self.ws.is_connected:
+            status = "HEALTHY"
+        else:
+            status = "FEED_DISCONNECTED"
+        return {
+            "provider": "UPSTOX_V3",
+            "authenticated": bool(token) and not expired,
+            "token_expires_at": expiry.isoformat() if expiry else None,
+            "feed_connected": self.ws.is_connected,
+            "subscribed_instruments": len(self.ws.active_subscriptions),
+            "instruments_with_ticks": len(self._ticks),
+            "seconds_since_last_tick": last_tick_age,
+            "last_errors": {
+                "feed": self.ws.last_error,
+                "candles": self.historical.last_error,
+                "quotes": self._last_rest_error,
+                "options": self.options.last_error,
+            },
+            "status": status,
+        }

@@ -1,0 +1,113 @@
+"""
+Pydantic Schemas for Paper Trading, Orders, Positions, and Backtests.
+"""
+
+from typing import List, Optional
+from datetime import datetime
+from pydantic import BaseModel, Field
+
+
+class PaperAccountSummary(BaseModel):
+    initial_capital: float
+    current_equity: float
+    available_balance: float
+    used_margin: float
+    unrealized_pnl: float
+    realized_pnl: float
+    total_charges_paid: float
+    open_positions_count: int
+    win_rate_pct: float
+    profit_factor: float
+    total_trades_count: int
+    is_auto_trading_active: bool
+    is_circuit_tripped: bool
+
+
+class PaperOrderCreate(BaseModel):
+    instrument_id: str
+    symbol: str
+    side: str  # "BUY", "SELL"
+    order_type: str = "MARKET"  # "MARKET", "LIMIT"
+    quantity: int
+    price: Optional[float] = None
+    stop_loss: Optional[float] = None
+    target_1: Optional[float] = None
+    target_2: Optional[float] = None
+    target_3: Optional[float] = None
+
+
+class PaperPositionSchema(BaseModel):
+    id: str
+    symbol: str
+    side: str  # "LONG", "SHORT"
+    quantity: int
+    entry_price: float
+    current_price: float
+    stop_loss: float
+    target_1: float
+    target_2: float
+    target_3: float
+    unrealized_pnl: float
+    realized_pnl: float
+    total_charges: float
+    status: str
+    opened_at: datetime
+    pnl_pct: float
+
+
+class PaperTradeAuditSchema(BaseModel):
+    id: int
+    position_id: str
+    symbol: str
+    side: str
+    price: float
+    quantity: int
+    brokerage: float
+    stt: float
+    exchange_charges: float
+    gst: float
+    sebi_charges: float
+    stamp_duty: float
+    total_charges: float
+    net_realized_pnl: float
+    exit_reason: Optional[str]
+    executed_at: datetime
+
+
+class BacktestRequest(BaseModel):
+    symbol: str = "RELIANCE"
+    timeframe: str = "1d"
+    days_back: int = 1095  # 3 full years by default
+    initial_capital: float = 1_000_000.0
+    swifttrend_period: int = 100
+    swifttrend_band_mult: float = 2.5
+    swifttrend_tol_mult: float = 2.5
+    confirmation_mode: str = "SWIFTTREND_ONLY"  # "SWIFTTREND_ONLY" or "INDICATOR_CONFIRMATION"
+    target_1_r: float = 1.0
+    target_2_r: float = 2.0
+    target_3_r: float = 3.0
+
+
+class BacktestSummary(BaseModel):
+    id: str
+    symbol: str
+    timeframe: str
+    start_date: datetime
+    end_date: datetime
+    initial_capital: float
+    ending_capital: float
+    net_profit: float
+    net_profit_pct: float
+    total_trades: int
+    winning_trades: int
+    losing_trades: int
+    win_rate_pct: float
+    profit_factor: float
+    max_drawdown_pct: float
+    average_rr: float
+    sharpe_ratio: float = 0.0
+    annual_breakdown: Optional[dict] = None
+    largest_win: float = 0.0
+    largest_loss: float = 0.0
+    equity_curve: List[dict]
+    trade_logs: List[dict]

@@ -1,0 +1,297 @@
+"""
+Automated Paper Trading Engine.
+Simulates realistic trade execution, order fills, statutory charges,
+trailing stops, multi-target booking, and emergency liquidation controls.
+"""
+
+from typing import List, Dict, Optional, Tuple
+from datetime import datetime
+import uuid
+
+from app.core.config import settings
+from app.paper_trading.risk_manager import RiskManager
+from app.schemas.trading import (
+    PaperAccountSummary,
+    PaperPositionSchema,
+    PaperTradeAuditSchema,
+)
+
+
+class PaperTradingEngine:
+    def __init__(self, initial_capital: float = 1_000_000.0):
+        self.initial_capital = initial_capital
+        self.current_balance = initial_capital
+        self.risk_manager = RiskManager(
+            max_risk_pct=settings.MAX_RISK_PER_TRADE_PCT,
+            max_positions=settings.MAX_CONCURRENT_POSITIONS,
+            max_daily_loss_pct=settings.MAX_DAILY_LOSS_PCT,
+        )
+
+        self.positions: Dict[str, Dict] = {}  # keyed by position_id
+        self.trade_history: List[Dict] = []
+        self.audit_log: List[Dict] = []
+        self.trade_counter = 0
+
+    def calculate_charges(
+        self,
+        side: str,  # "BUY" or "SELL"
+        price: float,
+        quantity: int,
+        is_option: bool = False
+    ) -> Dict[str, float]:
+        """Calculates exact Indian market statutory taxes and charges."""
+        turnover = price * quantity
+        brokerage = settings.BROKERAGE_FLAT_INR
+
+        if is_option:
+            stt = turnover * (settings.STT_OPTIONS_SELL_PCT / 100.0) if side == "SELL" else 0.0
+        else:
+            stt = turnover * (settings.STT_EQUITY_INTRA_SELL_PCT / 100.0) if side == "SELL" else 0.0
+
+        exchange_charges = turnover * (settings.EXCHANGE_TURNOVER_PCT / 100.0)
+        gst = (brokerage + exchange_charges) * (settings.GST_PCT / 100.0)
+        sebi_charges = turnover * (settings.SEBI_CHARGES_PCT / 100.0)
+        stamp_duty = turnover * (settings.STAMP_DUTY_BUY_PCT / 100.0) if side == "BUY" else 0.0
+
+        total_charges = brokerage + stt + exchange_charges + gst + sebi_charges + stamp_duty
+        return {
+            "brokerage": round(brokerage, 2),
+            "stt": round(stt, 2),
+            "exchange_charges": round(exchange_charges, 2),
+            "gst": round(gst, 2),
+            "sebi_charges": round(sebi_charges, 2),
+            "stamp_duty": round(stamp_duty, 2),
+            "total_charges": round(total_charges, 2),
+        }
+
+    def execute_signal_entry(
+        self,
+        symbol: str,
+        side: str,  # "BUY" or "SELL"
+        price: float,
+        stop_loss: float,
+        target_1: float,
+        target_2: float,
+        target_3: float,
+        signal_id: Optional[int] = None
+    ) -> Tuple[bool, Optional[str], Optional[str]]:
+        """
+        Calculates position size using risk budget and executes simulated order.
+        """
+        equity = self.get_current_equity()
+        risk_per_unit = abs(price - stop_loss)
+        if risk_per_unit <= 0:
+            return False, "Risk per unit must be greater than zero.", None
+
+        # Risk budget: 1% of total equity
+        risk_budget = equity * (settings.MAX_RISK_PER_TRADE_PCT / 100.0)
+        quantity = max(1, int(risk_budget / risk_per_unit))
+
+        # Check risk limits
+        allowed, reason = self.risk_manager.validate_new_order(
+            symbol=symbol,
+            current_open_positions_count=len(self.positions),
+            equity=equity,
+            risk_per_trade_inr=quantity * risk_per_unit
+        )
+        if not allowed:
+            return False, reason, None
+
+        # Apply conservative slippage (e.g. 5 bps = 0.05%)
+        slippage_pct = settings.CONSERVATIVE_SLIPPAGE_BPS / 10000.0
+        slippage = price * slippage_pct
+        fill_price = price + slippage if side == "BUY" else price - slippage
+
+        charges = self.calculate_charges(side, fill_price, quantity)
+        margin_required = (fill_price * quantity) / 5.0  # 5x intraday MIS leverage
+
+        if self.current_balance < margin_required + charges["total_charges"]:
+            return False, "Insufficient virtual balance for margin requirements.", None
+
+        position_id = str(uuid.uuid4())[:8]
+        order_id = f"ORD_{uuid.uuid4().hex[:6].upper()}"
+
+        self.current_balance -= charges["total_charges"]
+        self.positions[position_id] = {
+            "id": position_id,
+            "order_id": order_id,
+            "signal_id": signal_id,
+            "symbol": symbol,
+            "side": "LONG" if side == "BUY" else "SHORT",
+            "quantity": quantity,
+            "initial_quantity": quantity,
+            "entry_price": fill_price,
+            "current_price": fill_price,
+            "stop_loss": stop_loss,
+            "target_1": target_1,
+            "target_2": target_2,
+            "target_3": target_3,
+            "target_1_hit": False,
+            "target_2_hit": False,
+            "unrealized_pnl": 0.0,
+            "realized_pnl": 0.0,
+            "total_charges": charges["total_charges"],
+            "status": "OPEN",
+            "opened_at": datetime.utcnow(),
+        }
+
+        self.risk_manager.register_position_opened(symbol)
+        return True, "Simulated order filled successfully.", position_id
+
+    def update_price_tick(self, symbol: str, current_price: float, high: float, low: float) -> None:
+        """
+        Updates open positions for a symbol and checks SL / Targets.
+        Applies conservative fill logic (stop loss priority).
+        """
+        open_pos_ids = [pid for pid, pos in self.positions.items() if pos["symbol"] == symbol and pos["status"] == "OPEN"]
+
+        for pid in open_pos_ids:
+            pos = self.positions[pid]
+            is_long = pos["side"] == "LONG"
+            qty = pos["quantity"]
+
+            # Update current mark-to-market price & unrealized P&L
+            pos["current_price"] = current_price
+            if is_long:
+                pos["unrealized_pnl"] = (current_price - pos["entry_price"]) * qty
+            else:
+                pos["unrealized_pnl"] = (pos["entry_price"] - current_price) * qty
+
+            # 1. Stop Loss Hit Check (Conservative first check)
+            if (is_long and low <= pos["stop_loss"]) or ((not is_long) and high >= pos["stop_loss"]):
+                self._close_position(pid, pos["stop_loss"], exit_reason="STOP_LOSS")
+                continue
+
+            # 2. Target 1 Check: Book 1/3 and move SL to breakeven
+            if not pos["target_1_hit"]:
+                if (is_long and high >= pos["target_1"]) or ((not is_long) and low <= pos["target_1"]):
+                    pos["target_1_hit"] = True
+                    # Book partial
+                    partial_qty = max(1, qty // 3)
+                    self._book_partial(pid, pos["target_1"], partial_qty, "TARGET_1")
+                    # Trail SL to entry
+                    pos["stop_loss"] = pos["entry_price"]
+
+            # 3. Target 2 Check: Book 1/3
+            if pos["target_1_hit"] and (not pos["target_2_hit"]):
+                if (is_long and high >= pos["target_2"]) or ((not is_long) and low <= pos["target_2"]):
+                    pos["target_2_hit"] = True
+                    partial_qty = max(1, pos["quantity"] // 2)
+                    self._book_partial(pid, pos["target_2"], partial_qty, "TARGET_2")
+
+            # 4. Target 3 Check: Exit final runner
+            if pos["target_2_hit"]:
+                if (is_long and high >= pos["target_3"]) or ((not is_long) and low <= pos["target_3"]):
+                    self._close_position(pid, pos["target_3"], exit_reason="TARGET_3")
+
+    def _book_partial(self, position_id: str, exit_price: float, qty_to_book: int, reason: str) -> None:
+        pos = self.positions[position_id]
+        is_long = pos["side"] == "LONG"
+        exit_side = "SELL" if is_long else "BUY"
+
+        charges = self.calculate_charges(exit_side, exit_price, qty_to_book)
+        gross_pnl = (exit_price - pos["entry_price"]) * qty_to_book if is_long else (pos["entry_price"] - exit_price) * qty_to_book
+        net_pnl = gross_pnl - charges["total_charges"]
+
+        pos["realized_pnl"] += net_pnl
+        pos["total_charges"] += charges["total_charges"]
+        pos["quantity"] -= qty_to_book
+        self.current_balance += net_pnl
+
+        self.trade_counter += 1
+        self.audit_log.append({
+            "id": self.trade_counter,
+            "position_id": position_id,
+            "symbol": pos["symbol"],
+            "side": exit_side,
+            "price": exit_price,
+            "quantity": qty_to_book,
+            "total_charges": charges["total_charges"],
+            "net_realized_pnl": net_pnl,
+            "exit_reason": reason,
+            "executed_at": datetime.utcnow(),
+        })
+
+    def _close_position(self, position_id: str, exit_price: float, exit_reason: str) -> None:
+        pos = self.positions.get(position_id)
+        if not pos or pos["status"] != "OPEN":
+            return
+
+        qty = pos["quantity"]
+        is_long = pos["side"] == "LONG"
+        exit_side = "SELL" if is_long else "BUY"
+
+        charges = self.calculate_charges(exit_side, exit_price, qty)
+        gross_pnl = (exit_price - pos["entry_price"]) * qty if is_long else (pos["entry_price"] - exit_price) * qty
+        net_pnl = gross_pnl - charges["total_charges"]
+
+        pos["realized_pnl"] += net_pnl
+        pos["total_charges"] += charges["total_charges"]
+        pos["unrealized_pnl"] = 0.0
+        pos["status"] = "CLOSED"
+        pos["closed_at"] = datetime.utcnow()
+        self.current_balance += net_pnl
+
+        self.trade_counter += 1
+        self.audit_log.append({
+            "id": self.trade_counter,
+            "position_id": position_id,
+            "symbol": pos["symbol"],
+            "side": exit_side,
+            "price": exit_price,
+            "quantity": qty,
+            "total_charges": charges["total_charges"],
+            "net_realized_pnl": net_pnl,
+            "exit_reason": exit_reason,
+            "executed_at": datetime.utcnow(),
+        })
+
+        self.risk_manager.register_position_closed(pos["symbol"], net_pnl, self.get_current_equity())
+
+    def close_all_positions(self) -> int:
+        """Emergency panic liquidation of all open paper positions."""
+        closed_count = 0
+        open_ids = [pid for pid, pos in self.positions.items() if pos["status"] == "OPEN"]
+        for pid in open_ids:
+            pos = self.positions[pid]
+            self._close_position(pid, pos["current_price"], exit_reason="MANUAL_CLOSE_ALL")
+            closed_count += 1
+        return closed_count
+
+    def get_current_equity(self) -> float:
+        unrealized = sum(p["unrealized_pnl"] for p in self.positions.values() if p["status"] == "OPEN")
+        return self.current_balance + unrealized
+
+    def get_summary(self) -> PaperAccountSummary:
+        open_pos = [p for p in self.positions.values() if p["status"] == "OPEN"]
+        closed_trades = [a for a in self.audit_log]
+
+        unrealized = sum(p["unrealized_pnl"] for p in open_pos)
+        realized = sum(p["realized_pnl"] for p in self.positions.values())
+        total_charges = sum(a["total_charges"] for a in self.audit_log)
+
+        winning = [t for t in closed_trades if t["net_realized_pnl"] > 0]
+        losing = [t for t in closed_trades if t["net_realized_pnl"] < 0]
+
+        win_rate = (len(winning) / len(closed_trades) * 100.0) if closed_trades else 0.0
+        gross_win = sum(t["net_realized_pnl"] for t in winning)
+        gross_loss = abs(sum(t["net_realized_pnl"] for t in losing))
+        profit_factor = (gross_win / gross_loss) if gross_loss > 0 else (1.0 if gross_win == 0 else 99.0)
+
+        used_margin = sum((p["current_price"] * p["quantity"]) / 5.0 for p in open_pos)
+
+        return PaperAccountSummary(
+            initial_capital=self.initial_capital,
+            current_equity=round(self.get_current_equity(), 2),
+            available_balance=round(self.current_balance, 2),
+            used_margin=round(used_margin, 2),
+            unrealized_pnl=round(unrealized, 2),
+            realized_pnl=round(realized, 2),
+            total_charges_paid=round(total_charges, 2),
+            open_positions_count=len(open_pos),
+            win_rate_pct=round(win_rate, 1),
+            profit_factor=round(profit_factor, 2),
+            total_trades_count=len(closed_trades),
+            is_auto_trading_active=self.risk_manager.is_trading_allowed,
+            is_circuit_tripped=self.risk_manager._circuit_tripped,
+        )
