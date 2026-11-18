@@ -86,6 +86,7 @@ class Settings(BaseSettings):
 
     # Previous-Day-High breakout: buys calls (and puts on a previous-day-low break if enabled)
     PDH_BREAKOUT_ENABLED: bool = True
+    PDH_UNIVERSE: str = "FNO"               # "FNO" = scan every F&O stock; "WATCHLIST" = dashboard list only
     PDH_TRADE_PDL_BREAKDOWN: bool = False
     PDH_BUY_STOCK: bool = False             # shares too (ignored while OPTIONS_ONLY=true)
     PDH_STOCK_SL_PCT: float = 0.5

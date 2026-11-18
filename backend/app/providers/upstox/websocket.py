@@ -5,8 +5,10 @@ Upstox Market Data Feed V3 WebSocket Streaming Client.
 2. Connect, send a binary JSON subscribe message ({"method": "sub", "mode": "full", ...})
 3. Every frame is a protobuf FeedResponse -> UpstoxProtobufDecoder -> callbacks
 
-Upstox allows up to 100 instruments per connection in "full" mode; TradePilot's
-watchlist is far below that, so one connection is used. Reconnects with backoff.
+The dashboard watchlist and option legs stream in "full" mode; the wider F&O stock
+universe (PDH breakout scan, ~200 stocks) streams in light "ltpc" mode (price only).
+Both stay well inside Upstox V3 per-user limits (full 1500 / ltpc 2000 when combined).
+Reconnects with backoff.
 """
 
 import asyncio
@@ -23,7 +25,8 @@ from .protobuf_decoder import UpstoxProtobufDecoder
 logger = logging.getLogger(__name__)
 
 UPSTOX_FEED_AUTH_URL = "https://api.upstox.com/v3/feed/market-data-feed/authorize"
-MAX_KEYS_PER_CONNECTION = 100
+MAX_FULL_KEYS = 1500
+MAX_KEYS_PER_CONNECTION = 2000
 
 
 class UpstoxWebSocketClient:
@@ -34,6 +37,7 @@ class UpstoxWebSocketClient:
         self.last_error: Optional[str] = None
         self.last_message_at: Optional[float] = None
         self.active_subscriptions: Set[str] = set()
+        self._modes: Dict[str, str] = {}   # instrument_key -> "full" | "ltpc"
         self._callbacks: List[Callable[[Dict[str, Any]], None]] = []
         self._ws = None
         self._task: Optional[asyncio.Task] = None
@@ -96,8 +100,10 @@ class UpstoxWebSocketClient:
                     self.last_error = None
                     backoff = 2.0
                     logger.info("Upstox feed connected (%d instruments)", len(self.active_subscriptions))
-                    if self.active_subscriptions:
-                        await self._send_sub(sorted(self.active_subscriptions))
+                    for mode in ("full", "ltpc"):
+                        keys = sorted(k for k in self.active_subscriptions if self._modes.get(k, "full") == mode)
+                        if keys:
+                            await self._send_sub(keys, mode=mode)
 
                     async for message in ws:
                         if not isinstance(message, (bytes, bytearray)):
@@ -123,14 +129,13 @@ class UpstoxWebSocketClient:
                 await self._sleep(backoff)
                 backoff = min(backoff * 2, 60.0)
 
-    async def _send_sub(self, instrument_keys: List[str], method: str = "sub") -> bool:
+    async def _send_sub(self, instrument_keys: List[str], method: str = "sub", mode: str = "full") -> bool:
         if self._ws is None:
             return False
-        payload = {
-            "guid": uuid.uuid4().hex[:20],
-            "method": method,
-            "data": {"mode": "full", "instrumentKeys": instrument_keys},
-        }
+        data: Dict[str, Any] = {"instrumentKeys": instrument_keys}
+        if method != "unsub":
+            data["mode"] = mode
+        payload = {"guid": uuid.uuid4().hex[:20], "method": method, "data": data}
         try:
             # Upstox requires the subscription request to be sent as a binary frame
             await self._ws.send(json.dumps(payload).encode("utf-8"))
@@ -139,22 +144,41 @@ class UpstoxWebSocketClient:
             logger.warning("Upstox feed: %s failed: %s", method, exc)
             return False
 
-    async def subscribe(self, instrument_keys: List[str]) -> bool:
-        new_keys = [k for k in instrument_keys if k not in self.active_subscriptions]
+    async def subscribe(self, instrument_keys: List[str], mode: str = "full") -> bool:
+        """Subscribe keys in `mode`. A key already streaming in "ltpc" is upgraded to "full";
+        a "full" key is never downgraded."""
+        new_keys = []
+        for k in dict.fromkeys(instrument_keys):
+            if k not in self.active_subscriptions:
+                new_keys.append(k)
+            elif mode == "full" and self._modes.get(k) == "ltpc":
+                new_keys.append(k)   # upgrade
+        fresh = [k for k in new_keys if k not in self.active_subscriptions]
         room = MAX_KEYS_PER_CONNECTION - len(self.active_subscriptions)
-        if len(new_keys) > room:
-            logger.warning("Upstox feed: %d keys over the %d-instrument limit dropped", len(new_keys) - room, MAX_KEYS_PER_CONNECTION)
-            new_keys = new_keys[:max(room, 0)]
+        if len(fresh) > room:
+            logger.warning("Upstox feed: %d keys over the %d-instrument limit dropped", len(fresh) - room, MAX_KEYS_PER_CONNECTION)
+            dropped = set(fresh[max(room, 0):])
+            new_keys = [k for k in new_keys if k not in dropped]
+        if mode == "full":
+            full_now = sum(1 for k in self.active_subscriptions if self._modes.get(k, "full") == "full")
+            upgrades = [k for k in new_keys if k not in self.active_subscriptions or self._modes.get(k) == "ltpc"]
+            if full_now + len(upgrades) > MAX_FULL_KEYS:
+                logger.warning("Upstox feed: full-mode limit %d reached; extra keys use ltpc", MAX_FULL_KEYS)
+                mode = "ltpc"
         if not new_keys:
             return True
         self.active_subscriptions.update(new_keys)
+        for k in new_keys:
+            self._modes[k] = mode
         if self._ws is not None:
-            return await self._send_sub(new_keys)
+            return await self._send_sub(new_keys, mode=mode)
         return True  # will be sent on (re)connect
 
     async def unsubscribe(self, instrument_keys: List[str]) -> bool:
         keys = [k for k in instrument_keys if k in self.active_subscriptions]
         self.active_subscriptions.difference_update(keys)
+        for k in keys:
+            self._modes.pop(k, None)
         if keys and self._ws is not None:
             return await self._send_sub(keys, method="unsub")
         return True

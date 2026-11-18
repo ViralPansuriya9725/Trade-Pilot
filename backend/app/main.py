@@ -79,20 +79,50 @@ pdh_detector = PDHBreakoutDetector(
 )
 
 
+PDH_LOAD_CONCURRENCY = 4          # parallel daily-candle requests (well inside Upstox rate limits)
+_pdh_loader = None                # background task loading previous-day levels
+
+
 async def _refresh_pdh_levels(provider, instruments, today) -> None:
     """Load previous-session high/low for F&O stocks (once per day per symbol)."""
-    for inst in instruments:
-        if inst.segment != "EQUITY" or not inst.is_fno_eligible:
-            continue
-        if pdh_detector.has_levels_for(inst.symbol, today):
-            continue
-        try:
-            daily = await provider.get_historical_candles(inst.symbol, timeframe="1d", limit=5)
-            prev = [c for c in daily if c.timestamp.astimezone(IST).date() < today]
-            if prev:
-                pdh_detector.set_levels(inst.symbol, today, prev[-1].high, prev[-1].low)
-        except Exception:
-            logger.exception("PDH level load failed for %s", inst.symbol)
+    todo = [i for i in instruments
+            if i.segment == "EQUITY" and i.is_fno_eligible and not pdh_detector.has_levels_for(i.symbol, today)]
+    if not todo:
+        return
+    sem = asyncio.Semaphore(PDH_LOAD_CONCURRENCY)
+
+    async def load(inst) -> None:
+        async with sem:
+            try:
+                daily = await provider.get_historical_candles(inst.symbol, timeframe="1d", limit=5)
+                prev = [c for c in daily if c.timestamp.astimezone(IST).date() < today]
+                if prev:
+                    pdh_detector.set_levels(inst.symbol, today, prev[-1].high, prev[-1].low)
+            except Exception:
+                logger.exception("PDH level load failed for %s", inst.symbol)
+
+    await asyncio.gather(*(load(i) for i in todo))
+    ready = sum(1 for i in instruments if pdh_detector.has_levels_for(i.symbol, today))
+    logger.info("PDH levels ready for %d/%d F&O stocks", ready, len(instruments))
+
+
+async def _pdh_universe(provider, watchlist):
+    """Stocks scanned for previous-day-high breakouts: every F&O stock, or just the watchlist."""
+    if settings.PDH_UNIVERSE.upper() == "FNO" and hasattr(provider, "get_fno_universe"):
+        universe = await provider.get_fno_universe()
+        if universe:
+            return universe
+    return watchlist
+
+
+def _ensure_pdh_levels(provider, instruments, today) -> None:
+    """Load missing levels in the background so the 2-second worker loop never stalls."""
+    global _pdh_loader
+    if _pdh_loader is not None and not _pdh_loader.done():
+        return
+    if any(i.segment == "EQUITY" and i.is_fno_eligible and not pdh_detector.has_levels_for(i.symbol, today)
+           for i in instruments):
+        _pdh_loader = asyncio.create_task(_refresh_pdh_levels(provider, instruments, today))
 
 
 async def _enter_options(provider, underlying: str, option_type: str, strategy: str, context: dict) -> int:
@@ -234,8 +264,15 @@ async def live_broadcast_worker():
             now_ist = datetime.now(IST)
 
             if settings.PDH_BREAKOUT_ENABLED:
-                await _refresh_pdh_levels(provider, instruments, now_ist.date())
-                for sym, q in quotes.items():
+                universe = await _pdh_universe(provider, instruments)
+                _ensure_pdh_levels(provider, universe, now_ist.date())
+                scan_syms = [i.symbol for i in universe if pdh_detector.has_levels_for(i.symbol, now_ist.date())]
+                extra = [s for s in scan_syms if s not in quotes]
+                scan_quotes = {**quotes, **(await provider.get_quotes(extra) if extra else {})}
+                for sym in scan_syms:
+                    q = scan_quotes.get(sym)
+                    if q is None:
+                        continue
                     if q.is_demo or q.freshness == "STALE":
                         continue
                     event = pdh_detector.check(sym, q.ltp, now_ist)

@@ -31,7 +31,7 @@ def _provider():
     async def chain(_key, _exp):
         return [_row(s) for s in STRIKES]
 
-    async def sub(_keys):
+    async def sub(_keys, mode="full"):
         return True
 
     p.instruments.sync_instruments = sync

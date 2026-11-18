@@ -44,6 +44,8 @@ class UpstoxInstruments:
         self._meta: Dict[str, dict] = {}
         self._loaded_at: float = 0.0
         self._watchlist_cache: List[InstrumentSchema] = []
+        self._fno_cache: List[InstrumentSchema] = []
+        self._fno_loaded_at: float = 0.0
 
     async def _load_master(self) -> None:
         if self._meta and time.monotonic() - self._loaded_at < MASTER_TTL_SECONDS:
@@ -109,6 +111,39 @@ class UpstoxInstruments:
         if instruments:
             self._watchlist_cache = instruments
         return instruments
+
+    async def fno_stocks(self) -> List[InstrumentSchema]:
+        """Every NSE stock that has F&O contracts (stock futures exist), with its lot size."""
+        if self._fno_cache and time.monotonic() - self._fno_loaded_at < MASTER_TTL_SECONDS:
+            return self._fno_cache
+        await self._load_master()
+        lots = getattr(self, "_lots", {})
+        out: List[InstrumentSchema] = []
+        for sym in sorted(lots):
+            item = self._meta.get(sym)
+            if not item or sym in INDEX_KEYS:
+                continue   # index futures (NIFTY, BANKNIFTY...) have no NSE_EQ row
+            out.append(InstrumentSchema(
+                id=item["instrument_key"], symbol=sym, name=item.get("name", sym), exchange="NSE",
+                segment="EQUITY", lot_size=int(lots[sym]), tick_size=float(item.get("tick_size") or 0.05),
+                is_fno_eligible=True,
+            ))
+        if out:
+            self._fno_cache = out
+            self._fno_loaded_at = time.monotonic()
+            logger.info("F&O stock universe: %d stocks", len(out))
+        return out
+
+    async def find(self, symbol: str) -> Optional[InstrumentSchema]:
+        """Watchlist or F&O-universe instrument by symbol."""
+        sym = symbol.upper()
+        for inst in await self.sync_instruments():
+            if inst.symbol == sym:
+                return inst
+        for inst in await self.fno_stocks():
+            if inst.symbol == sym:
+                return inst
+        return None
 
     def get_instrument_key(self, symbol: str) -> Optional[str]:
         return self._symbol_map.get(symbol.upper())

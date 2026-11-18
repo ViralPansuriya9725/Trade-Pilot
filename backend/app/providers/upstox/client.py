@@ -80,6 +80,9 @@ class UpstoxProvider(MarketDataProvider):
         # Start even without a token: the feed loop waits and connects as soon as you log in.
         instruments = await self.instruments.sync_instruments()
         await self.ws.subscribe([i.id for i in instruments])
+        if settings.PDH_UNIVERSE.upper() == "FNO":
+            universe = await self.instruments.fno_stocks()
+            await self.ws.subscribe([i.id for i in universe], mode="ltpc")   # price-only for the scan
         self.ws.start()
         logged_in = self.auth.is_authenticated()
         logger.info("Upstox provider started: %d instruments; logged in=%s", len(instruments), logged_in)
@@ -150,15 +153,18 @@ class UpstoxProvider(MarketDataProvider):
             self._rest_fetched_at[k] = now_m
         headers = {"Accept": "application/json", "Authorization": f"Bearer {token}"}
         try:
+            items: List[Dict[str, Any]] = []
             async with httpx.AsyncClient(timeout=10.0) as client:
-                resp = await client.get(f"{UPSTOX_V2_URL}/market-quote/quotes",
-                                        params={"instrument_key": ",".join(keys)}, headers=headers)
-            if resp.status_code != 200:
-                self._last_rest_error = f"market-quote HTTP {resp.status_code}: {resp.text[:200]}"
-                logger.warning("Upstox %s", self._last_rest_error)
-                return
+                for i in range(0, len(keys), 100):   # keep each request URL a sensible size
+                    resp = await client.get(f"{UPSTOX_V2_URL}/market-quote/quotes",
+                                            params={"instrument_key": ",".join(keys[i:i + 100])}, headers=headers)
+                    if resp.status_code != 200:
+                        self._last_rest_error = f"market-quote HTTP {resp.status_code}: {resp.text[:200]}"
+                        logger.warning("Upstox %s", self._last_rest_error)
+                        return
+                    items.extend(resp.json().get("data", {}).values())
             self._last_rest_error = None
-            for item in resp.json().get("data", {}).values():
+            for item in items:
                 key = item.get("instrument_token")
                 symbol = self.instruments.get_symbol(key) if key else None
                 if not symbol or not item.get("last_price"):
@@ -201,8 +207,13 @@ class UpstoxProvider(MarketDataProvider):
     async def get_instruments(self) -> List[InstrumentSchema]:
         return await self.instruments.sync_instruments()
 
+    async def get_fno_universe(self) -> List[InstrumentSchema]:
+        return await self.instruments.fno_stocks()
+
     async def get_quotes(self, symbols: List[str]) -> Dict[str, QuoteSchema]:
         await self.instruments.sync_instruments()
+        if settings.PDH_UNIVERSE.upper() == "FNO":
+            await self.instruments.fno_stocks()   # keys for universe symbols
         quotes: Dict[str, QuoteSchema] = {}
         missing_keys: List[str] = []
         for sym in symbols:
@@ -345,8 +356,7 @@ class UpstoxProvider(MarketDataProvider):
         (higher strikes for CE, lower for PE). Returns key, strike, expiry, premium and lot size.
         On expiry day the next expiry is used (an expiring option is not bought).
         """
-        instruments = await self.instruments.sync_instruments()
-        inst = next((i for i in instruments if i.symbol == symbol.upper()), None)
+        inst = await self.instruments.find(symbol)
         if inst is None or not inst.is_fno_eligible:
             return None
         expiries = await self.options.get_expiries(inst.id)
@@ -375,7 +385,7 @@ class UpstoxProvider(MarketDataProvider):
         strike = float(row["strike_price"])
         exp_label = datetime.strptime(expiry, "%Y-%m-%d").strftime("%d%b").upper()
         strike_label = int(strike) if strike.is_integer() else strike
-        await self.ws.subscribe([key])  # stream the premium for SL/target tracking
+        await self.ws.subscribe([key], mode="full")  # stream the premium for SL/target tracking
         return {
             "name": f"{inst.symbol} {exp_label} {strike_label} {option_type}",
             "underlying": inst.symbol,
