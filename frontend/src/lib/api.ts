@@ -96,6 +96,36 @@ export async function emergencyCloseAll(): Promise<{ status: string; closed_posi
   return res.json();
 }
 
+export async function exitPosition(id: string, portion: "all" | "half"): Promise<{ status: string; message: string }> {
+  const res = await fetch(`${API_BASE}/paper/positions/${encodeURIComponent(id)}/exit?portion=${portion}`, { method: "POST" });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || "Exit failed");
+  return body;
+}
+
+export async function setPositionLevels(
+  id: string,
+  levels: { target?: number | null; stop_loss?: number | null; no_target?: boolean }
+): Promise<{ status: string; message: string }> {
+  const res = await fetch(`${API_BASE}/paper/positions/${encodeURIComponent(id)}/levels`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(levels),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || "Could not update levels");
+  return body;
+}
+
+export type ExitGroup = "all" | "profit" | "loss" | "carried" | "today";
+
+export async function exitGroup(which: ExitGroup): Promise<{ status: string; closed_positions_count: number }> {
+  const res = await fetch(`${API_BASE}/paper/exit-group?which=${which}`, { method: "POST" });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || "Exit failed");
+  return body;
+}
+
 export async function placeManualOrder(order: {
   symbol: string;
   side: string;

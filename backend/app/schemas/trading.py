@@ -68,6 +68,8 @@ class PaperPositionSchema(BaseModel):
     opened_on: Optional[str] = None       # IST trading date the buy was made
     days_held: int = 0                    # calendar days since opened_on
     carried_forward: bool = False         # bought on an earlier day and held overnight
+    has_target: bool = True               # False after you remove the target
+    manual_levels: bool = False           # target / stop loss changed by you
 
 
 class PaperTradeAuditSchema(BaseModel):

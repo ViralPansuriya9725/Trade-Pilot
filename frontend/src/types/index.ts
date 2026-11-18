@@ -181,6 +181,8 @@ export interface PaperPosition {
   opened_on?: string | null;
   days_held?: number;
   carried_forward?: boolean;
+  has_target?: boolean;
+  manual_levels?: boolean;
 }
 
 export interface PaperTradeAudit {

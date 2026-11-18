@@ -480,6 +480,78 @@ class PaperTradingEngine:
             "profit_factor": round(gross_win / gross_loss, 2) if gross_loss else None,
         }
 
+    def manual_exit(self, position_id: str, portion: str = "ALL") -> Tuple[bool, str]:
+        """Exit one position by hand at its last price. portion: ALL or HALF (whole lots)."""
+        pos = self.positions.get(position_id)
+        if not pos or pos["status"] != "OPEN":
+            return False, "Position not found or already closed."
+        price = pos["current_price"]
+        portion = portion.upper()
+        if portion == "ALL":
+            qty = pos["quantity"]
+            self._close_position(position_id, price, exit_reason="MANUAL_EXIT")
+            return True, f"Exited {pos['symbol']}: {qty} qty @ ₹{price:.2f}."
+        if portion == "HALF":
+            lot = pos.get("lot_size", 1) or 1
+            half = (pos["quantity"] // 2 // lot) * lot
+            if half <= 0:
+                return False, f"{pos['symbol']} has only 1 lot; it can't be split. Use Exit to close it."
+            self._book_partial(position_id, price, half, reason="MANUAL_PARTIAL")
+            return True, f"Exited half of {pos['symbol']}: {half} qty @ ₹{price:.2f}, {pos['quantity']} left."
+        return False, f"Unknown exit portion '{portion}'."
+
+    NO_TARGET = 1e12  # "no target": hold until stop loss, manual exit or expiry
+
+    def set_exit_levels(self, position_id: str, target: Optional[float] = None,
+                        stop_loss: Optional[float] = None, no_target: bool = False) -> Tuple[bool, str]:
+        """Change a trade's own target and/or stop loss. They apply from the next price tick."""
+        pos = self.positions.get(position_id)
+        if not pos or pos["status"] != "OPEN":
+            return False, "Position not found or already closed."
+        is_long = pos["side"] == "LONG"
+        ltp = pos["current_price"]
+        new_t = self.NO_TARGET if no_target else target
+        if new_t is not None and not no_target:
+            if new_t <= 0:
+                return False, "Target must be above zero."
+            if (is_long and new_t <= ltp) or ((not is_long) and new_t >= ltp):
+                return False, (f"Target \u20b9{new_t:.2f} is already reached (price \u20b9{ltp:.2f}). "
+                               "Use Exit to close now, or set a target beyond the current price.")
+        if stop_loss is not None:
+            if stop_loss < 0:
+                return False, "Stop loss can't be negative."
+            if (is_long and stop_loss >= ltp) or ((not is_long) and stop_loss <= ltp):
+                return False, (f"Stop loss \u20b9{stop_loss:.2f} is already hit (price \u20b9{ltp:.2f}). "
+                               "Use Exit to close now, or set it on the other side of the price.")
+        if new_t is None and stop_loss is None:
+            return False, "Nothing to change."
+        parts = []
+        if new_t is not None:
+            pos["target_1"] = new_t
+            if pos.get("book_full_at_target") is not True:
+                pos["book_full_at_target"] = True  # a manual target books the whole trade
+            parts.append("no target" if no_target else f"target \u20b9{new_t:.2f}")
+        if stop_loss is not None:
+            pos["stop_loss"] = stop_loss
+            parts.append(f"stop loss \u20b9{stop_loss:.2f}")
+        pos["manual_levels"] = True
+        self.save_open_positions()
+        return True, f"{pos['symbol']}: " + ", ".join(parts) + "."
+
+    def manual_exit_group(self, which: str, today_ist_date=None) -> int:
+        """Exit every open position in a group: ALL, PROFIT, LOSS, CARRIED or TODAY."""
+        which = which.upper()
+        tests = {
+            "ALL": lambda p: True,
+            "PROFIT": lambda p: p["unrealized_pnl"] > 0,
+            "LOSS": lambda p: p["unrealized_pnl"] < 0,
+            "CARRIED": lambda p: self.is_carried_forward(p, today_ist_date),
+            "TODAY": lambda p: not self.is_carried_forward(p, today_ist_date),
+        }
+        if which not in tests:
+            raise ValueError(f"Unknown group '{which}'")
+        return self.close_positions_where(tests[which], exit_reason=f"MANUAL_EXIT_{which}")
+
     def close_all_positions(self) -> int:
         """Emergency panic liquidation of all open paper positions."""
         closed_count = 0

@@ -40,6 +40,10 @@ import {
   fetchPaperTrades,
   togglePaperPause,
   emergencyCloseAll,
+  exitPosition,
+  exitGroup,
+  setPositionLevels,
+  ExitGroup,
   placeManualOrder,
   runBacktest,
   fetchSystemHealth,
@@ -113,6 +117,11 @@ export default function TradePilotDashboard() {
   const [stSignalFilter, setStSignalFilter] = useState<string>("ALL");
   const [loading, setLoading] = useState<boolean>(false);
   const [notice, setNotice] = useState<string>("");
+  const [editPos, setEditPos] = useState<PaperPosition | null>(null);
+  const [editTarget, setEditTarget] = useState("");
+  const [editSL, setEditSL] = useState("");
+  const [noTarget, setNoTarget] = useState(false);
+  const [editErr, setEditErr] = useState("");
 
   // Sound and browser notifications
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
@@ -312,6 +321,199 @@ export default function TradePilotDashboard() {
     }
   }
 
+  async function handleExitPosition(pos: PaperPosition, portion: "all" | "half") {
+    const what = portion === "all" ? "EXIT ALL" : "EXIT 50% of";
+    if (!confirm(`${what} ${pos.symbol} (${pos.quantity} qty) at about ₹${pos.current_price.toFixed(2)}?`)) return;
+    try {
+      const res = await exitPosition(pos.id, portion);
+      setNotice(res.message);
+      refreshAllData();
+      setTimeout(() => setNotice(""), 4000);
+    } catch (e: any) {
+      alert(e.message);
+    }
+  }
+
+  const EXIT_GROUPS: { key: ExitGroup; label: string; test: (p: PaperPosition) => boolean; cls: string }[] = [
+    { key: "all", label: "Exit All", test: () => true, cls: "bg-bearish/10 text-bearish border-bearish/40 hover:bg-bearish" },
+    { key: "profit", label: "Exit Profitable", test: (p) => p.unrealized_pnl > 0, cls: "bg-bullish/10 text-bullish border-bullish/40 hover:bg-bullish" },
+    { key: "loss", label: "Exit Losing", test: (p) => p.unrealized_pnl < 0, cls: "bg-bearish/10 text-bearish border-bearish/40 hover:bg-bearish" },
+    { key: "carried", label: "Exit Carried", test: (p) => !!p.carried_forward, cls: "bg-warning/10 text-warning border-warning/40 hover:bg-warning" },
+    { key: "today", label: "Exit Today's", test: (p) => !p.carried_forward, cls: "bg-surfaceHover text-white border-surfaceBorder hover:bg-surfaceBorder" },
+  ];
+
+  async function handleExitGroup(g: (typeof EXIT_GROUPS)[number]) {
+    const n = paperPositions.filter(g.test).length;
+    if (n === 0) {
+      setNotice(`No positions to exit for "${g.label}".`);
+      setTimeout(() => setNotice(""), 3000);
+      return;
+    }
+    if (!confirm(`${g.label}: close ${n} position${n > 1 ? "s" : ""} at current prices?`)) return;
+    try {
+      const res = await exitGroup(g.key);
+      setNotice(`${g.label}: closed ${res.closed_positions_count} position(s).`);
+      refreshAllData();
+      setTimeout(() => setNotice(""), 4000);
+    } catch (e: any) {
+      alert(e.message);
+    }
+  }
+
+  function openLevels(pos: PaperPosition) {
+    setEditPos(pos);
+    setEditTarget(pos.has_target === false ? "" : pos.target_1.toFixed(2));
+    setEditSL(pos.stop_loss.toFixed(2));
+    setNoTarget(pos.has_target === false);
+    setEditErr("");
+  }
+
+  async function saveLevels() {
+    if (!editPos) return;
+    const t = parseFloat(editTarget);
+    const sl = parseFloat(editSL);
+    if (!noTarget && !(t > 0)) return setEditErr("Enter a target price, or tick No target.");
+    if (!(sl >= 0)) return setEditErr("Enter a stop loss price (0 = no stop loss).");
+    try {
+      const res = await setPositionLevels(editPos.id, noTarget ? { no_target: true, stop_loss: sl } : { target: t, stop_loss: sl });
+      setEditPos(null);
+      setNotice(res.message);
+      refreshAllData();
+      setTimeout(() => setNotice(""), 4000);
+    } catch (e: any) {
+      setEditErr(e.message);
+    }
+  }
+
+  const pctOf = (base: number, pct: number) => (base * (1 + pct / 100)).toFixed(2);
+  const fromEntryPct = (v: string) => {
+    const n = parseFloat(v);
+    if (!editPos || !(n > 0)) return "";
+    const pct = ((n - editPos.entry_price) / editPos.entry_price) * 100;
+    return `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}% from entry`;
+  };
+
+  const levelsModal = editPos && (
+    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={() => setEditPos(null)}>
+      <div className="bg-surface border border-surfaceBorder rounded-lg p-5 w-full max-w-md space-y-4" onClick={(e) => e.stopPropagation()}>
+        <div>
+          <div className="font-bold text-white">Set exit for {editPos.symbol}</div>
+          <div className="text-xs text-mutedText font-mono mt-1">
+            Entry ₹{editPos.entry_price.toFixed(2)} · Now ₹{editPos.current_price.toFixed(2)} · {editPos.quantity} qty
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="text-xs font-semibold text-bullish">Target price (₹) — exits the whole trade</label>
+          <input
+            type="number" step="0.05" value={editTarget} disabled={noTarget}
+            onChange={(e) => setEditTarget(e.target.value)}
+            className="w-full bg-background border border-surfaceBorder rounded px-3 py-2 text-sm font-mono text-white disabled:opacity-40"
+          />
+          <div className="flex flex-wrap gap-1 items-center">
+            {[10, 20, 30, 50, 100].map((p) => (
+              <button key={p} disabled={noTarget} onClick={() => setEditTarget(pctOf(editPos.entry_price, p))}
+                className="px-2 py-0.5 rounded text-[10px] font-bold bg-bullish/10 text-bullish border border-bullish/30 hover:bg-bullish/25 disabled:opacity-30">
+                +{p}%
+              </button>
+            ))}
+            <span className="text-[10px] text-mutedText font-mono ml-1">{noTarget ? "" : fromEntryPct(editTarget)}</span>
+          </div>
+          <label className="flex items-center gap-2 text-xs text-mutedText">
+            <input type="checkbox" checked={noTarget} onChange={(e) => setNoTarget(e.target.checked)} />
+            No target (hold until stop loss, manual exit or expiry)
+          </label>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="text-xs font-semibold text-bearish">Stop loss price (₹)</label>
+          <input
+            type="number" step="0.05" value={editSL}
+            onChange={(e) => setEditSL(e.target.value)}
+            className="w-full bg-background border border-surfaceBorder rounded px-3 py-2 text-sm font-mono text-white"
+          />
+          <div className="flex flex-wrap gap-1 items-center">
+            {[-5, -10, -20, -30].map((p) => (
+              <button key={p} onClick={() => setEditSL(pctOf(editPos.entry_price, p))}
+                className="px-2 py-0.5 rounded text-[10px] font-bold bg-bearish/10 text-bearish border border-bearish/30 hover:bg-bearish/25">
+                {p}%
+              </button>
+            ))}
+            <button onClick={() => setEditSL(editPos.entry_price.toFixed(2))}
+              className="px-2 py-0.5 rounded text-[10px] font-bold bg-warning/10 text-warning border border-warning/30 hover:bg-warning/25">
+              Cost (breakeven)
+            </button>
+            <span className="text-[10px] text-mutedText font-mono ml-1">{fromEntryPct(editSL)}</span>
+          </div>
+        </div>
+
+        {editErr && <div className="text-xs text-bearish">{editErr}</div>}
+
+        <div className="flex justify-end gap-2 pt-1">
+          <button onClick={() => setEditPos(null)} className="px-3 py-1.5 rounded text-xs font-semibold bg-surfaceHover border border-surfaceBorder text-mutedText hover:text-white">
+            Cancel
+          </button>
+          <button onClick={saveLevels} className="px-3 py-1.5 rounded text-xs font-bold bg-bullish text-black hover:bg-bullish/90">
+            Save
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  const targetCell = (pos: PaperPosition) => (
+    <>
+      {pos.has_target === false ? <span className="text-mutedText">None</span> : pos.target_1.toFixed(2)}
+      {pos.manual_levels ? <span className="ml-1 text-[9px] text-warning font-bold" title="Set by you">✎</span> : null}
+    </>
+  );
+
+  const exitButtons = (pos: PaperPosition) => (
+    <div className="flex gap-1">
+      <button
+        onClick={() => openLevels(pos)}
+        className="px-2 py-0.5 rounded text-[10px] font-bold bg-bullish/15 text-bullish border border-bullish/40 hover:bg-bullish hover:text-black transition whitespace-nowrap"
+        title="Set your own target / stop loss for this trade"
+      >
+        SET SL/TGT
+      </button>
+      <button
+        onClick={() => handleExitPosition(pos, "all")}
+        className="px-2 py-0.5 rounded text-[10px] font-bold bg-bearish/15 text-bearish border border-bearish/40 hover:bg-bearish hover:text-white transition"
+        title="Close the whole position at the current price"
+      >
+        EXIT
+      </button>
+      <button
+        onClick={() => handleExitPosition(pos, "half")}
+        disabled={pos.lots ? pos.lots < 2 : pos.quantity < 2}
+        className="px-2 py-0.5 rounded text-[10px] font-bold bg-warning/15 text-warning border border-warning/40 hover:bg-warning hover:text-black transition disabled:opacity-30 disabled:cursor-not-allowed"
+        title="Close half the lots, keep the rest running"
+      >
+        50%
+      </button>
+    </div>
+  );
+
+  const exitGroupBar = (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="text-[10px] uppercase text-mutedText font-mono mr-1">Manual exit:</span>
+      {EXIT_GROUPS.map((g) => {
+        const n = paperPositions.filter(g.test).length;
+        return (
+          <button
+            key={g.key}
+            onClick={() => handleExitGroup(g)}
+            disabled={n === 0}
+            className={`px-2.5 py-1 rounded text-[11px] font-semibold border hover:text-white transition disabled:opacity-30 disabled:cursor-not-allowed ${g.cls}`}
+          >
+            {g.label} ({n})
+          </button>
+        );
+      })}
+    </div>
+  );
+
   async function handleOneClickPaperTrade(item: SwiftTrendScannerItem) {
     try {
       const res = await placeManualOrder({
@@ -477,6 +679,7 @@ export default function TradePilotDashboard() {
             <Bell className="w-3.5 h-3.5" />
           </button>
 
+          {levelsModal}
           {notice && (
             <span className="text-xs bg-surfaceBorder px-2.5 py-1 rounded text-warning animate-pulse">
               {notice}
@@ -933,6 +1136,7 @@ export default function TradePilotDashboard() {
                       <th className="py-2.5 px-3">Invested</th>
                       <th className="py-2.5 px-3">SL / Target</th>
                       <th className="py-2.5 px-3">P&L</th>
+                      <th className="py-2.5 px-3">Exit</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-surfaceBorder">
@@ -954,16 +1158,17 @@ export default function TradePilotDashboard() {
                           <td className="py-2.5 px-3 tabular-nums">{inr0(pos.invested_amount)}</td>
                           <td className="py-2.5 px-3 tabular-nums">
                             <span className="text-bearish">{pos.stop_loss.toFixed(2)}</span> /{" "}
-                            <span className="text-bullish">{pos.target_1.toFixed(2)}</span>
+                            <span className="text-bullish">{targetCell(pos)}</span>
                           </td>
                           <td className={`py-2.5 px-3 font-bold tabular-nums ${pos.unrealized_pnl >= 0 ? "text-bullish" : "text-bearish"}`}>
                             {pos.unrealized_pnl >= 0 ? "+" : ""}₹{pos.unrealized_pnl.toFixed(2)} ({pos.pnl_pct.toFixed(2)}%)
                           </td>
+                          <td className="py-2.5 px-3">{exitButtons(pos)}</td>
                         </tr>
                       ))}
                     {paperPositions.filter((p) => p.carried_forward).length === 0 && (
                       <tr>
-                        <td colSpan={9} className="py-6 text-center text-mutedText text-xs font-mono">
+                        <td colSpan={10} className="py-6 text-center text-mutedText text-xs font-mono">
                           No positions carried forward. Today&apos;s buys appear here from the next trading day.
                         </td>
                       </tr>
@@ -1531,6 +1736,7 @@ export default function TradePilotDashboard() {
                   Slippage & statutory costs applied realistically
                 </span>
               </div>
+              <div className="pb-3 mb-3 border-b border-surfaceBorder">{exitGroupBar}</div>
 
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs font-mono">
@@ -1548,6 +1754,7 @@ export default function TradePilotDashboard() {
                       <th className="py-2.5 px-3">Held</th>
                       <th className="py-2.5 px-3">Expiry</th>
                       <th className="py-2.5 px-3">Unrealized P&L</th>
+                      <th className="py-2.5 px-3">Exit</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-surfaceBorder">
@@ -1578,7 +1785,7 @@ export default function TradePilotDashboard() {
                         </td>
                         <td className="py-2.5 px-3 tabular-nums">₹{pos.current_value?.toLocaleString("en-IN", { maximumFractionDigits: 0 })}</td>
                         <td className="py-2.5 px-3 text-bearish tabular-nums">{pos.stop_loss.toFixed(2)}</td>
-                        <td className="py-2.5 px-3 text-bullish tabular-nums">{pos.target_1.toFixed(2)}</td>
+                        <td className="py-2.5 px-3 text-bullish tabular-nums">{targetCell(pos)}</td>
                         <td className="py-2.5 px-3">
                           {pos.carried_forward ? (
                             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-warning/15 text-warning">
@@ -1597,11 +1804,12 @@ export default function TradePilotDashboard() {
                           {pos.unrealized_pnl >= 0 ? "+" : ""}₹{pos.unrealized_pnl.toFixed(2)} (
                           {pos.pnl_pct.toFixed(2)}%)
                         </td>
+                        <td className="py-2.5 px-3">{exitButtons(pos)}</td>
                       </tr>
                     ))}
                     {paperPositions.length === 0 && (
                       <tr>
-                        <td colSpan={12} className="py-8 text-center text-mutedText text-xs font-mono">
+                        <td colSpan={13} className="py-8 text-center text-mutedText text-xs font-mono">
                           No open positions. Automated signals will execute when confirmed.
                         </td>
                       </tr>

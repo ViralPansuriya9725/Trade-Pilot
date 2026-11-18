@@ -2,7 +2,8 @@
 Paper Trading Management & Execution Endpoints.
 """
 
-from typing import List
+from typing import List, Optional
+from pydantic import BaseModel
 from fastapi import APIRouter, HTTPException
 
 from app.paper_trading.engine import PaperTradingEngine
@@ -70,6 +71,8 @@ async def get_paper_positions():
                 opened_on=opened_on.isoformat() if opened_on else None,
                 days_held=(today - opened_on).days if opened_on else 0,
                 carried_forward=bool(opened_on and opened_on < today),
+                has_target=p["target_1"] < paper_engine.NO_TARGET,
+                manual_levels=bool(p.get("manual_levels")),
             ))
     # carried-forward (oldest) first
     res.sort(key=lambda r: (not r.carried_forward, r.opened_on or ""))
@@ -160,3 +163,37 @@ async def toggle_paper_trading_pause():
 async def emergency_close_all():
     closed_count = paper_engine.close_all_positions()
     return {"status": "SUCCESS", "closed_positions_count": closed_count}
+
+
+@router.post("/positions/{position_id}/exit")
+async def manual_exit_position(position_id: str, portion: str = "all"):
+    """Manually exit one position: portion=all (full) or half (50%, whole lots)."""
+    ok, msg = paper_engine.manual_exit(position_id, portion)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"status": "SUCCESS", "message": msg}
+
+
+@router.post("/exit-group")
+async def manual_exit_group(which: str = "all"):
+    """Manually exit a group of positions: all, profit, loss, carried or today."""
+    try:
+        n = paper_engine.manual_exit_group(which)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"status": "SUCCESS", "closed_positions_count": n}
+
+
+class ExitLevels(BaseModel):
+    target: Optional[float] = None
+    stop_loss: Optional[float] = None
+    no_target: bool = False
+
+
+@router.post("/positions/{position_id}/levels")
+async def set_position_levels(position_id: str, body: ExitLevels):
+    """Set this trade's own target / stop loss (or remove the target)."""
+    ok, msg = paper_engine.set_exit_levels(position_id, body.target, body.stop_loss, body.no_target)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"status": "SUCCESS", "message": msg}
