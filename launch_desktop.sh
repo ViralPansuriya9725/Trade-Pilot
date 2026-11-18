@@ -5,6 +5,8 @@
 # ==============================================================================
 
 PROJECT_DIR="/Users/viralpansuriya/Documents/DASHBOARD TRADING VIEW"
+# Apps started from Finder/Desktop get a bare PATH; add Homebrew so node/npm are found
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 cd "$PROJECT_DIR" || exit 1
 
 echo "====================================================="
@@ -24,7 +26,10 @@ fi
 if ! lsof -i :3000 -sTCP:LISTEN >/dev/null 2>&1; then
     echo "[2/2] Starting TradePilot Frontend (port 3000)..."
     cd "$PROJECT_DIR/frontend" || exit 1
-    npm start > /tmp/tradepilot_frontend.log 2>&1 &
+    if ! command -v npm >/dev/null 2>&1; then
+        echo "npm not found (looked in /opt/homebrew/bin and /usr/local/bin)" > /tmp/tradepilot_frontend.log
+    fi
+    npm start >> /tmp/tradepilot_frontend.log 2>&1 &
     sleep 2
 else
     echo "[2/2] TradePilot Frontend is already active on port 3000."
