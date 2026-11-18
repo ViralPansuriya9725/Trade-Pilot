@@ -134,6 +134,12 @@ export interface CandleResponse {
 }
 
 export interface PaperAccountSummary {
+  today_pnl?: number;
+  today_booked?: number;
+  today_open_mtm?: number;
+  today_closed_count?: number;
+  today_wins?: number;
+  today_losses?: number;
   initial_capital: number;
   current_equity: number;
   available_balance: number;

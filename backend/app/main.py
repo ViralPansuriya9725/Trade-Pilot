@@ -227,6 +227,11 @@ async def _manage_option_positions(provider, now_ist: datetime) -> None:
         ltp = await get_ltp(pos["instrument_key"])
         if ltp:
             paper_engine.update_price_tick(pos["symbol"], ltp, ltp, ltp)
+        get_cp = getattr(provider, "get_prev_close_by_key", None)
+        cp = get_cp(pos["instrument_key"]) if get_cp else None
+        if cp:
+            pos["prev_close"] = cp
+            pos["prev_close_day"] = now_ist.date().isoformat()
     today = now_ist.date().isoformat()
     # An option past its expiry (e.g. TradePilot was off on expiry day) is closed straight away
     expired = paper_engine.close_positions_where(

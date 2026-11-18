@@ -399,6 +399,12 @@ class UpstoxProvider(MarketDataProvider):
             "moneyness": "ATM" if otm_steps == 0 else f"OTM{otm_steps}",
         }
 
+    def get_prev_close_by_key(self, instrument_key: str) -> Optional[float]:
+        """Previous day's close from the live feed ('cp'), if the feed has sent it."""
+        tick = self._ticks.get(instrument_key) or {}
+        cp = tick.get("cp")
+        return float(cp) if cp else None
+
     async def get_ltp_by_key(self, instrument_key: str) -> Optional[float]:
         """Live LTP for any instrument key (option premium): feed tick if fresh, else REST."""
         tick = self._ticks.get(instrument_key)

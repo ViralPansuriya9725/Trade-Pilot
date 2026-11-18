@@ -468,6 +468,35 @@ export default function TradePilotDashboard() {
     </>
   );
 
+  const signedInr = (v?: number) =>
+    `${(v ?? 0) >= 0 ? "+" : "−"}₹${Math.abs(v ?? 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const pnlCls = (v?: number) => ((v ?? 0) > 0 ? "text-bullish" : (v ?? 0) < 0 ? "text-bearish" : "text-white");
+  const todayPct = paperAcct?.current_equity
+    ? ((paperAcct.today_pnl ?? 0) / (paperAcct.current_equity - (paperAcct.today_pnl ?? 0))) * 100
+    : 0;
+
+  const todayCard = (
+    <div className={`bg-surface border rounded-lg p-3.5 ${(paperAcct?.today_pnl ?? 0) >= 0 ? "border-bullish/50" : "border-bearish/50"}`}>
+      <div className="text-xs text-mutedText font-mono uppercase">Today&apos;s P&amp;L</div>
+      <div className={`text-xl font-bold mt-1 tabular-nums ${pnlCls(paperAcct?.today_pnl)}`}>
+        {signedInr(paperAcct?.today_pnl)}
+        <span className="text-xs font-semibold ml-1.5">({todayPct >= 0 ? "+" : ""}{todayPct.toFixed(2)}%)</span>
+      </div>
+      <div className="flex items-center justify-between text-xs mt-2 text-mutedText font-mono">
+        <span title="Net P&L of exits made today (after charges)">
+          Booked: <span className={pnlCls(paperAcct?.today_booked)}>{signedInr(paperAcct?.today_booked)}</span>
+        </span>
+        <span title="Today's move on trades still open">
+          Open: <span className={pnlCls(paperAcct?.today_open_mtm)}>{signedInr(paperAcct?.today_open_mtm)}</span>
+        </span>
+      </div>
+      <div className="text-xs mt-1 font-mono text-mutedText">
+        Closed today: {paperAcct?.today_closed_count ?? 0}
+        {paperAcct?.today_closed_count ? ` (${paperAcct?.today_wins ?? 0}W / ${paperAcct?.today_losses ?? 0}L)` : ""}
+      </div>
+    </div>
+  );
+
   const exitButtons = (pos: PaperPosition) => (
     <div className="flex gap-1">
       <button
@@ -680,6 +709,16 @@ export default function TradePilotDashboard() {
           </button>
 
           {levelsModal}
+          {paperAcct && (
+            <span
+              className={`text-xs font-mono font-bold px-2.5 py-1 rounded border tabular-nums ${
+                (paperAcct.today_pnl ?? 0) >= 0 ? "border-bullish/40 bg-bullish/10 text-bullish" : "border-bearish/40 bg-bearish/10 text-bearish"
+              }`}
+              title="Today's P&L: booked today + today's move on open trades"
+            >
+              TODAY {signedInr(paperAcct.today_pnl)}
+            </span>
+          )}
           {notice && (
             <span className="text-xs bg-surfaceBorder px-2.5 py-1 rounded text-warning animate-pulse">
               {notice}
@@ -959,7 +998,8 @@ export default function TradePilotDashboard() {
         {activeTab === "overview" && (
           <div className="space-y-4 max-w-7xl mx-auto">
             {/* Top Metrics Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+              {todayCard}
               <div className="bg-surface border border-surfaceBorder rounded-lg p-3.5">
                 <div className="text-xs text-mutedText font-mono uppercase">Virtual Capital</div>
                 <div className="text-xl font-bold text-white mt-1 tabular-nums">
@@ -1677,7 +1717,8 @@ export default function TradePilotDashboard() {
         {activeTab === "paper" && (
           <div className="space-y-4 max-w-7xl mx-auto">
             {/* Portfolio Summary Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              {todayCard}
               <div className="bg-surface border border-surfaceBorder rounded-lg p-3.5">
                 <div className="text-xs text-mutedText font-mono uppercase">Virtual Capital</div>
                 <div className="text-xl font-bold text-white mt-1 tabular-nums">

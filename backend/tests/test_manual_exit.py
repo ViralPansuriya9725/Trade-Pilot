@@ -120,3 +120,30 @@ def test_levels_endpoint():
     pos = [p for p in client.get("/api/v1/paper/positions").json() if p["id"] == pid][0]
     assert pos["has_target"] is False
     paper_engine.manual_exit(pid, "all")
+
+
+def test_today_pnl_counts_today_only():
+    import pytz
+    e = _engine()
+    today = datetime.now(pytz.timezone("Asia/Kolkata")).date()
+    new = _open(e, "NEW")                 # bought today @100 (+slippage)
+    old = _open(e, "OLD")
+    e.positions[old]["opened_at"] = datetime.now(timezone.utc) - timedelta(days=2)
+    e.positions[old]["prev_close"] = 110.0
+    e.positions[old]["prev_close_day"] = today.isoformat()
+    entry_new = e.positions[new]["entry_price"]
+    _tick(e, "NEW", 110.0)
+    _tick(e, "OLD", 115.0)
+    t = e.today_pnl()
+    q_new, q_old = e.positions[new]["quantity"], e.positions[old]["quantity"]
+    expected_open = (110.0 - entry_new) * q_new + (115.0 - 110.0) * q_old
+    assert abs(t["today_open_mtm"] - expected_open) < 0.05
+    assert t["today_booked"] == 0 and t["today_closed_count"] == 0
+    e.manual_exit(new, "all")
+    t2 = e.today_pnl()
+    assert t2["today_closed_count"] == 1 and t2["today_wins"] == 1
+    assert abs(t2["today_booked"] - e.closed_trades[-1]["net_pnl"]) < 0.01
+    assert abs(t2["today_pnl"] - (t2["today_booked"] + (115.0 - 110.0) * q_old)) < 0.05
+    # a trade closed yesterday is not counted
+    e.closed_trades[-1]["closed_at"] = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    assert e.today_pnl()["today_closed_count"] == 0

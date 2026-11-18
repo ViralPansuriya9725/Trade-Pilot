@@ -26,6 +26,12 @@ class PaperAccountSummary(BaseModel):
     total_trades_count: int
     is_auto_trading_active: bool
     is_circuit_tripped: bool
+    today_pnl: float = 0.0          # booked today + today's move on open trades
+    today_booked: float = 0.0       # net P&L of exits made today
+    today_open_mtm: float = 0.0     # today's move on still-open trades
+    today_closed_count: int = 0
+    today_wins: int = 0
+    today_losses: int = 0
 
 
 class PaperOrderCreate(BaseModel):

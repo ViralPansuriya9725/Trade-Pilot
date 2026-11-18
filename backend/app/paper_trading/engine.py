@@ -115,6 +115,54 @@ class PaperTradingEngine:
         opened = self.opened_on_ist(pos)
         return bool(opened and opened < today)
 
+    @staticmethod
+    def _today_ist_iso() -> str:
+        import pytz
+        return datetime.now(pytz.timezone("Asia/Kolkata")).date().isoformat()
+
+    def today_pnl(self, today=None) -> Dict[str, Any]:
+        """Today's P&L: trades closed today (net) + partial bookings today + today's move on open trades.
+
+        Open trades bought today count from entry; carried trades from yesterday's close
+        (Upstox 'cp'), or from the first price seen today if the close isn't known."""
+        import pytz
+        ist = pytz.timezone("Asia/Kolkata")
+        today = today or datetime.now(ist).date()
+        iso = today.isoformat()
+
+        def closed_today(t):
+            ts = t.get("closed_at")
+            if not ts:
+                return False
+            d = datetime.fromisoformat(ts)
+            if d.tzinfo is None:
+                d = d.replace(tzinfo=timezone.utc)
+            return d.astimezone(ist).date() == today
+
+        closed = [t for t in self.closed_trades if closed_today(t)]
+        booked = sum(t["net_pnl"] for t in closed)
+        open_mtm = 0.0
+        for p in self.positions.values():
+            if p["status"] != "OPEN":
+                continue
+            booked += (p.get("realized_by_day") or {}).get(iso, 0.0)
+            ref = p["entry_price"]
+            if self.is_carried_forward(p, today):
+                if p.get("prev_close_day") == iso and p.get("prev_close"):
+                    ref = p["prev_close"]
+                elif p.get("day_ref_date") == iso and p.get("day_ref"):
+                    ref = p["day_ref"]
+            move = (p["current_price"] - ref) * p["quantity"]
+            open_mtm += move if p["side"] == "LONG" else -move
+        return {
+            "today_pnl": round(booked + open_mtm, 2),
+            "today_booked": round(booked, 2),
+            "today_open_mtm": round(open_mtm, 2),
+            "today_closed_count": len(closed),
+            "today_wins": sum(1 for t in closed if t["net_pnl"] > 0),
+            "today_losses": sum(1 for t in closed if t["net_pnl"] < 0),
+        }
+
     def set_position_fields(self, position_id: str, **fields) -> None:
         pos = self.positions.get(position_id)
         if pos:
@@ -275,6 +323,12 @@ class PaperTradingEngine:
             is_long = pos["side"] == "LONG"
             qty = pos["quantity"]
 
+            # First price of the day: remember the last known price as today's reference
+            day = self._today_ist_iso()
+            if pos.get("day_ref_date") != day:
+                pos["day_ref"] = pos["current_price"]
+                pos["day_ref_date"] = day
+
             # Update current mark-to-market price & unrealized P&L
             pos["current_price"] = current_price
             if is_long:
@@ -367,6 +421,9 @@ class PaperTradingEngine:
         pos["total_charges"] += charges["total_charges"]
         pos["quantity"] -= qty_to_book
         self.current_balance += net_pnl
+        by_day = pos.setdefault("realized_by_day", {})
+        day = self._today_ist_iso()
+        by_day[day] = by_day.get(day, 0.0) + net_pnl
 
         self.trade_counter += 1
         self.audit_log.append({
@@ -605,4 +662,5 @@ class PaperTradingEngine:
             total_trades_count=len(closed_trades),
             is_auto_trading_active=self.risk_manager.is_trading_allowed,
             is_circuit_tripped=self.risk_manager._circuit_tripped,
+            **self.today_pnl(),
         )
