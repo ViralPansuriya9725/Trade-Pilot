@@ -1750,7 +1750,7 @@ export default function TradePilotDashboard() {
                     <tr>
                       <td colSpan={9} className="py-8 text-center text-mutedText text-xs font-mono">
                         No finished trades {historyDays === 1 ? "today" : historyDays ? `in the last ${historyDays} days` : "yet"}.
-                        Trades appear here once they close (stop loss, target, or 15:15 square-off).
+                        Trades appear here once they close (stop loss, target, or expiry day). Open and carried trades are on Overview and Paper Trading.
                       </td>
                     </tr>
                   )}
