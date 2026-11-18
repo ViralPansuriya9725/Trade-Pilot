@@ -57,6 +57,7 @@ class PaperTradingEngine:
         )
 
         self.positions: Dict[str, Dict] = {}  # keyed by position_id
+        self.on_close = None  # optional callback(pos, exit_reason) after a position fully closes
         self.trade_history: List[Dict] = []
         self.audit_log: List[Dict] = []
         self.trade_counter = 0
@@ -348,8 +349,12 @@ class PaperTradingEngine:
 
             # 1. Stop Loss Hit Check (Conservative first check)
             if (is_long and low <= pos["stop_loss"]) or ((not is_long) and high >= pos["stop_loss"]):
-                self._close_position(pid, pos["stop_loss"], exit_reason="STOP_LOSS")
+                reason = "TRAIL_STOP" if pos.get("trailing_active") else "STOP_LOSS"
+                self._close_position(pid, pos["stop_loss"], exit_reason=reason)
                 continue
+
+            # 1b. Trailing stop (long): once up trail_start_pct, keep the stop trail_pct below the peak
+            self._trail_stop(pos, high)
 
             # 2a. Single profit-booking target: exit the whole position
             if pos.get("book_full_at_target"):
@@ -383,6 +388,21 @@ class PaperTradingEngine:
             if pos["target_2_hit"]:
                 if (is_long and high >= pos["target_3"]) or ((not is_long) and low <= pos["target_3"]):
                     self._close_position(pid, pos["target_3"], exit_reason="TARGET_3")
+
+    def _trail_stop(self, pos: Dict, high: float) -> None:
+        trail, start = pos.get("trail_pct") or 0.0, pos.get("trail_start_pct") or 0.0
+        if pos["side"] != "LONG" or trail <= 0:
+            return
+        peak = max(pos.get("peak_price") or pos["entry_price"], high)
+        pos["peak_price"] = peak
+        if peak < pos["entry_price"] * (1 + start / 100.0):
+            return
+        new_stop = round(peak * (1 - trail / 100.0), 2)
+        if new_stop > pos["stop_loss"]:
+            pos["stop_loss"] = new_stop
+            if not pos.get("trailing_active"):
+                pos["trailing_active"] = True
+            self.save_open_positions()
 
     @staticmethod
     def _partial_qty(pos: Dict, parts: int) -> int:
@@ -487,6 +507,11 @@ class PaperTradingEngine:
         self.risk_manager.register_position_closed(pos["symbol"], net_pnl, self.get_current_equity())
         self._record_closed_trade(pos)
         self.save_open_positions()
+        if self.on_close:
+            try:
+                self.on_close(pos, exit_reason)
+            except Exception:
+                logging.getLogger(__name__).exception("on_close callback failed for %s", position_id)
 
     def _record_closed_trade(self, pos: Dict) -> None:
         """One history row per finished trade: entry, average exit, invested, net P&L."""

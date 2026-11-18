@@ -137,3 +137,103 @@ def test_manual_stop_loss_replaces_stock_stop(monkeypatch):
     pid = _opened("CCC")[0]["id"]
     ok, _ = m.paper_engine.set_exit_levels(pid, stop_loss=15.0)
     assert ok and "spot_stop" not in m.paper_engine.positions[pid]
+
+
+def test_premium_stop_20_target_20_and_trailing(monkeypatch):
+    _setup(monkeypatch, "TRL")
+    _now_mid_session(monkeypatch)
+    monkeypatch.setattr(settings, "PDH_STOP_MODE", "PREMIUM")
+    monkeypatch.setattr(settings, "OPTION_SL_PCT", 20.0)
+    monkeypatch.setattr(settings, "PDH_TARGET_PCT", 20.0)
+    monkeypatch.setattr(settings, "OPTION_TRAIL_START_PCT", 10.0)
+    monkeypatch.setattr(settings, "OPTION_TRAIL_SL_PCT", 10.0)
+    asyncio.run(m._enter_breakout_option(FakeProvider(premium=20.0), "TRL", "PDH_BREAKOUT", 1001.0))
+    p = _opened("TRL")[0]
+    e = p["entry_price"]
+    assert abs(p["stop_loss"] - round(20.0 * 0.8, 2)) < 0.01 and abs(p["target_1"] - 24.0) < 0.01
+    assert "spot_stop" not in p
+    tick = lambda px: m.paper_engine.update_price_tick(p["symbol"], px, px, px)
+    tick(e * 1.05)                         # +5%: below the 10% start, stop unchanged
+    assert abs(p["stop_loss"] - 16.0) < 0.01 and not p.get("trailing_active")
+    tick(e * 1.15)                         # +15%: stop -> 10% under the peak
+    assert p["trailing_active"] and abs(p["stop_loss"] - round(e * 1.15 * 0.9, 2)) < 0.01
+    tick(e * 1.10)                         # pullback: stop never moves down
+    assert abs(p["stop_loss"] - round(e * 1.15 * 0.9, 2)) < 0.01
+    tick(e * 1.02)                         # falls through the trailed stop
+    assert p["status"] == "CLOSED"
+    assert m.paper_engine.closed_trades[-1]["exit_reason"] == "TRAIL_STOP"
+    assert m.paper_engine.closed_trades[-1]["net_pnl"] > -500   # locked near breakeven, not -20%
+
+
+def _cross(sym, below, above, hour=11, minute=0):
+    day = datetime.now(IST).date()
+    t = lambda mi: IST.localize(datetime.combine(day, datetime.min.time())).replace(hour=hour, minute=mi)
+    m.pdh_detector.check(sym, below, t(minute))
+    return m.pdh_detector.check(sym, above, t(minute + 1))
+
+
+def test_reentry_after_stop_loss_needs_fresh_break_and_respects_cap(monkeypatch):
+    _setup(monkeypatch, "REE")
+    _now_mid_session(monkeypatch)
+    monkeypatch.setattr(settings, "PDH_STOP_MODE", "PREMIUM")
+    monkeypatch.setattr(settings, "OPTION_SL_PCT", 10.0)
+    monkeypatch.setattr(settings, "PDH_REENTER_AFTER_SL", True)
+    monkeypatch.setattr(settings, "PDH_MAX_ENTRIES_PER_DAY", 2)
+    monkeypatch.setattr(m.pdh_detector, "entry_cutoff", datetime.max.time())
+    day = datetime.now(IST).date()
+    prov = FakeProvider(premium=20.0)
+
+    # 1st break -> buy
+    assert _cross("REE", 999.0, 1001.0, minute=0) == "PDH_BREAKOUT"
+    asyncio.run(m._enter_breakout_option(prov, "REE", "PDH_BREAKOUT", 1001.0))
+    p1 = _opened("REE")[0]
+    assert p1["entry_no"] == 1
+    # no new signal while it's open
+    assert _cross("REE", 999.0, 1001.0, minute=5) is None
+    # stop loss hit -> re-armed
+    m.paper_engine.update_price_tick(p1["symbol"], 17.0, 17.0, 17.0)
+    assert p1["status"] == "CLOSED" and not m.pdh_detector.fired_today("REE", day)
+    # stock still above PDH: no buy until it dips back and breaks again
+    assert m.pdh_detector.check("REE", 1003.0, IST.localize(datetime.combine(day, datetime.min.time())).replace(hour=11, minute=10)) is None
+    assert _cross("REE", 999.0, 1002.0, minute=12) == "PDH_BREAKOUT"
+    asyncio.run(m._enter_breakout_option(prov, "REE", "PDH_BREAKOUT", 1002.0))
+    p2 = _opened("REE")[0]
+    assert p2["entry_no"] == 2
+    # 2nd stop loss: cap of 2 reached, not re-armed
+    m.paper_engine.update_price_tick(p2["symbol"], 17.0, 17.0, 17.0)
+    assert m.pdh_detector.fired_today("REE", day)
+    assert _cross("REE", 999.0, 1002.0, minute=20) is None
+
+
+def test_no_reentry_after_target(monkeypatch):
+    _setup(monkeypatch, "TGX")
+    _now_mid_session(monkeypatch)
+    monkeypatch.setattr(settings, "PDH_STOP_MODE", "PREMIUM")
+    monkeypatch.setattr(settings, "PDH_REENTER_AFTER_SL", True)
+    day = datetime.now(IST).date()
+    m.pdh_detector.mark_fired("TGX", day)
+    asyncio.run(m._enter_breakout_option(FakeProvider(premium=20.0), "TGX", "PDH_BREAKOUT", 1001.0))
+    p = _opened("TGX")[0]
+    m.paper_engine.update_price_tick(p["symbol"], 30.0, 30.0, 30.0)     # target
+    assert p["status"] == "CLOSED" and m.pdh_detector.fired_today("TGX", day)
+
+
+def test_restart_rebuilds_rearmed_state(monkeypatch, tmp_path):
+    from app.strategies.pdh_breakout import PDHBreakoutDetector
+    day = datetime.now(IST).date()
+    d = PDHBreakoutDetector(state_path=tmp_path / "s.json")
+    monkeypatch.setattr(m, "pdh_detector", d)
+    monkeypatch.setattr(settings, "PDH_REENTER_AFTER_SL", True)
+    monkeypatch.setattr(settings, "PDH_MAX_ENTRIES_PER_DAY", 3)
+    now_iso = datetime.now(IST).isoformat()
+    monkeypatch.setattr(m.paper_engine, "closed_trades", [
+        {"symbol": "XYZ 24NOV 100 CE", "strategy": "PDH_BREAKOUT", "opened_at": now_iso, "closed_at": now_iso,
+         "exit_reason": "STOP_LOSS"},
+        {"symbol": "QQQ 24NOV 100 CE", "strategy": "PDH_BREAKOUT", "opened_at": now_iso, "closed_at": now_iso,
+         "exit_reason": "TARGET"},
+    ])
+    m.paper_engine.positions.clear()
+    m._seed_fired_from_todays_trades(datetime.now(IST))
+    assert not d.fired_today("XYZ", day) and d.entries_today("XYZ", day) == 1    # stopped out: may buy again
+    assert d.fired_today("QQQ", day)                                             # hit target: done for today
+    assert not PDHBreakoutDetector(state_path=tmp_path / "s.json").fired_today("XYZ", day)   # persisted

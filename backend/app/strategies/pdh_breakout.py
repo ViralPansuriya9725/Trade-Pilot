@@ -39,25 +39,31 @@ class PDHBreakoutDetector:
         self.trade_pdl_breakdown = trade_pdl_breakdown
         self._levels: Dict[str, DayLevels] = {}
         self._last_price: Dict[str, float] = {}
-        self._fired: Dict[str, date] = {}
-        # Which stocks already fired today is saved, so a restart can't trade them again
+        # Per stock, today: how many times it fired and whether it may fire again
+        # (re-armed after a stop-loss exit). Saved, so a restart can't trade a stock again.
+        self._state: Dict[str, dict] = {}
         self.state_path: Optional[Path] = Path(state_path) if state_path else None
-        self._load_fired()
+        self._load_state()
 
-    def _load_fired(self) -> None:
+    def _load_state(self) -> None:
         if not self.state_path or not self.state_path.exists():
             return
         try:
             data = json.loads(self.state_path.read_text())
-            self._fired = {sym: date.fromisoformat(d) for sym, d in data.items()}
-        except (OSError, ValueError, TypeError):
+            for sym, v in data.items():
+                if isinstance(v, str):      # old format: {"SYM": "2026-11-18"}
+                    v = {"day": v, "entries": 1, "armed": False}
+                self._state[sym] = {"day": date.fromisoformat(v["day"]), "entries": int(v.get("entries", 1)),
+                                    "armed": bool(v.get("armed", False))}
+        except (OSError, ValueError, TypeError, KeyError):
             logger.exception("Could not read %s; starting with no fired breakouts", self.state_path)
 
-    def _save_fired(self) -> None:
+    def _save_state(self) -> None:
         if not self.state_path:
             return
-        latest = max(self._fired.values(), default=None)
-        keep = {s: d.isoformat() for s, d in self._fired.items() if d == latest}  # only the latest day matters
+        latest = max((v["day"] for v in self._state.values()), default=None)
+        keep = {s: {"day": v["day"].isoformat(), "entries": v["entries"], "armed": v["armed"]}
+                for s, v in self._state.items() if v["day"] == latest}   # only the latest day matters
         try:
             self.state_path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.state_path.with_suffix(".tmp")
@@ -66,12 +72,37 @@ class PDHBreakoutDetector:
         except OSError:
             logger.exception("Could not save %s", self.state_path)
 
+    def _today(self, symbol: str, day: date) -> Optional[dict]:
+        st = self._state.get(symbol)
+        return st if st and st["day"] == day else None
+
     def mark_fired(self, symbol: str, day: date) -> None:
-        self._fired[symbol] = day
-        self._save_fired()
+        st = self._today(symbol, day)
+        self._state[symbol] = {"day": day, "entries": (st["entries"] if st else 0) + 1, "armed": False}
+        self._save_state()
+
+    def set_state(self, symbol: str, day: date, entries: int, armed: bool) -> None:
+        self._state[symbol] = {"day": day, "entries": entries, "armed": armed}
+        self._save_state()
 
     def fired_today(self, symbol: str, day: date) -> bool:
-        return self._fired.get(symbol) == day
+        """True while the stock may not fire again today."""
+        st = self._today(symbol, day)
+        return bool(st and not st["armed"])
+
+    def entries_today(self, symbol: str, day: date) -> int:
+        st = self._today(symbol, day)
+        return st["entries"] if st else 0
+
+    def rearm(self, symbol: str, day: date, max_entries: int) -> bool:
+        """Allow one more breakout today (after a stop-loss exit), if under max_entries.
+        It still needs a fresh cross: price back at/below the level, then above it."""
+        st = self._today(symbol, day)
+        if not st or st["armed"] or st["entries"] >= max_entries:
+            return False
+        st["armed"] = True
+        self._save_state()
+        return True
 
     def set_levels(self, symbol: str, day: date, prev_high: float, prev_low: float) -> None:
         old = self._levels.get(symbol)
@@ -96,7 +127,7 @@ class PDHBreakoutDetector:
         self._last_price[symbol] = ltp
         if prev is None:
             return None  # first price seen today: only a later cross counts
-        if self._fired.get(symbol) == now.date():
+        if self.fired_today(symbol, now.date()):
             return None
         if not (self.entry_start <= now.time() <= self.entry_cutoff):
             return None

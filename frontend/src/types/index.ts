@@ -193,6 +193,11 @@ export interface PaperPosition {
   manual_levels?: boolean;
   spot_stop?: number | null;
   underlying?: string | null;
+  trail_pct?: number | null;
+  trail_start_pct?: number | null;
+  trailing_active?: boolean;
+  peak_price?: number | null;
+  entry_no?: number;
 }
 
 export interface PaperTradeAudit {

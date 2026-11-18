@@ -80,6 +80,11 @@ class PaperPositionSchema(BaseModel):
     manual_levels: bool = False           # target / stop loss changed by you
     spot_stop: Optional[float] = None     # exit when the stock falls to this price
     underlying: Optional[str] = None
+    trail_pct: Optional[float] = None     # trailing stop distance below the peak premium
+    trail_start_pct: Optional[float] = None
+    trailing_active: bool = False         # stop has started trailing
+    peak_price: Optional[float] = None
+    entry_no: int = 1                     # 2, 3... = re-entry after a stop loss today
 
 
 class PaperTradeAuditSchema(BaseModel):

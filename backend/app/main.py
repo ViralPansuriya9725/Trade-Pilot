@@ -130,6 +130,11 @@ def _ensure_pdh_levels(provider, instruments, today) -> None:
         _pdh_loader = asyncio.create_task(_refresh_pdh_levels(provider, instruments, today))
 
 
+def pos_entry_price(pos_id: str) -> Optional[float]:
+    p = paper_engine.positions.get(pos_id)
+    return p["entry_price"] if p else None
+
+
 async def _enter_options(provider, underlying: str, option_type: str, strategy: str, context: dict,
                          min_premium: float = 0.0, target_pct: Optional[float] = None,
                          spot_stop: Optional[float] = None) -> int:
@@ -177,6 +182,10 @@ async def _enter_options(provider, underlying: str, option_type: str, strategy: 
         if ok:
             opened += 1
             extra = {"spot_stop": spot_stop, "underlying": underlying} if spot_stop else {"underlying": underlying}
+            extra["entry_no"] = max(1, pdh_detector.entries_today(underlying, now_ist.date())) if strategy == "PDH_BREAKOUT" else 1
+            if settings.OPTION_TRAIL_SL_PCT > 0:
+                extra.update(trail_pct=settings.OPTION_TRAIL_SL_PCT, trail_start_pct=settings.OPTION_TRAIL_START_PCT,
+                             peak_price=pos_entry_price(pos_id))
             paper_engine.set_position_fields(pos_id, expiry=opt.get("expiry"), **extra)
             pos = paper_engine.positions.get(pos_id, {})
             await ws_hub.broadcast_channel("paper_trades", {
@@ -438,20 +447,44 @@ async def live_broadcast_worker():
         await asyncio.sleep(2.0)
 
 
+STOP_EXITS = ("STOP_LOSS", "TRAIL_STOP", "SPOT_STOP")
+
+
+def _underlying_of(t: dict) -> str:
+    return t.get("underlying") or (t.get("symbol") or "").split(" ")[0]
+
+
+def _on_position_closed(pos: dict, reason: str) -> None:
+    """Re-arm a PDH stock after its option is stopped out, so a fresh break buys again."""
+    if not settings.PDH_REENTER_AFTER_SL or pos.get("strategy") != "PDH_BREAKOUT" or reason not in STOP_EXITS:
+        return
+    sym = _underlying_of(pos)
+    today = datetime.now(IST).date()
+    if pdh_detector.rearm(sym, today, settings.PDH_MAX_ENTRIES_PER_DAY):
+        logger.info("PDH %s re-armed after %s (%d/%d buys today): will buy again on a fresh break",
+                    sym, reason, pdh_detector.entries_today(sym, today), settings.PDH_MAX_ENTRIES_PER_DAY)
+
+
+paper_engine.on_close = _on_position_closed
+
+
 def _seed_fired_from_todays_trades(now_ist: datetime) -> int:
-    """Mark stocks that already had a breakout trade today, so a restart can't buy them again."""
+    """Rebuild today's per-stock breakout state from today's trades, so a restart neither
+    buys a stock again too early nor forgets a stock that was stopped out and re-armed."""
     today = now_ist.date()
-    trades = list(paper_engine.closed_trades) + list(paper_engine.positions.values())
-    n = 0
-    for t in trades:
+    by_stock: Dict[str, list] = {}
+    for t in list(paper_engine.closed_trades) + list(paper_engine.positions.values()):
         if t.get("strategy") not in ("PDH_BREAKOUT", "PDL_BREAKDOWN"):
             continue
-        opened = paper_engine.opened_on_ist(t)
-        underlying = (t.get("symbol") or "").split(" ")[0]
-        if opened == today and underlying and not pdh_detector.fired_today(underlying, today):
-            pdh_detector.mark_fired(underlying, today)
-            n += 1
-    return n
+        if paper_engine.opened_on_ist(t) == today and _underlying_of(t):
+            by_stock.setdefault(_underlying_of(t), []).append(t)
+    for sym, trades in by_stock.items():
+        is_open = any(t.get("status") == "OPEN" for t in trades)
+        last = max(trades, key=lambda t: str(t.get("closed_at") or "9999"))
+        armed = (settings.PDH_REENTER_AFTER_SL and not is_open
+                 and last.get("exit_reason") in STOP_EXITS and len(trades) < settings.PDH_MAX_ENTRIES_PER_DAY)
+        pdh_detector.set_state(sym, today, entries=len(trades), armed=armed)
+    return len(by_stock)
 
 
 @asynccontextmanager

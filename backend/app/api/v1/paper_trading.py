@@ -75,6 +75,11 @@ async def get_paper_positions():
                 manual_levels=bool(p.get("manual_levels")),
                 spot_stop=p.get("spot_stop"),
                 underlying=p.get("underlying"),
+                trail_pct=p.get("trail_pct"),
+                trail_start_pct=p.get("trail_start_pct"),
+                trailing_active=bool(p.get("trailing_active")),
+                peak_price=round(p["peak_price"], 2) if p.get("peak_price") else None,
+                entry_no=int(p.get("entry_no") or 1),
             ))
     # carried-forward (oldest) first
     res.sort(key=lambda r: (not r.carried_forward, r.opened_on or ""))
@@ -241,6 +246,11 @@ async def get_pdh_filters():
         "stop_mode": settings.PDH_STOP_MODE.upper(),
         "spot_stop_pct": settings.PDH_SPOT_STOP_PCT,
         "target_pct": settings.PDH_TARGET_PCT,
+        "sl_pct": settings.OPTION_SL_PCT,
+        "trail_pct": settings.OPTION_TRAIL_SL_PCT,
+        "trail_start_pct": settings.OPTION_TRAIL_START_PCT,
+        "reenter_after_sl": settings.PDH_REENTER_AFTER_SL,
+        "max_entries_per_day": settings.PDH_MAX_ENTRIES_PER_DAY,
         "skipped_today": todays_skips(),
     }
 

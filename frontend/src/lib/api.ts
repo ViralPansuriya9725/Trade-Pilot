@@ -124,6 +124,11 @@ export interface PdhFilters {
   stop_mode: string;
   spot_stop_pct: number;
   target_pct: number;
+  sl_pct: number;
+  trail_pct: number;
+  trail_start_pct: number;
+  reenter_after_sl: boolean;
+  max_entries_per_day: number;
   skipped_today: { time: string; symbol: string; reason: string }[];
 }
 

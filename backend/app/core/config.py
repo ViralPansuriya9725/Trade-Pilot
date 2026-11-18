@@ -78,6 +78,8 @@ class Settings(BaseSettings):
     OPTION_STRIKES_PE: Optional[str] = None         # puts override (blank -> OPTION_STRIKES)
     OPTION_SL_PCT: float = 10.0             # stop loss: exit all if price falls this % below entry
     OPTION_TARGET_PCT: float = 20.0         # profit booking: exit all when price rises this % above entry
+    OPTION_TRAIL_START_PCT: float = 10.0    # trailing stop starts once the premium is up this % (0 = off)
+    OPTION_TRAIL_SL_PCT: float = 10.0       # trailing stop sits this % below the highest premium (0 = off)
     OPTION_CAPITAL_PER_TRADE: float = 50000.0   # fixed ₹ invested per option buy (0 = size by 1% risk)
     CARRY_FORWARD: bool = True              # hold buys overnight; only expiring options are closed at OPTION_EOD_EXIT
     OPTION_EOD_EXIT: str = "15:15"          # square off all option positions at this IST time
@@ -94,9 +96,11 @@ class Settings(BaseSettings):
     PDH_MIN_RVOL: float = 2.0               # volume so far today >= this x normal for the time of day (0 = off)
     PDH_MIN_PREMIUM: float = 10.0           # skip options cheaper than this (0 = off)
     PDH_REQUIRE_NIFTY_UP: bool = True       # only buy calls while NIFTY is above its day open
-    PDH_STOP_MODE: str = "SPOT"             # "SPOT": exit when the stock falls back below PDH; "PREMIUM": OPTION_SL_PCT
+    PDH_STOP_MODE: str = "PREMIUM"             # "SPOT": exit when the stock falls back below PDH; "PREMIUM": OPTION_SL_PCT
     PDH_SPOT_STOP_PCT: float = 0.2          # SPOT stop: stock below previous-day high minus this %
-    PDH_TARGET_PCT: float = 40.0            # book the whole option at +this % (PDH trades only)
+    PDH_TARGET_PCT: float = 20.0            # book the whole option at +this % (PDH trades only)
+    PDH_REENTER_AFTER_SL: bool = True       # after a stop-loss exit, buy again on a fresh break of the PDH
+    PDH_MAX_ENTRIES_PER_DAY: int = 3        # most buys of one stock per day (first + re-entries)
 
     # SwiftTrend Parameters
     SWIFTTREND_PERIOD: int = 100

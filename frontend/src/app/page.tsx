@@ -486,8 +486,15 @@ export default function TradePilotDashboard() {
       <span title={`Exit when ${pos.underlying} falls to ₹${pos.spot_stop.toFixed(2)} (back below yesterday's high)`}>
         {pos.underlying} &lt; {pos.spot_stop.toFixed(2)}
       </span>
+    ) : pos.trailing_active ? (
+      <span title={`Trailing ${pos.trail_pct}% below the highest premium ₹${(pos.peak_price ?? 0).toFixed(2)}`}>
+        {pos.stop_loss.toFixed(2)}
+        <span className="ml-1 px-1 rounded text-[9px] font-bold bg-bullish/15 text-bullish">TRAIL</span>
+      </span>
     ) : (
-      pos.stop_loss.toFixed(2)
+      <span title={pos.trail_pct ? `Starts trailing ${pos.trail_pct}% under the peak once the premium is up ${pos.trail_start_pct}%` : undefined}>
+        {pos.stop_loss.toFixed(2)}
+      </span>
     );
 
   const targetCell = (pos: PaperPosition) => (
@@ -1324,7 +1331,14 @@ export default function TradePilotDashboard() {
                       .filter((p) => p.carried_forward)
                       .map((pos) => (
                         <tr key={pos.id} className="hover:bg-surfaceHover/50 transition">
-                          <td className="py-2.5 px-3 font-bold text-white">{pos.symbol}</td>
+                          <td className="py-2.5 px-3 font-bold text-white whitespace-nowrap">
+                          {pos.symbol}
+                          {(pos.entry_no ?? 1) > 1 && (
+                            <span className="ml-1.5 px-1 rounded text-[9px] font-bold bg-warning/15 text-warning" title="Bought again after a stop loss, on a fresh break of yesterday's high">
+                              RE-ENTRY #{pos.entry_no}
+                            </span>
+                          )}
+                        </td>
                           <td className="py-2.5 px-3">{fmtDay(pos.opened_on)}</td>
                           <td className="py-2.5 px-3 text-warning font-semibold">{heldLabel(pos.days_held)}</td>
                           <td className="py-2.5 px-3">{fmtDay(pos.expiry)}</td>
@@ -1921,8 +1935,18 @@ export default function TradePilotDashboard() {
                     {pdhFilters.min_premium > 0 && <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">Premium ≥ ₹{pdhFilters.min_premium}</span>}
                     {pdhFilters.require_nifty_up && <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">NIFTY above open</span>}
                     <span className="px-2 py-0.5 rounded bg-bearish/10 text-bearish border border-bearish/30">
-                      {pdhFilters.stop_mode === "SPOT" ? `Stop: stock < PDH −${pdhFilters.spot_stop_pct}%` : "Stop: option −SL%"}
+                      {pdhFilters.stop_mode === "SPOT" ? `Stop: stock < PDH −${pdhFilters.spot_stop_pct}%` : `Stop loss −${pdhFilters.sl_pct}%`}
                     </span>
+                    {pdhFilters.reenter_after_sl && (
+                      <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">
+                        Re-buy after SL on a fresh break (max {pdhFilters.max_entries_per_day}/stock/day)
+                      </span>
+                    )}
+                    {pdhFilters.trail_pct > 0 && (
+                      <span className="px-2 py-0.5 rounded bg-warning/10 text-warning border border-warning/30">
+                        Trailing {pdhFilters.trail_pct}% after +{pdhFilters.trail_start_pct}%
+                      </span>
+                    )}
                     <span className="px-2 py-0.5 rounded bg-bullish/10 text-bullish border border-bullish/30">Target +{pdhFilters.target_pct}%</span>
                   </div>
                 )}
@@ -1982,7 +2006,14 @@ export default function TradePilotDashboard() {
                   <tbody className="divide-y divide-surfaceBorder">
                     {paperPositions.map((pos) => (
                       <tr key={pos.id} className="hover:bg-surfaceHover/50 transition">
-                        <td className="py-2.5 px-3 font-bold text-white">{pos.symbol}</td>
+                        <td className="py-2.5 px-3 font-bold text-white whitespace-nowrap">
+                          {pos.symbol}
+                          {(pos.entry_no ?? 1) > 1 && (
+                            <span className="ml-1.5 px-1 rounded text-[9px] font-bold bg-warning/15 text-warning" title="Bought again after a stop loss, on a fresh break of yesterday's high">
+                              RE-ENTRY #{pos.entry_no}
+                            </span>
+                          )}
+                        </td>
                         <td className="py-2.5 px-3">
                           <span
                             className={`px-2 py-0.5 rounded text-[10px] font-bold ${
