@@ -36,6 +36,11 @@ def _iso(ts) -> Optional[str]:
     return ts.isoformat()
 
 
+def _sizing():
+    from app.paper_trading.sizing import sizing
+    return sizing
+
+
 class PaperTradingEngine:
     def __init__(self, initial_capital: float = 1_000_000.0, history_path: Optional[Path] = None):
         self.initial_capital = initial_capital
@@ -218,6 +223,7 @@ class PaperTradingEngine:
         risk_fraction: float = 1.0,
         book_full_at_target: bool = False,
         capital_per_trade: Optional[float] = None,
+        fixed_lots: Optional[int] = None,
     ) -> Tuple[bool, Optional[str], Optional[str]]:
         """
         Calculates position size using risk budget and executes simulated order.
@@ -231,7 +237,11 @@ class PaperTradingEngine:
         # Risk budget: 1% of total equity
         risk_budget = equity * (settings.MAX_RISK_PER_TRADE_PCT / 100.0) * max(0.0, min(1.0, risk_fraction))
         lot_size = max(1, int(lot_size))
-        if capital_per_trade and capital_per_trade > 0:
+        if fixed_lots and fixed_lots > 0:
+            # Fixed number of lots per trade, whatever it costs (free cash is checked below)
+            quantity = int(fixed_lots) * lot_size
+            risk_budget = quantity * risk_per_unit
+        elif capital_per_trade and capital_per_trade > 0:
             # Fixed amount per trade: as many whole lots as fit in capital_per_trade (incl. slippage)
             unit_cost = price * (1 + settings.CONSERVATIVE_SLIPPAGE_BPS / 10000.0)
             lots = int(capital_per_trade / (unit_cost * lot_size))
@@ -255,7 +265,7 @@ class PaperTradingEngine:
             current_open_positions_count=self.open_position_count(),
             equity=equity,
             # a fixed per-trade amount sets its own risk (amount x SL %), so skip the 1% risk cap
-            risk_per_trade_inr=0.0 if capital_per_trade else quantity * risk_per_unit
+            risk_per_trade_inr=0.0 if (capital_per_trade or fixed_lots) else quantity * risk_per_unit
         )
         if not allowed:
             return False, reason, None
@@ -590,6 +600,7 @@ class PaperTradingEngine:
             parts.append("no target" if no_target else f"target \u20b9{new_t:.2f}")
         if stop_loss is not None:
             pos["stop_loss"] = stop_loss
+            pos.pop("spot_stop", None)   # your own stop loss replaces the stock-based stop
             parts.append(f"stop loss \u20b9{stop_loss:.2f}")
         pos["manual_levels"] = True
         self.save_open_positions()
@@ -650,7 +661,9 @@ class PaperTradingEngine:
             used_margin=round(used_margin, 2),
             total_invested=round(total_invested, 2),
             current_value=round(current_value, 2),
-            capital_per_trade=float(settings.OPTION_CAPITAL_PER_TRADE or 0),
+            capital_per_trade=float(_sizing().amount) if _sizing().mode == "AMOUNT" else 0.0,
+            sizing_mode=_sizing().mode,
+            lots_per_trade=_sizing().lots,
             carried_count=sum(1 for p in open_pos if self.is_carried_forward(p)),
             carried_invested=round(sum(self.invested_amount(p) for p in open_pos if self.is_carried_forward(p)), 2),
             unrealized_pnl=round(unrealized, 2),

@@ -15,6 +15,8 @@ class PaperAccountSummary(BaseModel):
     total_invested: float = 0.0     # entry value of open positions (options: premium x qty)
     current_value: float = 0.0      # what those open positions are worth now
     capital_per_trade: float = 0.0  # fixed ₹ per option buy (0 = sized by 1% risk)
+    sizing_mode: str = "AMOUNT"     # AMOUNT (₹ per trade) or LOTS (fixed lots per trade)
+    lots_per_trade: int = 1
     carried_count: int = 0          # open positions bought on an earlier day
     carried_invested: float = 0.0
     unrealized_pnl: float
@@ -76,6 +78,8 @@ class PaperPositionSchema(BaseModel):
     carried_forward: bool = False         # bought on an earlier day and held overnight
     has_target: bool = True               # False after you remove the target
     manual_levels: bool = False           # target / stop loss changed by you
+    spot_stop: Optional[float] = None     # exit when the stock falls to this price
+    underlying: Optional[str] = None
 
 
 class PaperTradeAuditSchema(BaseModel):

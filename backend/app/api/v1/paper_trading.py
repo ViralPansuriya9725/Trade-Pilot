@@ -73,6 +73,8 @@ async def get_paper_positions():
                 carried_forward=bool(opened_on and opened_on < today),
                 has_target=p["target_1"] < paper_engine.NO_TARGET,
                 manual_levels=bool(p.get("manual_levels")),
+                spot_stop=p.get("spot_stop"),
+                underlying=p.get("underlying"),
             ))
     # carried-forward (oldest) first
     res.sort(key=lambda r: (not r.carried_forward, r.opened_on or ""))
@@ -86,20 +88,49 @@ async def get_trade_history(days: int = 0):
     import pytz
 
     ist = pytz.timezone("Asia/Kolkata")
+
+    def closed_day(t):
+        ts = t.get("closed_at") or t.get("opened_at")
+        ts = datetime.fromisoformat(ts) if isinstance(ts, str) else ts
+        if ts.tzinfo is None:
+            ts = pytz.utc.localize(ts)
+        return ts.astimezone(ist).date()
+
     trades = list(paper_engine.closed_trades)
     if days > 0:
         start = (datetime.now(ist) - timedelta(days=days - 1)).date()
-
-        def closed_day(t):
-            ts = t.get("closed_at") or t.get("opened_at")
-            ts = datetime.fromisoformat(ts) if isinstance(ts, str) else ts
-            if ts.tzinfo is None:
-                ts = pytz.utc.localize(ts)
-            return ts.astimezone(ist).date()
-
         trades = [t for t in trades if closed_day(t) >= start]
     trades.sort(key=lambda t: str(t.get("closed_at") or ""), reverse=True)
-    return {"summary": paper_engine.history_summary(trades), "trades": trades}
+
+    # Day-wise P&L (by IST close date), with a running total oldest -> newest
+    by_day = {}
+    for t in trades:
+        d = by_day.setdefault(closed_day(t), {"trades": 0, "wins": 0, "losses": 0, "net_pnl": 0.0,
+                                              "charges": 0.0, "invested": 0.0})
+        d["trades"] += 1
+        d["wins"] += t["net_pnl"] > 0
+        d["losses"] += t["net_pnl"] < 0
+        d["net_pnl"] += t["net_pnl"]
+        d["charges"] += t.get("charges", 0.0)
+        d["invested"] += t.get("invested", 0.0)
+    daily, running = [], 0.0
+    for day in sorted(by_day):
+        d = by_day[day]
+        running += d["net_pnl"]
+        daily.append({"date": day.isoformat(), "trades": d["trades"], "wins": d["wins"], "losses": d["losses"],
+                      "net_pnl": round(d["net_pnl"], 2), "charges": round(d["charges"], 2),
+                      "invested": round(d["invested"], 2), "cumulative": round(running, 2)})
+    daily.reverse()
+
+    unrealized = sum(p["unrealized_pnl"] for p in paper_engine.positions.values() if p["status"] == "OPEN")
+    account = {
+        "open_pnl": round(unrealized, 2),
+        "open_count": paper_engine.open_position_count(),
+        "account_pnl": round(paper_engine.get_current_equity() - paper_engine.initial_capital, 2),
+        "initial_capital": paper_engine.initial_capital,
+        **paper_engine.today_pnl(),
+    }
+    return {"summary": paper_engine.history_summary(trades), "trades": trades, "daily": daily, "account": account}
 
 
 @router.get("/trades", response_model=List[PaperTradeAuditSchema])
@@ -197,3 +228,41 @@ async def set_position_levels(position_id: str, body: ExitLevels):
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
     return {"status": "SUCCESS", "message": msg}
+
+
+@router.get("/pdh-filters")
+async def get_pdh_filters():
+    """Current PDH entry filters and the breakouts they turned down today."""
+    from app.strategies.pdh_filters import todays_skips
+    return {
+        "min_rvol": settings.PDH_MIN_RVOL,
+        "min_premium": settings.PDH_MIN_PREMIUM,
+        "require_nifty_up": settings.PDH_REQUIRE_NIFTY_UP,
+        "stop_mode": settings.PDH_STOP_MODE.upper(),
+        "spot_stop_pct": settings.PDH_SPOT_STOP_PCT,
+        "target_pct": settings.PDH_TARGET_PCT,
+        "skipped_today": todays_skips(),
+    }
+
+
+class SizingUpdate(BaseModel):
+    mode: Optional[str] = None      # AMOUNT or LOTS
+    amount: Optional[float] = None  # ₹ per trade (AMOUNT mode)
+    lots: Optional[int] = None      # lots per trade (LOTS mode)
+
+
+@router.get("/sizing")
+async def get_sizing():
+    from app.paper_trading.sizing import sizing
+    return sizing.as_dict()
+
+
+@router.post("/sizing")
+async def set_sizing(body: SizingUpdate):
+    """Change the size of new automatic trades. Open trades are not touched."""
+    from app.paper_trading.sizing import sizing
+    try:
+        data = sizing.update(body.mode, body.amount, body.lots)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"status": "SUCCESS", "message": f"New trades: {sizing.describe()}.", **data}

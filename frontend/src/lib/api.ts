@@ -117,6 +117,39 @@ export async function setPositionLevels(
   return body;
 }
 
+export interface PdhFilters {
+  min_rvol: number;
+  min_premium: number;
+  require_nifty_up: boolean;
+  stop_mode: string;
+  spot_stop_pct: number;
+  target_pct: number;
+  skipped_today: { time: string; symbol: string; reason: string }[];
+}
+
+export async function fetchPdhFilters(): Promise<PdhFilters> {
+  const res = await fetch(`${API_BASE}/paper/pdh-filters`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch PDH filters");
+  return res.json();
+}
+
+export interface TradeSizing {
+  mode: "AMOUNT" | "LOTS";
+  amount: number;
+  lots: number;
+}
+
+export async function setTradeSizing(body: Partial<TradeSizing>): Promise<TradeSizing & { message: string }> {
+  const res = await fetch(`${API_BASE}/paper/sizing`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Could not save trade size");
+  return data;
+}
+
 export type ExitGroup = "all" | "profit" | "loss" | "carried" | "today";
 
 export async function exitGroup(which: ExitGroup): Promise<{ status: string; closed_positions_count: number }> {
@@ -232,7 +265,30 @@ export interface TradeHistorySummary {
   profit_factor: number | null;
 }
 
-export async function fetchTradeHistory(days: number = 0): Promise<{ summary: TradeHistorySummary; trades: ClosedTrade[] }> {
+export interface DailyPnl {
+  date: string;
+  trades: number;
+  wins: number;
+  losses: number;
+  net_pnl: number;
+  charges: number;
+  invested: number;
+  cumulative: number;
+}
+
+export interface HistoryAccountPnl {
+  open_pnl: number;
+  open_count: number;
+  account_pnl: number;
+  initial_capital: number;
+  today_pnl: number;
+  today_booked: number;
+  today_open_mtm: number;
+}
+
+export async function fetchTradeHistory(
+  days: number = 0
+): Promise<{ summary: TradeHistorySummary; trades: ClosedTrade[]; daily: DailyPnl[]; account: HistoryAccountPnl }> {
   const res = await fetch(`${API_BASE}/paper/history?days=${days}`, { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to fetch trade history");
   return res.json();

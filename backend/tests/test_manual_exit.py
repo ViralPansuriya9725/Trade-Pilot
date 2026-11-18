@@ -147,3 +147,20 @@ def test_today_pnl_counts_today_only():
     # a trade closed yesterday is not counted
     e.closed_trades[-1]["closed_at"] = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
     assert e.today_pnl()["today_closed_count"] == 0
+
+
+def test_history_daily_pnl(monkeypatch):
+    client = TestClient(app)
+    now = datetime.now(timezone.utc)
+    fake = [
+        {"id": "a", "net_pnl": 100.0, "charges": 10.0, "invested": 1000.0, "closed_at": (now - timedelta(days=1)).isoformat()},
+        {"id": "b", "net_pnl": -40.0, "charges": 10.0, "invested": 1000.0, "closed_at": (now - timedelta(days=1)).isoformat()},
+        {"id": "c", "net_pnl": 25.0, "charges": 5.0, "invested": 500.0, "closed_at": now.isoformat()},
+    ]
+    monkeypatch.setattr(paper_engine, "closed_trades", fake)
+    body = client.get("/api/v1/paper/history").json()
+    daily = body["daily"]
+    assert [d["trades"] for d in daily] == [1, 2]          # newest first
+    assert daily[1]["net_pnl"] == 60.0 and daily[1]["wins"] == 1 and daily[1]["losses"] == 1
+    assert daily[0]["cumulative"] == 85.0 and daily[1]["cumulative"] == 60.0
+    assert {"open_pnl", "account_pnl", "today_pnl"} <= set(body["account"])

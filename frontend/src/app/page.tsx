@@ -43,6 +43,9 @@ import {
   exitPosition,
   exitGroup,
   setPositionLevels,
+  fetchPdhFilters,
+  setTradeSizing,
+  PdhFilters,
   ExitGroup,
   placeManualOrder,
   runBacktest,
@@ -53,6 +56,8 @@ import {
   fetchTradeHistory,
   ClosedTrade,
   TradeHistorySummary,
+  DailyPnl,
+  HistoryAccountPnl,
 } from "@/lib/api";
 
 import {
@@ -110,7 +115,7 @@ export default function TradePilotDashboard() {
   const [systemHealth, setSystemHealth] = useState<any>(null);
   const [upstox, setUpstox] = useState<UpstoxStatus | null>(null);
   const [historyDays, setHistoryDays] = useState<number>(0);
-  const [history, setHistory] = useState<{ summary: TradeHistorySummary; trades: ClosedTrade[] } | null>(null);
+  const [history, setHistory] = useState<{ summary: TradeHistorySummary; trades: ClosedTrade[]; daily?: DailyPnl[]; account?: HistoryAccountPnl } | null>(null);
 
   // Filters & search
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -122,6 +127,12 @@ export default function TradePilotDashboard() {
   const [editSL, setEditSL] = useState("");
   const [noTarget, setNoTarget] = useState(false);
   const [editErr, setEditErr] = useState("");
+  const [pdhFilters, setPdhFilters] = useState<PdhFilters | null>(null);
+  const [sizeMode, setSizeMode] = useState<"AMOUNT" | "LOTS">("AMOUNT");
+  const [sizeAmount, setSizeAmount] = useState("50000");
+  const [sizeLots, setSizeLots] = useState("1");
+  const [sizeDirty, setSizeDirty] = useState(false);
+  const [sizeMsg, setSizeMsg] = useState("");
 
   // Sound and browser notifications
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
@@ -238,6 +249,7 @@ export default function TradePilotDashboard() {
         fetchPaperTrades().catch(() => []),
         fetchSystemHealth().catch(() => null),
       ]);
+      fetchPdhFilters().then(setPdhFilters).catch(() => {});
 
       if (mStatus) setStatus(mStatus);
       if (mQuotes) setQuotes(mQuotes);
@@ -363,7 +375,7 @@ export default function TradePilotDashboard() {
   function openLevels(pos: PaperPosition) {
     setEditPos(pos);
     setEditTarget(pos.has_target === false ? "" : pos.target_1.toFixed(2));
-    setEditSL(pos.stop_loss.toFixed(2));
+    setEditSL(pos.spot_stop ? "" : pos.stop_loss.toFixed(2));
     setNoTarget(pos.has_target === false);
     setEditErr("");
   }
@@ -371,11 +383,14 @@ export default function TradePilotDashboard() {
   async function saveLevels() {
     if (!editPos) return;
     const t = parseFloat(editTarget);
+    const slBlank = editSL.trim() === "";
     const sl = parseFloat(editSL);
     if (!noTarget && !(t > 0)) return setEditErr("Enter a target price, or tick No target.");
-    if (!(sl >= 0)) return setEditErr("Enter a stop loss price (0 = no stop loss).");
+    if (slBlank && !editPos.spot_stop) return setEditErr("Enter a stop loss price (0 = no stop loss).");
+    if (!slBlank && !(sl >= 0)) return setEditErr("Stop loss must be 0 or more.");
+    const slPart = slBlank ? {} : { stop_loss: sl };
     try {
-      const res = await setPositionLevels(editPos.id, noTarget ? { no_target: true, stop_loss: sl } : { target: t, stop_loss: sl });
+      const res = await setPositionLevels(editPos.id, noTarget ? { no_target: true, ...slPart } : { target: t, ...slPart });
       setEditPos(null);
       setNotice(res.message);
       refreshAllData();
@@ -427,6 +442,11 @@ export default function TradePilotDashboard() {
 
         <div className="space-y-1.5">
           <label className="text-xs font-semibold text-bearish">Stop loss price (₹)</label>
+          {editPos.spot_stop ? (
+            <div className="text-[11px] text-warning font-mono">
+              Now: exits when {editPos.underlying} falls to ₹{editPos.spot_stop.toFixed(2)}. Leave blank to keep that; enter a premium to replace it.
+            </div>
+          ) : null}
           <input
             type="number" step="0.05" value={editSL}
             onChange={(e) => setEditSL(e.target.value)}
@@ -461,11 +481,129 @@ export default function TradePilotDashboard() {
     </div>
   );
 
+  const slLabel = (pos: PaperPosition) =>
+    pos.spot_stop ? (
+      <span title={`Exit when ${pos.underlying} falls to ₹${pos.spot_stop.toFixed(2)} (back below yesterday's high)`}>
+        {pos.underlying} &lt; {pos.spot_stop.toFixed(2)}
+      </span>
+    ) : (
+      pos.stop_loss.toFixed(2)
+    );
+
   const targetCell = (pos: PaperPosition) => (
     <>
       {pos.has_target === false ? <span className="text-mutedText">None</span> : pos.target_1.toFixed(2)}
       {pos.manual_levels ? <span className="ml-1 text-[9px] text-warning font-bold" title="Set by you">✎</span> : null}
     </>
+  );
+
+  useEffect(() => {
+    if (!paperAcct || sizeDirty) return;
+    setSizeMode(paperAcct.sizing_mode === "LOTS" ? "LOTS" : "AMOUNT");
+    if (paperAcct.capital_per_trade) setSizeAmount(String(Math.round(paperAcct.capital_per_trade)));
+    if (paperAcct.lots_per_trade) setSizeLots(String(paperAcct.lots_per_trade));
+  }, [paperAcct, sizeDirty]);
+
+  async function saveSizing() {
+    const amount = parseFloat(sizeAmount);
+    const lots = parseInt(sizeLots, 10);
+    if (sizeMode === "AMOUNT" && !(amount >= 1000)) return setSizeMsg("Enter an amount of at least ₹1,000.");
+    if (sizeMode === "LOTS" && !(lots >= 1 && lots <= 100)) return setSizeMsg("Lots must be between 1 and 100.");
+    try {
+      const res = await setTradeSizing(sizeMode === "AMOUNT" ? { mode: "AMOUNT", amount } : { mode: "LOTS", lots });
+      setSizeMsg(res.message);
+      setSizeDirty(false);
+      refreshAllData(true);
+      setTimeout(() => setSizeMsg(""), 5000);
+    } catch (e: any) {
+      setSizeMsg(e.message);
+    }
+  }
+
+  const sizingPanel = (
+    <div className="bg-surface border border-surfaceBorder rounded-lg p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-surfaceBorder mb-3">
+        <h3 className="font-bold text-sm text-white">Trade Size</h3>
+        <span className="text-xs text-mutedText font-mono">
+          Now: {paperAcct?.sizing_mode === "LOTS"
+            ? `${paperAcct?.lots_per_trade} lot${(paperAcct?.lots_per_trade ?? 1) > 1 ? "s" : ""} per trade`
+            : `₹${(paperAcct?.capital_per_trade ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })} per trade`}
+          {" "}· applies to new trades only
+        </span>
+      </div>
+      <div className="flex flex-wrap items-end gap-4">
+        <div className="flex rounded border border-surfaceBorder overflow-hidden text-xs font-semibold">
+          {(["AMOUNT", "LOTS"] as const).map((md) => (
+            <button
+              key={md}
+              onClick={() => { setSizeMode(md); setSizeDirty(true); }}
+              className={`px-3 py-1.5 transition ${sizeMode === md ? "bg-bullish text-black" : "bg-surfaceHover text-mutedText hover:text-white"}`}
+            >
+              {md === "AMOUNT" ? "Fixed amount (₹)" : "Fixed lots"}
+            </button>
+          ))}
+        </div>
+
+        {sizeMode === "AMOUNT" ? (
+          <div className="space-y-1.5">
+            <label className="text-[11px] text-mutedText font-mono">Amount per trade (₹) — buys as many whole lots as fit</label>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                type="number" min={1000} step={1000} value={sizeAmount}
+                onChange={(e) => { setSizeAmount(e.target.value); setSizeDirty(true); }}
+                className="w-32 bg-background border border-surfaceBorder rounded px-2.5 py-1.5 text-sm font-mono text-white"
+              />
+              {[10000, 25000, 50000, 100000, 200000].map((a) => (
+                <button key={a} onClick={() => { setSizeAmount(String(a)); setSizeDirty(true); }}
+                  className={`px-2 py-1 rounded text-[11px] font-mono border ${Number(sizeAmount) === a ? "border-bullish text-bullish" : "border-surfaceBorder text-mutedText hover:text-white"}`}>
+                  {a >= 100000 ? `₹${a / 100000}L` : `₹${a / 1000}k`}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            <label className="text-[11px] text-mutedText font-mono">Lots per trade — cost depends on the option&apos;s premium and lot size</label>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button onClick={() => { setSizeLots(String(Math.max(1, (parseInt(sizeLots, 10) || 1) - 1))); setSizeDirty(true); }}
+                className="w-7 h-7 rounded border border-surfaceBorder text-white hover:bg-surfaceHover">−</button>
+              <input
+                type="number" min={1} max={100} value={sizeLots}
+                onChange={(e) => { setSizeLots(e.target.value); setSizeDirty(true); }}
+                className="w-16 text-center bg-background border border-surfaceBorder rounded px-2 py-1.5 text-sm font-mono text-white"
+              />
+              <button onClick={() => { setSizeLots(String(Math.min(100, (parseInt(sizeLots, 10) || 0) + 1))); setSizeDirty(true); }}
+                className="w-7 h-7 rounded border border-surfaceBorder text-white hover:bg-surfaceHover">+</button>
+              {[1, 2, 3, 5, 10].map((n) => (
+                <button key={n} onClick={() => { setSizeLots(String(n)); setSizeDirty(true); }}
+                  className={`px-2 py-1 rounded text-[11px] font-mono border ${Number(sizeLots) === n ? "border-bullish text-bullish" : "border-surfaceBorder text-mutedText hover:text-white"}`}>
+                  {n} lot{n > 1 ? "s" : ""}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <button
+          onClick={saveSizing}
+          disabled={!sizeDirty}
+          className="px-4 py-1.5 rounded text-xs font-bold bg-bullish text-black hover:bg-bullish/90 disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          Save
+        </button>
+        {sizeDirty && (
+          <button onClick={() => { setSizeDirty(false); setSizeMsg(""); }} className="text-xs text-mutedText hover:text-white">
+            Cancel
+          </button>
+        )}
+      </div>
+      {sizeMode === "LOTS" && (
+        <div className="text-[11px] text-warning font-mono mt-2">
+          Fixed lots can cost much more on expensive options (e.g. 1 lot of a ₹150 premium × 150 qty = ₹22,500). A trade is skipped if free cash runs short.
+        </div>
+      )}
+      {sizeMsg && <div className="text-xs text-white font-mono mt-2">{sizeMsg}</div>}
+    </div>
   );
 
   const signedInr = (v?: number) =>
@@ -1026,7 +1164,9 @@ export default function TradePilotDashboard() {
                     </span>
                   </span>
                   <span>
-                    {paperAcct?.capital_per_trade
+                    {paperAcct?.sizing_mode === "LOTS"
+                      ? `${paperAcct.lots_per_trade} lot${(paperAcct.lots_per_trade ?? 1) > 1 ? "s" : ""}/trade`
+                      : paperAcct?.capital_per_trade
                       ? `₹${paperAcct.capital_per_trade.toLocaleString("en-IN", { maximumFractionDigits: 0 })}/trade`
                       : "1% risk/trade"}
                   </span>
@@ -1197,7 +1337,7 @@ export default function TradePilotDashboard() {
                           </td>
                           <td className="py-2.5 px-3 tabular-nums">{inr0(pos.invested_amount)}</td>
                           <td className="py-2.5 px-3 tabular-nums">
-                            <span className="text-bearish">{pos.stop_loss.toFixed(2)}</span> /{" "}
+                            <span className="text-bearish">{slLabel(pos)}</span> /{" "}
                             <span className="text-bullish">{targetCell(pos)}</span>
                           </td>
                           <td className={`py-2.5 px-3 font-bold tabular-nums ${pos.unrealized_pnl >= 0 ? "text-bullish" : "text-bearish"}`}>
@@ -1769,6 +1909,47 @@ export default function TradePilotDashboard() {
               </div>
             </div>
 
+            {sizingPanel}
+
+            {/* PDH entry filters + breakouts skipped today */}
+            <div className="bg-surface border border-surfaceBorder rounded-lg p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-surfaceBorder mb-3">
+                <h3 className="font-bold text-sm text-white">Breakout Filters</h3>
+                {pdhFilters && (
+                  <div className="flex flex-wrap gap-1.5 text-[11px] font-mono">
+                    {pdhFilters.min_rvol > 0 && <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">Volume ≥ {pdhFilters.min_rvol}× normal</span>}
+                    {pdhFilters.min_premium > 0 && <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">Premium ≥ ₹{pdhFilters.min_premium}</span>}
+                    {pdhFilters.require_nifty_up && <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">NIFTY above open</span>}
+                    <span className="px-2 py-0.5 rounded bg-bearish/10 text-bearish border border-bearish/30">
+                      {pdhFilters.stop_mode === "SPOT" ? `Stop: stock < PDH −${pdhFilters.spot_stop_pct}%` : "Stop: option −SL%"}
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-bullish/10 text-bullish border border-bullish/30">Target +{pdhFilters.target_pct}%</span>
+                  </div>
+                )}
+              </div>
+              <div className="text-xs text-mutedText font-mono mb-2">
+                Breakouts skipped today: {pdhFilters?.skipped_today.length ?? 0}
+              </div>
+              <div className="max-h-40 overflow-y-auto">
+                <table className="w-full text-left text-xs font-mono">
+                  <tbody className="divide-y divide-surfaceBorder">
+                    {(pdhFilters?.skipped_today || []).slice(0, 50).map((x, i) => (
+                      <tr key={i}>
+                        <td className="py-1.5 px-2 text-mutedText w-20">{x.time}</td>
+                        <td className="py-1.5 px-2 font-bold text-white w-32">{x.symbol}</td>
+                        <td className="py-1.5 px-2 text-warning">{x.reason}</td>
+                      </tr>
+                    ))}
+                    {(pdhFilters?.skipped_today || []).length === 0 && (
+                      <tr>
+                        <td className="py-3 px-2 text-mutedText">None yet. Breakouts that fail a filter are listed here with the reason.</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
             {/* Open Positions Table */}
             <div className="bg-surface border border-surfaceBorder rounded-lg p-4">
               <div className="flex items-center justify-between pb-3 border-b border-surfaceBorder mb-3">
@@ -1825,7 +2006,7 @@ export default function TradePilotDashboard() {
                           ₹{pos.invested_amount?.toLocaleString("en-IN", { maximumFractionDigits: 0 })}
                         </td>
                         <td className="py-2.5 px-3 tabular-nums">₹{pos.current_value?.toLocaleString("en-IN", { maximumFractionDigits: 0 })}</td>
-                        <td className="py-2.5 px-3 text-bearish tabular-nums">{pos.stop_loss.toFixed(2)}</td>
+                        <td className="py-2.5 px-3 text-bearish tabular-nums whitespace-nowrap">{slLabel(pos)}</td>
                         <td className="py-2.5 px-3 text-bullish tabular-nums">{targetCell(pos)}</td>
                         <td className="py-2.5 px-3">
                           {pos.carried_forward ? (
@@ -1895,6 +2076,50 @@ export default function TradePilotDashboard() {
               </div>
             </div>
 
+            {/* ---- P&L at a glance ---- */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              {[
+                {
+                  label: "Total P&L (since start)",
+                  v: history?.account?.account_pnl,
+                  sub: `On ₹${(history?.account?.initial_capital ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })} capital · ${
+                    history?.account?.initial_capital
+                      ? (((history.account.account_pnl ?? 0) / history.account.initial_capital) * 100).toFixed(2)
+                      : "0.00"
+                  }%`,
+                  tip: "Booked + open, after charges",
+                },
+                {
+                  label: `Booked P&L (${historyDays === 1 ? "today" : historyDays ? `${historyDays} days` : "all"})`,
+                  v: history?.summary.net_pnl,
+                  sub: `${history?.summary.trades ?? 0} closed trades`,
+                  tip: "Closed trades in the selected period, after charges",
+                },
+                {
+                  label: "Open Trades P&L",
+                  v: history?.account?.open_pnl,
+                  sub: `${history?.account?.open_count ?? 0} open · not booked yet`,
+                  tip: "Profit / loss on trades still running",
+                },
+                {
+                  label: "Today's P&L",
+                  v: history?.account?.today_pnl,
+                  sub: `Booked ${signedInr(history?.account?.today_booked)} · Open ${signedInr(history?.account?.today_open_mtm)}`,
+                  tip: "Exits today + today's move on open trades",
+                },
+              ].map((c) => (
+                <div
+                  key={c.label}
+                  title={c.tip}
+                  className={`bg-surface border rounded-lg p-3.5 ${(c.v ?? 0) >= 0 ? "border-bullish/40" : "border-bearish/40"}`}
+                >
+                  <div className="text-xs text-mutedText font-mono uppercase">{c.label}</div>
+                  <div className={`text-2xl font-bold mt-1 tabular-nums ${pnlCls(c.v)}`}>{signedInr(c.v)}</div>
+                  <div className="text-xs text-mutedText font-mono mt-1">{c.sub}</div>
+                </div>
+              ))}
+            </div>
+
             <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
               <div className="bg-surface border border-surfaceBorder rounded-lg p-3">
                 <div className="text-xs text-mutedText font-mono uppercase">Net Profit / Loss</div>
@@ -1942,6 +2167,79 @@ export default function TradePilotDashboard() {
                   Charges ₹{(history?.summary.charges || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}
                 </div>
               </div>
+            </div>
+
+            {/* ---- Day-wise P&L ---- */}
+            <div className="bg-surface border border-surfaceBorder rounded-lg overflow-x-auto">
+              <div className="px-3 pt-3 pb-2 flex items-center justify-between">
+                <h3 className="font-bold text-sm text-white">Day-wise P&amp;L</h3>
+                <span className="text-xs text-mutedText font-mono">Booked trades by close date · after charges</span>
+              </div>
+              <table className="w-full text-left text-xs font-mono">
+                <thead className="bg-surfaceHover/80 text-mutedText uppercase">
+                  <tr>
+                    <th className="py-2.5 px-3">Date</th>
+                    <th className="py-2.5 px-3">Trades</th>
+                    <th className="py-2.5 px-3">Won / Lost</th>
+                    <th className="py-2.5 px-3">Invested (₹)</th>
+                    <th className="py-2.5 px-3">Charges (₹)</th>
+                    <th className="py-2.5 px-3">Day P&amp;L</th>
+                    <th className="py-2.5 px-3 w-1/4"></th>
+                    <th className="py-2.5 px-3">Running Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-surfaceBorder">
+                  {(() => {
+                    const rows = history?.daily || [];
+                    const maxAbs = Math.max(1, ...rows.map((d) => Math.abs(d.net_pnl)));
+                    return rows.map((d) => (
+                      <tr key={d.date} className="hover:bg-surfaceHover/50 transition">
+                        <td className="py-2.5 px-3 text-white font-semibold whitespace-nowrap">
+                          {new Date(d.date + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "2-digit", month: "short", year: "numeric" })}
+                        </td>
+                        <td className="py-2.5 px-3 tabular-nums">{d.trades}</td>
+                        <td className="py-2.5 px-3 tabular-nums">
+                          <span className="text-bullish">{d.wins}</span> / <span className="text-bearish">{d.losses}</span>
+                        </td>
+                        <td className="py-2.5 px-3 tabular-nums">{d.invested.toLocaleString("en-IN", { maximumFractionDigits: 0 })}</td>
+                        <td className="py-2.5 px-3 tabular-nums text-amber-400">{d.charges.toLocaleString("en-IN", { maximumFractionDigits: 0 })}</td>
+                        <td className={`py-2.5 px-3 font-bold tabular-nums whitespace-nowrap ${pnlCls(d.net_pnl)}`}>{signedInr(d.net_pnl)}</td>
+                        <td className="py-2.5 px-3">
+                          <div className="h-2 rounded bg-surfaceHover overflow-hidden">
+                            <div
+                              className={`h-full ${d.net_pnl >= 0 ? "bg-bullish" : "bg-bearish"}`}
+                              style={{ width: `${(Math.abs(d.net_pnl) / maxAbs) * 100}%` }}
+                            />
+                          </div>
+                        </td>
+                        <td className={`py-2.5 px-3 tabular-nums whitespace-nowrap ${pnlCls(d.cumulative)}`}>{signedInr(d.cumulative)}</td>
+                      </tr>
+                    ));
+                  })()}
+                  {(history?.daily || []).length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="py-6 text-center text-mutedText text-xs font-mono">
+                        No booked trades in this period yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+                {(history?.daily || []).length > 1 && (
+                  <tfoot className="border-t border-surfaceBorder bg-surfaceHover/40">
+                    <tr className="font-bold">
+                      <td className="py-2.5 px-3 text-white">Total</td>
+                      <td className="py-2.5 px-3 tabular-nums">{history?.summary.trades}</td>
+                      <td className="py-2.5 px-3 tabular-nums">
+                        <span className="text-bullish">{history?.summary.wins}</span> / <span className="text-bearish">{history?.summary.losses}</span>
+                      </td>
+                      <td className="py-2.5 px-3 tabular-nums">{(history?.summary.total_invested ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}</td>
+                      <td className="py-2.5 px-3 tabular-nums text-amber-400">{(history?.summary.charges ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}</td>
+                      <td className={`py-2.5 px-3 tabular-nums ${pnlCls(history?.summary.net_pnl)}`}>{signedInr(history?.summary.net_pnl)}</td>
+                      <td colSpan={2}></td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
             </div>
 
             <div className="bg-surface border border-surfaceBorder rounded-lg overflow-x-auto">

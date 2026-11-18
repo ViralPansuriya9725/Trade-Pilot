@@ -9,9 +9,14 @@ has to come back under the level and break it again. That avoids chasing a
 move that has already happened.
 """
 
+import json
+import logging
 from dataclasses import dataclass
+from pathlib import Path
 from datetime import date, datetime, time
-from typing import Dict, Optional
+from typing import Dict, Optional, Union
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -27,6 +32,7 @@ class PDHBreakoutDetector:
         entry_start: time = time(9, 15),
         entry_cutoff: time = time(15, 0),
         trade_pdl_breakdown: bool = False,
+        state_path: Optional[Union[str, Path]] = None,
     ):
         self.entry_start = entry_start
         self.entry_cutoff = entry_cutoff
@@ -34,6 +40,38 @@ class PDHBreakoutDetector:
         self._levels: Dict[str, DayLevels] = {}
         self._last_price: Dict[str, float] = {}
         self._fired: Dict[str, date] = {}
+        # Which stocks already fired today is saved, so a restart can't trade them again
+        self.state_path: Optional[Path] = Path(state_path) if state_path else None
+        self._load_fired()
+
+    def _load_fired(self) -> None:
+        if not self.state_path or not self.state_path.exists():
+            return
+        try:
+            data = json.loads(self.state_path.read_text())
+            self._fired = {sym: date.fromisoformat(d) for sym, d in data.items()}
+        except (OSError, ValueError, TypeError):
+            logger.exception("Could not read %s; starting with no fired breakouts", self.state_path)
+
+    def _save_fired(self) -> None:
+        if not self.state_path:
+            return
+        latest = max(self._fired.values(), default=None)
+        keep = {s: d.isoformat() for s, d in self._fired.items() if d == latest}  # only the latest day matters
+        try:
+            self.state_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.state_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(keep))
+            tmp.replace(self.state_path)
+        except OSError:
+            logger.exception("Could not save %s", self.state_path)
+
+    def mark_fired(self, symbol: str, day: date) -> None:
+        self._fired[symbol] = day
+        self._save_fired()
+
+    def fired_today(self, symbol: str, day: date) -> bool:
+        return self._fired.get(symbol) == day
 
     def set_levels(self, symbol: str, day: date, prev_high: float, prev_low: float) -> None:
         old = self._levels.get(symbol)
@@ -64,9 +102,9 @@ class PDHBreakoutDetector:
             return None
 
         if prev <= lv.prev_high < ltp:
-            self._fired[symbol] = now.date()
+            self.mark_fired(symbol, now.date())
             return "PDH_BREAKOUT"
         if self.trade_pdl_breakdown and prev >= lv.prev_low > ltp:
-            self._fired[symbol] = now.date()
+            self.mark_fired(symbol, now.date())
             return "PDL_BREAKDOWN"
         return None

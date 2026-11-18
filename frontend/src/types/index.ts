@@ -134,6 +134,8 @@ export interface CandleResponse {
 }
 
 export interface PaperAccountSummary {
+  sizing_mode?: string;
+  lots_per_trade?: number;
   today_pnl?: number;
   today_booked?: number;
   today_open_mtm?: number;
@@ -189,6 +191,8 @@ export interface PaperPosition {
   carried_forward?: boolean;
   has_target?: boolean;
   manual_levels?: boolean;
+  spot_stop?: number | null;
+  underlying?: string | null;
 }
 
 export interface PaperTradeAudit {

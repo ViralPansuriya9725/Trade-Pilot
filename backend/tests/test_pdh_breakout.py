@@ -158,3 +158,24 @@ def test_fixed_capital_per_trade_buys_whole_lots_within_amount():
         capital_per_trade=50_000.0,
     )
     assert not ok2 and "fixed" in msg2   # 1 lot = ₹60,000 > ₹50,000
+
+
+def test_fired_breakouts_survive_restart(tmp_path):
+    from datetime import date as _d, datetime as _dt, time as _t
+    from app.strategies.pdh_breakout import PDHBreakoutDetector
+    path = tmp_path / "fired.json"
+    day = _d(2026, 11, 18)
+    d1 = PDHBreakoutDetector(state_path=path)
+    d1.set_levels("DIVISLAB", day, prev_high=100.0, prev_low=90.0)
+    assert d1.check("DIVISLAB", 99.0, _dt.combine(day, _t(10, 0))) is None
+    assert d1.check("DIVISLAB", 101.0, _dt.combine(day, _t(10, 1))) == "PDH_BREAKOUT"
+    # restart: a fresh detector reads the file and won't fire again today
+    d2 = PDHBreakoutDetector(state_path=path)
+    d2.set_levels("DIVISLAB", day, prev_high=100.0, prev_low=90.0)
+    d2.check("DIVISLAB", 99.0, _dt.combine(day, _t(11, 0)))
+    assert d2.check("DIVISLAB", 101.0, _dt.combine(day, _t(11, 1))) is None
+    # next day it can fire again
+    nxt = _d(2026, 11, 19)
+    d2.set_levels("DIVISLAB", nxt, prev_high=100.0, prev_low=90.0)
+    d2.check("DIVISLAB", 99.0, _dt.combine(nxt, _t(10, 0)))
+    assert d2.check("DIVISLAB", 101.0, _dt.combine(nxt, _t(10, 1))) == "PDH_BREAKOUT"

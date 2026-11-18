@@ -5,7 +5,7 @@ Institutional-Grade Indian Financial Market Intelligence & Paper Trading Platfor
 
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, time as dt_time
-from typing import AsyncGenerator, Dict
+from typing import AsyncGenerator, Dict, List, Optional
 import asyncio
 import logging
 import pytz
@@ -72,10 +72,15 @@ def entry_window_open(now_ist: datetime) -> bool:
     return _hhmm(settings.ENTRY_START) <= now_ist.time() <= _hhmm(settings.ENTRY_CUTOFF)
 
 
+from app.paper_trading.trade_history import DEFAULT_HISTORY_FILE
+from app.paper_trading.sizing import sizing as trade_sizing
+from app.strategies.pdh_filters import record_skip as _record_skip, relative_volume
+
 pdh_detector = PDHBreakoutDetector(
     entry_start=_hhmm(settings.ENTRY_START),
     entry_cutoff=_hhmm(settings.ENTRY_CUTOFF),
     trade_pdl_breakdown=settings.PDH_TRADE_PDL_BREAKDOWN,
+    state_path=DEFAULT_HISTORY_FILE.parent / "pdh_fired_today.json" if DEFAULT_HISTORY_FILE else None,
 )
 
 
@@ -125,7 +130,9 @@ def _ensure_pdh_levels(provider, instruments, today) -> None:
         _pdh_loader = asyncio.create_task(_refresh_pdh_levels(provider, instruments, today))
 
 
-async def _enter_options(provider, underlying: str, option_type: str, strategy: str, context: dict) -> int:
+async def _enter_options(provider, underlying: str, option_type: str, strategy: str, context: dict,
+                         min_premium: float = 0.0, target_pct: Optional[float] = None,
+                         spot_stop: Optional[float] = None) -> int:
     """
     Paper-buy the configured strikes (e.g. ATM + OTM1) of `underlying`, nearest expiry.
     The per-trade risk budget is split equally across the strikes. Returns positions opened.
@@ -147,9 +154,15 @@ async def _enter_options(provider, underlying: str, option_type: str, strategy: 
                         "ATM" if otm == 0 else f"OTM{otm}", option_type)
             continue
         premium = opt["premium"]
-        # Every buy: stop OPTION_SL_PCT below entry, book the whole position OPTION_TARGET_PCT above
-        sl = round(premium * (1 - settings.OPTION_SL_PCT / 100.0), 2)
-        target = round(premium * (1 + settings.OPTION_TARGET_PCT / 100.0), 2)
+        if min_premium and premium < min_premium:
+            logger.info("%s %s: %s premium %.2f below minimum %.2f, skipped", strategy, underlying,
+                        opt["name"], premium, min_premium)
+            _record_skip(underlying, f"premium ₹{premium:.2f} < ₹{min_premium:.0f}")
+            continue
+        # Every buy: stop OPTION_SL_PCT below entry (or the stock-based stop), book the whole position at target
+        sl = 0.0 if spot_stop else round(premium * (1 - settings.OPTION_SL_PCT / 100.0), 2)
+        tp = settings.OPTION_TARGET_PCT if target_pct is None else target_pct
+        target = round(premium * (1 + tp / 100.0), 2)
         t1 = t2 = t3 = target
         ok, msg, pos_id = paper_engine.execute_signal_entry(
             symbol=opt["name"], side="BUY", price=premium, stop_loss=sl,
@@ -157,13 +170,14 @@ async def _enter_options(provider, underlying: str, option_type: str, strategy: 
             lot_size=opt["lot_size"], is_option=True, strategy=strategy,
             instrument_key=opt["instrument_key"], risk_fraction=1.0 / len(steps),
             book_full_at_target=True,
-            capital_per_trade=settings.OPTION_CAPITAL_PER_TRADE / len(steps) or None,
+            **trade_sizing.entry_kwargs(len(steps)),
         )
         logger.info("%s %s -> paper BUY %s (%s) @ %.2f: %s", strategy, underlying, opt["name"],
                     opt["moneyness"], premium, msg)
         if ok:
             opened += 1
-            paper_engine.set_position_fields(pos_id, expiry=opt.get("expiry"))
+            extra = {"spot_stop": spot_stop, "underlying": underlying} if spot_stop else {"underlying": underlying}
+            paper_engine.set_position_fields(pos_id, expiry=opt.get("expiry"), **extra)
             pos = paper_engine.positions.get(pos_id, {})
             await ws_hub.broadcast_channel("paper_trades", {
                 "action": "ORDER_FILLED", "symbol": opt["name"], "side": "BUY", "price": premium,
@@ -173,16 +187,47 @@ async def _enter_options(provider, underlying: str, option_type: str, strategy: 
     return opened
 
 
+async def _pdh_filters_pass(provider, symbol: str, now_ist: datetime) -> bool:
+    """Volume and market filters for a PDH breakout. Logs and records the reason when one fails."""
+    if settings.PDH_REQUIRE_NIFTY_UP:
+        nq = (await provider.get_quotes(["NIFTY"])).get("NIFTY")
+        if not nq or not nq.open or nq.ltp <= nq.open:
+            why = f"NIFTY {nq.ltp:.1f} not above open {nq.open:.1f}" if nq and nq.open else "NIFTY price unavailable"
+            logger.info("PDH %s skipped: %s", symbol, why)
+            _record_skip(symbol, why)
+            return False
+    if settings.PDH_MIN_RVOL > 0:
+        candles = await provider.get_historical_candles(symbol, timeframe="5m", limit=12 * 75)
+        rvol = relative_volume(candles, now_ist)
+        if rvol is None or rvol < settings.PDH_MIN_RVOL:
+            why = ("volume not measurable yet (needs a completed 5-min bar and 5 past sessions)" if rvol is None
+                   else f"volume {rvol:.2f}x normal < {settings.PDH_MIN_RVOL:g}x")
+            logger.info("PDH %s skipped: %s", symbol, why)
+            _record_skip(symbol, why)
+            return False
+        logger.info("PDH %s volume %.2fx normal: OK", symbol, rvol)
+    return True
+
+
 async def _enter_breakout_option(provider, symbol: str, event: str, spot: float) -> None:
     lv = pdh_detector.levels(symbol)
     level = lv.prev_high if event == "PDH_BREAKOUT" else lv.prev_low
     option_type = "CE" if event == "PDH_BREAKOUT" else "PE"
     logger.info("%s %s @ %.2f crossed previous-day level %.2f", event, symbol, spot, level)
+    filters = {}
+    if event == "PDH_BREAKOUT":
+        if not entry_window_open(datetime.now(IST)):
+            return
+        if not await _pdh_filters_pass(provider, symbol, datetime.now(IST)):
+            return
+        filters = {"min_premium": settings.PDH_MIN_PREMIUM, "target_pct": settings.PDH_TARGET_PCT}
+        if settings.PDH_STOP_MODE.upper() == "SPOT":
+            filters["spot_stop"] = round(level * (1 - settings.PDH_SPOT_STOP_PCT / 100.0), 2)
     await ws_hub.broadcast_channel("signals", {
         "symbol": symbol, "timeframe": "LIVE", "signal": "BUY" if option_type == "CE" else "SELL",
         "strategy": event, "price": spot, "level": level,
     })
-    await _enter_options(provider, symbol, option_type, event, {"underlying": symbol, "level": level})
+    await _enter_options(provider, symbol, option_type, event, {"underlying": symbol, "level": level}, **filters)
 
 
 BREAKOUT_STRATEGIES = ("PDH_BREAKOUT", "PDL_BREAKDOWN", "PDH_BREAKOUT_STOCK", "PDL_BREAKDOWN_STOCK")
@@ -232,6 +277,16 @@ async def _manage_option_positions(provider, now_ist: datetime) -> None:
         if cp:
             pos["prev_close"] = cp
             pos["prev_close_day"] = now_ist.date().isoformat()
+    # Stock-based stop: exit the option when its stock falls back below the breakout level
+    spot_pos = [p for p in paper_engine.positions.values()
+                if p["status"] == "OPEN" and p.get("spot_stop") and p.get("underlying")]
+    if spot_pos:
+        uq = await provider.get_quotes(sorted({p["underlying"] for p in spot_pos}))
+        for p in spot_pos:
+            q = uq.get(p["underlying"])
+            if q and not q.is_demo and q.freshness != "STALE" and q.ltp and q.ltp <= p["spot_stop"]:
+                logger.info("SPOT_STOP %s: %s %.2f <= %.2f", p["symbol"], p["underlying"], q.ltp, p["spot_stop"])
+                paper_engine.close_positions_where(lambda x, pid=p["id"]: x["id"] == pid, "SPOT_STOP")
     today = now_ist.date().isoformat()
     # An option past its expiry (e.g. TradePilot was off on expiry day) is closed straight away
     expired = paper_engine.close_positions_where(
@@ -383,10 +438,29 @@ async def live_broadcast_worker():
         await asyncio.sleep(2.0)
 
 
+def _seed_fired_from_todays_trades(now_ist: datetime) -> int:
+    """Mark stocks that already had a breakout trade today, so a restart can't buy them again."""
+    today = now_ist.date()
+    trades = list(paper_engine.closed_trades) + list(paper_engine.positions.values())
+    n = 0
+    for t in trades:
+        if t.get("strategy") not in ("PDH_BREAKOUT", "PDL_BREAKDOWN"):
+            continue
+        opened = paper_engine.opened_on_ist(t)
+        underlying = (t.get("symbol") or "").split(" ")[0]
+        if opened == today and underlying and not pdh_detector.fired_today(underlying, today):
+            pdh_detector.mark_fired(underlying, today)
+            n += 1
+    return n
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # 1. Initialize Database Tables
     await init_db()
+    seeded = _seed_fired_from_todays_trades(datetime.now(IST))
+    if seeded:
+        logger.info("PDH: %d stock(s) already traded today, won't re-enter", seeded)
 
     # 2. Connect Market Data Provider
     provider = get_market_data_provider()
