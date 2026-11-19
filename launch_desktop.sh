@@ -45,7 +45,30 @@ done
 
 echo "Opening TradePilot..."
 if [ -d "/Applications/Google Chrome.app" ]; then
-    open -n -a "Google Chrome" --args "--app=$URL" || open "$URL"
+    # Open as a normal Chrome tab; reuse the TradePilot tab if one is already open (no duplicates).
+    osascript >/dev/null 2>&1 <<EOF || open -a "Google Chrome" "$URL"
+tell application "Google Chrome"
+    activate
+    if (count of windows) = 0 then make new window
+    -- main window = the one with the most tabs (old single-tab "--app" windows are ignored)
+    set mainW to window 1
+    repeat with w in windows
+        if (count of tabs of w) > (count of tabs of mainW) then set mainW to w
+    end repeat
+    -- reuse an existing TradePilot tab in the main window, so there are never duplicates
+    set i to 0
+    repeat with t in tabs of mainW
+        set i to i + 1
+        if (URL of t contains "localhost:3000") or (URL of t contains "127.0.0.1:3000") then
+            set active tab index of mainW to i
+            set index of mainW to 1
+            return
+        end if
+    end repeat
+    tell mainW to make new tab with properties {URL:"$URL"}
+    set index of mainW to 1
+end tell
+EOF
 else
     open "$URL"
 fi
