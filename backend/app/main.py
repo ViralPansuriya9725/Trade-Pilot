@@ -75,7 +75,6 @@ def entry_window_open(now_ist: datetime) -> bool:
 from app.paper_trading.trade_history import DEFAULT_HISTORY_FILE
 from app.paper_trading.sizing import sizing as trade_sizing
 from app.strategies.pdh_filters import record_skip as _record_skip, relative_volume
-from app.strategies.crude_evening import CrudeState, current_future, evening_signal, first_breakout
 
 pdh_detector = PDHBreakoutDetector(
     entry_start=_hhmm(settings.ENTRY_START),
@@ -448,99 +447,6 @@ async def live_broadcast_worker():
         await asyncio.sleep(2.0)
 
 
-CRUDE_STRATEGY = "CRUDE_EVENING"
-CRUDE_POLL_SECONDS = 30.0
-crude_state = CrudeState(DEFAULT_HISTORY_FILE.parent / "crude_state.json" if DEFAULT_HISTORY_FILE else None)
-
-
-async def _crude_step(provider, now_ist: datetime) -> None:
-    """One pass of the MCX crude evening-breakout trader (paper only)."""
-    today = now_ist.date()
-    t = now_ist.time()
-    contract = await current_future(settings.CRUDE_UNDERLYING, today, settings.CRUDE_ROLL_DAYS)
-    if not contract:
-        crude_state.set_status("No live crude future found in the MCX list")
-        return
-    open_crude = [p for p in paper_engine.positions.values()
-                  if p["status"] == "OPEN" and p.get("strategy") == CRUDE_STRATEGY]
-
-    # Square off before the MCX close (and any crude trade left over from an earlier day)
-    if open_crude and (t >= _hhmm(settings.CRUDE_EXIT)
-                       or any(paper_engine.opened_on_ist(p) != today for p in open_crude)):
-        n = paper_engine.close_positions_where(lambda p: p.get("strategy") == CRUDE_STRATEGY, "EOD_CLOSE")
-        logger.info("Crude square-off: closed %d position(s)", n)
-        crude_state.set_status("Squared off for the day", contract)
-        return
-    if open_crude:
-        crude_state.set_status(f"In trade: {open_crude[0]['side']} {open_crude[0]['symbol']}", contract)
-        return
-    if crude_state.traded_on(today):
-        if "missed" not in crude_state.data.get("status", "") and "rejected" not in crude_state.data.get("status", ""):
-            crude_state.set_status("Today's crude trade is done", contract)
-        return
-    if t < _hhmm(settings.CRUDE_RANGE_END):
-        crude_state.set_status(f"Building today's range until {settings.CRUDE_RANGE_END}", contract)
-        return
-    if t > _hhmm(settings.CRUDE_LAST_ENTRY):
-        crude_state.set_status(f"No breakout before {settings.CRUDE_LAST_ENTRY}: no trade today", contract)
-        return
-
-    candles = await provider.historical.get_candles(contract["instrument_key"], timeframe="15m", limit=200)
-    sig = evening_signal(candles, now_ist, _hhmm(settings.CRUDE_RANGE_END), _hhmm(settings.CRUDE_LAST_ENTRY))
-    if sig is None:
-        missed = first_breakout(candles, now_ist, _hhmm(settings.CRUDE_RANGE_END))
-        if missed:
-            # Breakout came on an earlier bar (e.g. TradePilot was off): don't chase it
-            crude_state.set_status(f"{missed[0]} breakout at {missed[1]:%H:%M} was missed (TradePilot not "
-                                   "watching then): no trade today", contract)
-            crude_state.mark_traded(today)
-        else:
-            crude_state.set_status("Watching for a 15-min close outside today's range", contract)
-        return
-    ltp = await provider.get_ltp_by_key(contract["instrument_key"])
-    if not ltp:
-        return
-    is_long = sig.side == "BUY"
-    stop = round(ltp - settings.CRUDE_ATR_MULT * sig.atr if is_long else ltp + settings.CRUDE_ATR_MULT * sig.atr, 1)
-    no_tgt = paper_engine.NO_TARGET if is_long else -paper_engine.NO_TARGET
-    ok, msg, pos_id = paper_engine.execute_signal_entry(
-        symbol=contract["symbol"], side=sig.side, price=ltp, stop_loss=stop,
-        target_1=no_tgt, target_2=no_tgt, target_3=no_tgt, strategy=CRUDE_STRATEGY,
-        lot_size=contract["lot_size"], fixed_lots=max(1, settings.CRUDE_LOTS),
-        instrument_key=contract["instrument_key"], book_full_at_target=True,
-    )
-    # One attempt per day: a rejected order is not retried on later bars
-    crude_state.mark_traded(today)
-    logger.info("Crude %s %s @ %.1f (range %.1f-%.1f, SL %.1f): %s", sig.side, contract["symbol"], ltp,
-                sig.range_low, sig.range_high, stop, msg)
-    if not ok:
-        crude_state.set_status(f"{sig.side} signal rejected: {msg}", contract)
-        return
-    paper_engine.set_position_fields(pos_id, underlying="CRUDEOIL", range_high=sig.range_high,
-                                     range_low=sig.range_low)
-    crude_state.set_status(f"Entered {sig.side} at {ltp:.1f}", contract)
-    pos = paper_engine.positions.get(pos_id, {})
-    await ws_hub.broadcast_channel("paper_trades", {
-        "action": "ORDER_FILLED", "symbol": contract["symbol"], "side": sig.side, "price": ltp,
-        "quantity": pos.get("quantity"), "position_id": pos_id, "stop_loss": stop, "strategy": CRUDE_STRATEGY,
-    })
-
-
-async def crude_worker():
-    provider = get_market_data_provider()
-    while True:
-        try:
-            if settings.CRUDE_ENABLED and hasattr(provider, "historical"):
-                now_ist = datetime.now(IST)
-                if now_ist.weekday() < 5:
-                    await _crude_step(provider, now_ist)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("Crude worker iteration failed")
-        await asyncio.sleep(CRUDE_POLL_SECONDS)
-
-
 STOP_EXITS = ("STOP_LOSS", "TRAIL_STOP", "SPOT_STOP")
 
 
@@ -600,14 +506,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # 4. Start Live WebSocket Broadcast Background Worker
     global stream_task
     stream_task = asyncio.create_task(live_broadcast_worker())
-    crude_task = asyncio.create_task(crude_worker())
 
     yield
 
     # Teardown
     if stream_task:
         stream_task.cancel()
-    crude_task.cancel()
     scheduler.stop()
     await provider.disconnect()
 
