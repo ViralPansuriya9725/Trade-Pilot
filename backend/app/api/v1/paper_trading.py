@@ -71,7 +71,7 @@ async def get_paper_positions():
                 opened_on=opened_on.isoformat() if opened_on else None,
                 days_held=(today - opened_on).days if opened_on else 0,
                 carried_forward=bool(opened_on and opened_on < today),
-                has_target=p["target_1"] < paper_engine.NO_TARGET,
+                has_target=abs(p["target_1"]) < paper_engine.NO_TARGET,
                 manual_levels=bool(p.get("manual_levels")),
                 spot_stop=p.get("spot_stop"),
                 underlying=p.get("underlying"),
@@ -252,6 +252,37 @@ async def get_pdh_filters():
         "reenter_after_sl": settings.PDH_REENTER_AFTER_SL,
         "max_entries_per_day": settings.PDH_MAX_ENTRIES_PER_DAY,
         "skipped_today": todays_skips(),
+    }
+
+
+@router.get("/crude")
+async def get_crude():
+    """MCX crude oil evening-breakout trader: rules, live status and its trades."""
+    from app.strategies.crude_evening import CrudeState
+    st = CrudeState(DEFAULT_HISTORY_FILE.parent / "crude_state.json" if DEFAULT_HISTORY_FILE else None).data
+    trades = [t for t in paper_engine.closed_trades if t.get("strategy") == "CRUDE_EVENING"]
+    open_pos = [p for p in paper_engine.positions.values()
+                if p["status"] == "OPEN" and p.get("strategy") == "CRUDE_EVENING"]
+    pnl = [float(t.get("net_pnl") or 0) for t in trades]
+    return {
+        "enabled": settings.CRUDE_ENABLED,
+        "underlying": settings.CRUDE_UNDERLYING,
+        "lots": settings.CRUDE_LOTS,
+        "range_end": settings.CRUDE_RANGE_END,
+        "last_entry": settings.CRUDE_LAST_ENTRY,
+        "exit_time": settings.CRUDE_EXIT,
+        "atr_mult": settings.CRUDE_ATR_MULT,
+        "status": st.get("status") or "Waiting",
+        "contract": st.get("contract"),
+        "traded_day": st.get("traded_day"),
+        "open": [{"id": p["id"], "symbol": p["symbol"], "side": p["side"], "entry_price": p["entry_price"],
+                  "current_price": p["current_price"], "stop_loss": p["stop_loss"],
+                  "unrealized_pnl": p.get("unrealized_pnl", 0.0), "quantity": p["quantity"]} for p in open_pos],
+        "closed_count": len(trades),
+        "wins": sum(1 for x in pnl if x > 0),
+        "net_pnl": round(sum(pnl), 2),
+        "recent": [{k: t.get(k) for k in ("symbol", "side", "entry_price", "exit_price", "net_pnl",
+                                          "exit_reason", "opened_at", "closed_at")} for t in trades[-10:]][::-1],
     }
 
 

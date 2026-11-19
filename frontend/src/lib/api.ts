@@ -132,6 +132,32 @@ export interface PdhFilters {
   skipped_today: { time: string; symbol: string; reason: string }[];
 }
 
+export interface CrudeInfo {
+  enabled: boolean;
+  underlying: string;
+  lots: number;
+  range_end: string;
+  last_entry: string;
+  exit_time: string;
+  atr_mult: number;
+  status: string;
+  contract: { instrument_key: string; symbol: string; lot_size: number; expiry: string } | null;
+  traded_day: string | null;
+  open: { id: string; symbol: string; side: string; entry_price: number; current_price: number;
+          stop_loss: number; unrealized_pnl: number; quantity: number }[];
+  closed_count: number;
+  wins: number;
+  net_pnl: number;
+  recent: { symbol: string; side: string; entry_price: number; exit_price: number; net_pnl: number;
+            exit_reason: string; opened_at: string; closed_at: string }[];
+}
+
+export async function fetchCrude(): Promise<CrudeInfo> {
+  const res = await fetch(`${API_BASE}/paper/crude`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch crude status");
+  return res.json();
+}
+
 export async function fetchPdhFilters(): Promise<PdhFilters> {
   const res = await fetch(`${API_BASE}/paper/pdh-filters`, { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to fetch PDH filters");

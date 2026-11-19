@@ -44,6 +44,8 @@ import {
   exitGroup,
   setPositionLevels,
   fetchPdhFilters,
+  fetchCrude,
+  CrudeInfo,
   setTradeSizing,
   PdhFilters,
   ExitGroup,
@@ -128,6 +130,7 @@ export default function TradePilotDashboard() {
   const [noTarget, setNoTarget] = useState(false);
   const [editErr, setEditErr] = useState("");
   const [pdhFilters, setPdhFilters] = useState<PdhFilters | null>(null);
+  const [crude, setCrude] = useState<CrudeInfo | null>(null);
   const [sizeMode, setSizeMode] = useState<"AMOUNT" | "LOTS">("AMOUNT");
   const [sizeAmount, setSizeAmount] = useState("50000");
   const [sizeLots, setSizeLots] = useState("1");
@@ -250,6 +253,7 @@ export default function TradePilotDashboard() {
         fetchSystemHealth().catch(() => null),
       ]);
       fetchPdhFilters().then(setPdhFilters).catch(() => {});
+      fetchCrude().then(setCrude).catch(() => {});
 
       if (mStatus) setStatus(mStatus);
       if (mQuotes) setQuotes(mQuotes);
@@ -1973,6 +1977,48 @@ export default function TradePilotDashboard() {
                 </table>
               </div>
             </div>
+
+            {/* MCX crude oil evening breakout */}
+            {crude && (
+              <div className="bg-surface border border-surfaceBorder rounded-lg p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-surfaceBorder mb-3">
+                  <h3 className="font-bold text-sm text-white">
+                    Crude Oil <span className="text-mutedText font-normal">· MCX evening breakout</span>
+                  </h3>
+                  <div className="flex flex-wrap gap-1.5 text-[11px] font-mono">
+                    <span className={`px-2 py-0.5 rounded border ${crude.enabled ? "bg-bullish/10 text-bullish border-bullish/30" : "bg-surfaceHover text-mutedText border-surfaceBorder"}`}>
+                      {crude.enabled ? "ON" : "OFF"}
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">
+                      {crude.contract?.symbol || crude.underlying} · {crude.lots} lot × {crude.contract?.lot_size ?? 10} bbl
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">
+                      Range before {crude.range_end} · entries till {crude.last_entry}
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-bearish/10 text-bearish border border-bearish/30">Stop {crude.atr_mult}× ATR</span>
+                    <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">Exit {crude.exit_time}</span>
+                  </div>
+                </div>
+                <div className="text-xs font-mono text-white mb-2">{crude.status}</div>
+                {crude.open.map((p) => (
+                  <div key={p.id} className="flex flex-wrap gap-4 text-xs font-mono mb-2">
+                    <span className={p.side === "LONG" ? "text-bullish font-bold" : "text-bearish font-bold"}>{p.side}</span>
+                    <span>Entry {p.entry_price.toFixed(1)}</span>
+                    <span>LTP {p.current_price.toFixed(1)}</span>
+                    <span className="text-bearish">SL {p.stop_loss.toFixed(1)}</span>
+                    <span className={p.unrealized_pnl >= 0 ? "text-bullish" : "text-bearish"}>
+                      P&L ₹{p.unrealized_pnl.toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+                    </span>
+                  </div>
+                ))}
+                <div className="text-xs text-mutedText font-mono">
+                  Crude trades: {crude.closed_count} · wins {crude.wins} · net{" "}
+                  <span className={crude.net_pnl >= 0 ? "text-bullish" : "text-bearish"}>
+                    ₹{crude.net_pnl.toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+                  </span>
+                </div>
+              </div>
+            )}
 
             {/* Open Positions Table */}
             <div className="bg-surface border border-surfaceBorder rounded-lg p-4">

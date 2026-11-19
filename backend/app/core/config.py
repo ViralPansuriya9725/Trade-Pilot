@@ -102,6 +102,16 @@ class Settings(BaseSettings):
     PDH_REENTER_AFTER_SL: bool = True       # after a stop-loss exit, buy again on a fresh break of the PDH
     PDH_MAX_ENTRIES_PER_DAY: int = 3        # most buys of one stock per day (first + re-entries)
 
+    # MCX crude oil evening breakout (paper only; best setup in crude_backtest.py, Jul-Nov 2026)
+    CRUDE_ENABLED: bool = True
+    CRUDE_UNDERLYING: str = "CRUDEOILM"     # mini future, 10 barrels per lot (CRUDEOIL = 100)
+    CRUDE_LOTS: int = 1
+    CRUDE_RANGE_END: str = "18:00"          # range = today's high/low before this IST time
+    CRUDE_LAST_ENTRY: str = "22:30"         # no new crude entries after this
+    CRUDE_EXIT: str = "23:20"               # square off before the MCX close (23:30 Nov-Mar, 23:55 Mar-Nov)
+    CRUDE_ATR_MULT: float = 1.5             # stop = entry -/+ this x ATR(14) of 15-min bars
+    CRUDE_ROLL_DAYS: int = 2                # switch to the next month's future this many days before expiry
+
     # SwiftTrend Parameters
     SWIFTTREND_PERIOD: int = 100
     SWIFTTREND_BAND_MULTIPLIER: float = 2.5

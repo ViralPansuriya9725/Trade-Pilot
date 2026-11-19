@@ -10,6 +10,9 @@ def _no_real_account_files(monkeypatch):
     monkeypatch.setattr(paper_engine.history, "path", None)
     from app.main import pdh_detector
     monkeypatch.setattr(pdh_detector, "state_path", None)
+    from app.main import crude_state
+    monkeypatch.setattr(crude_state, "path", None)
+    monkeypatch.setattr(crude_state, "data", {"traded_day": None, "status": "", "contract": None})
     from app.paper_trading.sizing import sizing
     monkeypatch.setattr(sizing, "path", None)
     monkeypatch.setattr(sizing, "mode", "AMOUNT")
