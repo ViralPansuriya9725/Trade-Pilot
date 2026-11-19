@@ -93,7 +93,7 @@ class Settings(BaseSettings):
     PDH_BUY_STOCK: bool = False             # shares too (ignored while OPTIONS_ONLY=true)
     PDH_STOCK_SL_PCT: float = 0.5
     # Entry filters + exit for PDH option buys (from the Nov 2026 no-look-ahead backtest)
-    PDH_MIN_RVOL: float = 2.0               # volume so far today >= this x normal for the time of day (0 = off)
+    PDH_MIN_RVOL: float = 1.75              # volume so far today >= this x normal for the time of day (0 = off)
     PDH_MIN_PREMIUM: float = 10.0           # skip options cheaper than this (0 = off)
     PDH_REQUIRE_NIFTY_UP: bool = True       # only buy calls while NIFTY is above its day open
     PDH_STOP_MODE: str = "PREMIUM"             # "SPOT": exit when the stock falls back below PDH; "PREMIUM": OPTION_SL_PCT
