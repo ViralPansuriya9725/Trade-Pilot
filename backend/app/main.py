@@ -363,7 +363,9 @@ async def live_broadcast_worker():
                 scan_quotes = {**quotes, **(await provider.get_quotes(extra) if extra else {})}
                 volume_leaders.update_quotes(scan_quotes)
                 # Checked every loop (not only when the dashboard asks) so each stock's time is when it first qualified
-                volume_leaders.leaders(now_ist, settings.HIGH_VOLUME_MIN_RVOL, 0)
+                volume_leaders.leaders(now_ist, settings.HIGH_VOLUME_MIN_RVOL, 0, levels=pdh_detector.levels)
+                if volume_leaders.missing_cross and not getattr(getattr(provider, "historical", None), "rate_limited", False):
+                    volume_leaders.ensure_cross_times(provider, volume_leaders.missing_cross, now_ist.date())
                 if scan_syms and (_pdh_loader is None or _pdh_loader.done()):
                     # Display-only list loads after the trading levels, never at the same time (Upstox rate limits)
                     volume_leaders.ensure_baselines(provider, scan_syms, now_ist.date())
@@ -375,6 +377,7 @@ async def live_broadcast_worker():
                         continue
                     event = pdh_detector.check(sym, q.ltp, now_ist)
                     if event:
+                        volume_leaders.record_cross(sym, "PDH" if event == "PDH_BREAKOUT" else "PDL", now_ist)
                         await _enter_breakout_option(provider, sym, event, q.ltp)
                         if settings.PDH_BUY_STOCK and not settings.OPTIONS_ONLY:
                             await _enter_breakout_stock(sym, event, q.ltp)

@@ -67,6 +67,17 @@ def expected_volume(curve: List[float], now: datetime) -> Optional[float]:
     return prev + (curve[i] - prev) * (pos - i)
 
 
+def first_cross_bar(candles: Iterable, today: date, kind: str, level: float) -> Optional[datetime]:
+    """Start time of today's first 5-min bar whose high went above (PDH) / low went below (PDL) the level."""
+    for c in sorted(candles, key=lambda c: c.timestamp):
+        ts = c.timestamp.astimezone(IST) if c.timestamp.tzinfo else IST.localize(c.timestamp)
+        if ts.date() != today:
+            continue
+        if (kind == "PDH" and c.high > level) or (kind == "PDL" and c.low < level):
+            return ts
+    return None
+
+
 class VolumeLeaders:
     def __init__(self, cache_path: Optional[Path] = None) -> None:
         self._curves: Dict[str, tuple] = {}      # symbol -> (day, curve or None)
@@ -74,6 +85,11 @@ class VolumeLeaders:
         self._loader: Optional[asyncio.Task] = None
         self._loader_started = 0.0
         self._first_seen: Dict[str, tuple] = {}  # symbol -> (day, "HH:MM:SS" it first turned high-volume)
+        # symbol -> (day, "PDH"/"PDL", "HH:MM" it first broke the level today, exact: bool)
+        self._cross: Dict[str, tuple] = {}
+        self._cross_loader: Optional[asyncio.Task] = None
+        self._cross_failed: Dict[str, date] = {}
+        self.missing_cross: List[tuple] = []   # (symbol, "PDH"/"PDL", level) past the level with no time yet
         self.cache_path = cache_path
         self._read_cache()
 
@@ -88,6 +104,8 @@ class VolumeLeaders:
                 self._curves[sym] = (day, curve)
             for sym, t in data.get("first_seen", {}).items():
                 self._first_seen[sym] = (day, t)
+            for sym, (kind, t, exact) in data.get("cross", {}).items():
+                self._cross[sym] = (day, kind, t, exact)
         except Exception:
             logger.warning("Could not read %s; high-volume baselines will be reloaded", self.cache_path)
 
@@ -97,10 +115,52 @@ class VolumeLeaders:
         try:
             curves = {s: c for s, (d, c) in self._curves.items() if d == day and c}
             first_seen = {s: t for s, (d, t) in self._first_seen.items() if d == day}
+            cross = {s: [k, t, e] for s, (d, k, t, e) in self._cross.items() if d == day}
             self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-            self.cache_path.write_text(json.dumps({"day": day.isoformat(), "curves": curves, "first_seen": first_seen}))
+            self.cache_path.write_text(json.dumps({"day": day.isoformat(), "curves": curves,
+                                                   "first_seen": first_seen, "cross": cross}))
         except OSError:
             logger.warning("Could not save %s", self.cache_path)
+
+    def record_cross(self, symbol: str, kind: str, when: datetime, exact: bool = True) -> None:
+        """First time today `symbol` broke its previous-day high ("PDH") or low ("PDL")."""
+        when = when.astimezone(IST) if when.tzinfo else IST.localize(when)
+        old = self._cross.get(symbol)
+        if old and old[0] == when.date() and old[1] == kind and old[3]:
+            return  # keep the first exact time
+        if old and old[0] == when.date() and old[1] == kind and not exact:
+            return
+        self._cross[symbol] = (when.date(), kind, when.strftime("%H:%M:%S" if exact else "%H:%M"), exact)
+        self._write_cache(when.date())
+
+    def cross_time(self, symbol: str, kind: str, day: date) -> Optional[dict]:
+        c = self._cross.get(symbol)
+        if c and c[0] == day and c[1] == kind:
+            return {"time": c[2], "exact": c[3]}
+        return None
+
+    def ensure_cross_times(self, provider, needed: List[tuple], day: date) -> None:
+        """For listed stocks past their level with no recorded break (it happened before TradePilot
+        was watching), find the first 5-min bar of today that went past the level. Background, gentle."""
+        if self._cross_loader is not None and not self._cross_loader.done():
+            return
+        todo = [(s, k, lvl) for s, k, lvl in needed if self._cross_failed.get(s) != day]
+        if todo:
+            self._cross_loader = asyncio.create_task(self._load_cross(provider, todo, day))
+
+    async def _load_cross(self, provider, todo: List[tuple], day: date) -> None:
+        for sym, kind, level in todo:
+            try:
+                candles = await provider.get_historical_candles(sym, timeframe="5m", limit=BARS_PER_DAY)
+                t = first_cross_bar(candles, day, kind, level)
+                if t:
+                    self.record_cross(sym, kind, t, exact=False)
+                else:
+                    self._cross_failed[sym] = day
+            except Exception:
+                self._cross_failed[sym] = day
+                logger.exception("Breakout time lookup failed for %s", sym)
+            await asyncio.sleep(LOAD_PAUSE_SECONDS)
 
     def update_quotes(self, quotes: Dict[str, object]) -> None:
         self._quotes.update(quotes)
@@ -150,6 +210,7 @@ class VolumeLeaders:
         now = now.astimezone(IST) if now.tzinfo else IST.localize(now)
         day = now.date()
         calls, puts = [], []
+        self.missing_cross: List[tuple] = []
         loaded = 0
         new_entries = False
         for sym, (d, curve) in self._curves.items():
@@ -172,16 +233,23 @@ class VolumeLeaders:
             lv = levels(sym)
             pdh = getattr(lv, "prev_high", None)
             pdl = getattr(lv, "prev_low", None)
+            breakout = None
             if pdh and q.ltp > pdh:
                 level = "Above PDH"
+                breakout = self.cross_time(sym, "PDH", day)
+                if not breakout:
+                    self.missing_cross.append((sym, "PDH", pdh))
             elif pdl and q.ltp < pdl:
                 level = "Below PDL"
+                breakout = self.cross_time(sym, "PDL", day)
+                if not breakout:
+                    self.missing_cross.append((sym, "PDL", pdl))
             else:
                 level = "Inside range"
             row = {
                 "symbol": sym, "since": seen[1], "ltp": round(q.ltp, 2), "change_pct": round(q.change_pct or 0.0, 2),
                 "rvol": round(rvol, 2), "volume": int(q.volume),
-                "pdh": pdh, "pdl": pdl, "level": level,
+                "pdh": pdh, "pdl": pdl, "level": level, "breakout": breakout,
             }
             (calls if (q.change_pct or 0.0) >= 0 else puts).append(row)
         if new_entries:

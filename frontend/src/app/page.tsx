@@ -2054,7 +2054,7 @@ export default function TradePilotDashboard() {
                             <th className="py-1 px-2 text-right">Price</th>
                             <th className="py-1 px-2 text-right">Change</th>
                             <th className="py-1 px-2 text-right">Volume</th>
-                            <th className="py-1 px-2">Level</th>
+                            <th className="py-1 px-2" title="Above previous-day high / below previous-day low, and when it broke out">Level · breakout time</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-surfaceBorder">
@@ -2071,6 +2071,14 @@ export default function TradePilotDashboard() {
                                 <span className={`px-1.5 rounded text-[10px] ${
                                   r.level === "Above PDH" ? "bg-bullish/10 text-bullish" : r.level === "Below PDL" ? "bg-bearish/10 text-bearish" : "text-mutedText"
                                 }`}>{r.level}</span>
+                                {r.breakout && (
+                                  <span
+                                    className="ml-1.5 text-white tabular-nums"
+                                    title={r.breakout.exact ? "Breakout time, seen live" : "Breakout in the 5-min bar starting at this time (before TradePilot was watching)"}
+                                  >
+                                    {r.breakout.exact ? "" : "~"}{r.breakout.time}
+                                  </span>
+                                )}
                               </td>
                             </tr>
                           ))}

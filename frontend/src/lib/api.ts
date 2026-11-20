@@ -151,6 +151,8 @@ export interface HighVolumeRow {
   pdh: number | null;
   pdl: number | null;
   level: "Above PDH" | "Below PDL" | "Inside range";
+  // When it first broke the level today; exact = seen live, otherwise the 5-min bar it happened in
+  breakout: { time: string; exact: boolean } | null;
 }
 
 export interface HighVolume {
