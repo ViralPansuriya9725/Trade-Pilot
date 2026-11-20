@@ -8,7 +8,9 @@ Entry filters for PDH-breakout option buys, matching the no-look-ahead backtest
 - minimum option premium (checked at entry)
 """
 
+import json
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Iterable, List, Optional
 
 import pytz
@@ -42,8 +44,22 @@ def relative_volume(candles: Iterable, now: datetime) -> Optional[float]:
     return today_cum / avg if avg > 0 else None
 
 
-# Breakouts the entry filters turned down today (shown on the dashboard)
+# Breakouts the entry filters turned down today (shown on the dashboard).
+# Saved to SKIPS_PATH (set by app.main) so the reasons survive a restart.
 _skips: List[dict] = []
+SKIPS_PATH: Optional[Path] = None
+
+
+def load_skips(path: Optional[Path]) -> None:
+    global SKIPS_PATH
+    SKIPS_PATH = path
+    if not path or not path.exists():
+        return
+    try:
+        today = datetime.now(IST).date().isoformat()
+        _skips[:] = [x for x in json.loads(path.read_text()) if x.get("day") == today]
+    except (OSError, ValueError, TypeError):
+        pass
 
 
 def record_skip(symbol: str, reason: str) -> None:
@@ -51,6 +67,12 @@ def record_skip(symbol: str, reason: str) -> None:
     today = now.date().isoformat()
     _skips[:] = [x for x in _skips if x["day"] == today]
     _skips.append({"day": today, "time": now.strftime("%H:%M:%S"), "symbol": symbol, "reason": reason})
+    if SKIPS_PATH:
+        try:
+            SKIPS_PATH.parent.mkdir(parents=True, exist_ok=True)
+            SKIPS_PATH.write_text(json.dumps(_skips))
+        except OSError:
+            pass
 
 
 def todays_skips() -> List[dict]:

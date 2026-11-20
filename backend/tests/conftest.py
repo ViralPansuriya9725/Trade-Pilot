@@ -10,6 +10,10 @@ def _no_real_account_files(monkeypatch):
     monkeypatch.setattr(paper_engine.history, "path", None)
     from app.main import pdh_detector
     monkeypatch.setattr(pdh_detector, "state_path", None)
+    import app.strategies.pdh_filters as pdh_filters
+    monkeypatch.setattr(pdh_filters, "SKIPS_PATH", None)
+    from app.strategies.volume_leaders import volume_leaders
+    monkeypatch.setattr(volume_leaders, "cache_path", None)
     from app.paper_trading.sizing import sizing
     monkeypatch.setattr(sizing, "path", None)
     monkeypatch.setattr(sizing, "mode", "AMOUNT")

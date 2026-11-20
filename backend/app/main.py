@@ -74,7 +74,7 @@ def entry_window_open(now_ist: datetime) -> bool:
 
 from app.paper_trading.trade_history import DEFAULT_HISTORY_FILE
 from app.paper_trading.sizing import sizing as trade_sizing
-from app.strategies.pdh_filters import record_skip as _record_skip, relative_volume
+from app.strategies.pdh_filters import record_skip as _record_skip, relative_volume, load_skips
 from app.strategies.volume_leaders import volume_leaders
 
 pdh_detector = PDHBreakoutDetector(
@@ -83,6 +83,37 @@ pdh_detector = PDHBreakoutDetector(
     trade_pdl_breakdown=settings.PDH_TRADE_PDL_BREAKDOWN,
     state_path=DEFAULT_HISTORY_FILE.parent / "pdh_fired_today.json" if DEFAULT_HISTORY_FILE else None,
 )
+
+
+load_skips(DEFAULT_HISTORY_FILE.parent / "pdh_skips_today.json" if DEFAULT_HISTORY_FILE else None)
+
+# A breakout before the first 5-min bar closes can't have its volume measured yet, so it is held
+# and checked once that bar is in (like the backtest, which judged each break at its bar's close).
+FIRST_BAR_READY = dt_time(9, 20, 15)
+_pending_open_breakouts: Dict[str, tuple] = {}   # symbol -> (day, event)
+
+
+async def _process_pending_breakouts(provider, now_ist: datetime, quotes: dict) -> None:
+    if not _pending_open_breakouts or now_ist.time() < FIRST_BAR_READY:
+        return
+    for sym, (day, event) in list(_pending_open_breakouts.items()):
+        _pending_open_breakouts.pop(sym, None)
+        if day != now_ist.date():
+            continue
+        lv = pdh_detector.levels(sym)
+        q = quotes.get(sym) or (await provider.get_quotes([sym])).get(sym)
+        if lv is None or q is None or not q.ltp:
+            continue
+        still_past = q.ltp > lv.prev_high if event == "PDH_BREAKOUT" else q.ltp < lv.prev_low
+        if not still_past:
+            why = (f"opening break faded: {q.ltp:.2f} back below PDH {lv.prev_high:.2f} by the 09:20 check"
+                   if event == "PDH_BREAKOUT" else
+                   f"opening break faded: {q.ltp:.2f} back above PDL {lv.prev_low:.2f} by the 09:20 check")
+            logger.info("%s %s skipped: %s", event, sym, why)
+            _record_skip(sym, f"PDL: {why}" if event == "PDL_BREAKDOWN" else why)
+            continue
+        logger.info("%s %s: opening breakout re-checked at %s", event, sym, now_ist.strftime("%H:%M:%S"))
+        await _enter_breakout_option(provider, sym, event, q.ltp)
 
 
 PDH_LOAD_PAUSE_SECONDS = 0.3      # pause between daily-candle requests (Upstox rate-limits bursts)
@@ -248,9 +279,16 @@ async def _enter_breakout_option(provider, symbol: str, event: str, spot: float)
     level = lv.prev_high if event == "PDH_BREAKOUT" else lv.prev_low
     option_type = "CE" if event == "PDH_BREAKOUT" else "PE"
     logger.info("%s %s @ %.2f crossed previous-day level %.2f", event, symbol, spot, level)
-    if not entry_window_open(datetime.now(IST)):
+    now_ist = datetime.now(IST)
+    if not entry_window_open(now_ist):
         return
-    if not await _pdh_filters_pass(provider, symbol, datetime.now(IST), event):
+    min_rvol = settings.PDL_MIN_RVOL if event == "PDL_BREAKDOWN" else settings.PDH_MIN_RVOL
+    if min_rvol > 0 and now_ist.time() < FIRST_BAR_READY:
+        _pending_open_breakouts[symbol] = (now_ist.date(), event)
+        logger.info("%s %s: before the first 5-min bar closes; volume checked at %s",
+                    event, symbol, FIRST_BAR_READY.strftime("%H:%M:%S"))
+        return
+    if not await _pdh_filters_pass(provider, symbol, now_ist, event):
         return
     filters = {"min_premium": settings.PDH_MIN_PREMIUM, "target_pct": settings.PDH_TARGET_PCT}
     if event == "PDH_BREAKOUT" and settings.PDH_STOP_MODE.upper() == "SPOT":
@@ -381,6 +419,7 @@ async def live_broadcast_worker():
                         await _enter_breakout_option(provider, sym, event, q.ltp)
                         if settings.PDH_BUY_STOCK and not settings.OPTIONS_ONLY:
                             await _enter_breakout_stock(sym, event, q.ltp)
+                await _process_pending_breakouts(provider, now_ist, scan_quotes)
             await _manage_option_positions(provider, now_ist)
 
             if loop.time() - last_refresh >= SIGNAL_REFRESH_SECONDS:

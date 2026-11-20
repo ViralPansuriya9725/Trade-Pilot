@@ -282,3 +282,55 @@ def test_pdl_rearms_after_stop_loss(monkeypatch):
     m.paper_engine.update_price_tick(p["symbol"], 17.0, 17.0, 17.0)
     assert m.paper_engine.closed_trades[-1]["exit_reason"] == "STOP_LOSS"
     assert not m.pdh_detector.fired_today("PDL4", today)          # re-armed for a fresh break
+
+
+def _clock(monkeypatch, hh, mm, ss=0):
+    """Pretend it is hh:mm:ss today (for main.py's datetime.now)."""
+    fixed = IST.localize(datetime.combine(datetime.now(IST).date(), datetime.min.time())).replace(
+        hour=hh, minute=mm, second=ss)
+
+    class FakeDT(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed
+
+    monkeypatch.setattr(m, "datetime", FakeDT)
+    return fixed
+
+
+def test_opening_breakout_is_held_then_bought_after_first_bar(monkeypatch):
+    _setup(monkeypatch, "OPN")
+    _now_mid_session(monkeypatch)
+    m._pending_open_breakouts.clear()
+    _clock(monkeypatch, 9, 16)
+    asyncio.run(m._enter_breakout_option(FakeProvider(), "OPN", "PDH_BREAKOUT", 1001.0))
+    assert _opened("OPN") == [] and "OPN" in m._pending_open_breakouts
+    assert not any(x["symbol"] == "OPN" for x in todays_skips())        # held, not skipped
+
+    now = _clock(monkeypatch, 9, 20, 20)
+    stock = NS(ltp=1012.0, is_demo=False, freshness="LIVE")
+    asyncio.run(m._process_pending_breakouts(FakeProvider(), now, {"OPN": stock}))
+    assert len(_opened("OPN")) == 1 and "OPN" not in m._pending_open_breakouts
+
+
+def test_opening_breakout_that_faded_by_0920_is_skipped(monkeypatch):
+    _setup(monkeypatch, "FAD")
+    m._pending_open_breakouts.clear()
+    _clock(monkeypatch, 9, 15, 30)
+    asyncio.run(m._enter_breakout_option(FakeProvider(), "FAD", "PDH_BREAKOUT", 1001.0))
+    now = _clock(monkeypatch, 9, 20, 20)
+    back_below = NS(ltp=998.0, is_demo=False, freshness="LIVE")
+    asyncio.run(m._process_pending_breakouts(FakeProvider(), now, {"FAD": back_below}))
+    assert _opened("FAD") == []
+    assert any(x["symbol"] == "FAD" and "faded" in x["reason"] for x in todays_skips())
+
+
+def test_skips_survive_a_restart(tmp_path, monkeypatch):
+    import app.strategies.pdh_filters as f
+    path = tmp_path / "skips.json"
+    monkeypatch.setattr(f, "_skips", [])
+    f.load_skips(path)
+    f.record_skip("YESBANK", "volume 0.98x normal < 1.75x")
+    monkeypatch.setattr(f, "_skips", [])
+    f.load_skips(path)
+    assert [x["symbol"] for x in f.todays_skips()] == ["YESBANK"]
