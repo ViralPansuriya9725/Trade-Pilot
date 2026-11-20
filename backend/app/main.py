@@ -182,7 +182,7 @@ async def _enter_options(provider, underlying: str, option_type: str, strategy: 
         if ok:
             opened += 1
             extra = {"spot_stop": spot_stop, "underlying": underlying} if spot_stop else {"underlying": underlying}
-            extra["entry_no"] = max(1, pdh_detector.entries_today(underlying, now_ist.date())) if strategy == "PDH_BREAKOUT" else 1
+            extra["entry_no"] = max(1, pdh_detector.entries_today(underlying, now_ist.date())) if strategy in ("PDH_BREAKOUT", "PDL_BREAKDOWN") else 1
             if settings.OPTION_TRAIL_SL_PCT > 0:
                 extra.update(trail_pct=settings.OPTION_TRAIL_SL_PCT, trail_start_pct=settings.OPTION_TRAIL_START_PCT,
                              peak_price=pos_entry_price(pos_id))
@@ -196,25 +196,35 @@ async def _enter_options(provider, underlying: str, option_type: str, strategy: 
     return opened
 
 
-async def _pdh_filters_pass(provider, symbol: str, now_ist: datetime) -> bool:
-    """Volume and market filters for a PDH breakout. Logs and records the reason when one fails."""
-    if settings.PDH_REQUIRE_NIFTY_UP:
+async def _pdh_filters_pass(provider, symbol: str, now_ist: datetime, event: str = "PDH_BREAKOUT") -> bool:
+    """Volume and market filters for a PDH breakout / PDL breakdown. Records the reason when one fails."""
+    is_pdl = event == "PDL_BREAKDOWN"
+    tag = "PDL" if is_pdl else "PDH"
+    min_rvol = settings.PDL_MIN_RVOL if is_pdl else settings.PDH_MIN_RVOL
+    if is_pdl and settings.PDL_REQUIRE_NIFTY_DOWN:
+        nq = (await provider.get_quotes(["NIFTY"])).get("NIFTY")
+        if not nq or not nq.open or nq.ltp >= nq.open:
+            why = f"NIFTY {nq.ltp:.1f} not below open {nq.open:.1f}" if nq and nq.open else "NIFTY price unavailable"
+            logger.info("PDL %s skipped: %s", symbol, why)
+            _record_skip(symbol, f"PDL: {why}")
+            return False
+    if not is_pdl and settings.PDH_REQUIRE_NIFTY_UP:
         nq = (await provider.get_quotes(["NIFTY"])).get("NIFTY")
         if not nq or not nq.open or nq.ltp <= nq.open:
             why = f"NIFTY {nq.ltp:.1f} not above open {nq.open:.1f}" if nq and nq.open else "NIFTY price unavailable"
             logger.info("PDH %s skipped: %s", symbol, why)
             _record_skip(symbol, why)
             return False
-    if settings.PDH_MIN_RVOL > 0:
+    if min_rvol > 0:
         candles = await provider.get_historical_candles(symbol, timeframe="5m", limit=12 * 75)
         rvol = relative_volume(candles, now_ist)
-        if rvol is None or rvol < settings.PDH_MIN_RVOL:
+        if rvol is None or rvol < min_rvol:
             why = ("volume not measurable yet (needs a completed 5-min bar and 5 past sessions)" if rvol is None
-                   else f"volume {rvol:.2f}x normal < {settings.PDH_MIN_RVOL:g}x")
-            logger.info("PDH %s skipped: %s", symbol, why)
-            _record_skip(symbol, why)
+                   else f"volume {rvol:.2f}x normal < {min_rvol:g}x")
+            logger.info("%s %s skipped: %s", tag, symbol, why)
+            _record_skip(symbol, f"PDL: {why}" if is_pdl else why)
             return False
-        logger.info("PDH %s volume %.2fx normal: OK", symbol, rvol)
+        logger.info("%s %s volume %.2fx normal: OK", tag, symbol, rvol)
     return True
 
 
@@ -223,15 +233,13 @@ async def _enter_breakout_option(provider, symbol: str, event: str, spot: float)
     level = lv.prev_high if event == "PDH_BREAKOUT" else lv.prev_low
     option_type = "CE" if event == "PDH_BREAKOUT" else "PE"
     logger.info("%s %s @ %.2f crossed previous-day level %.2f", event, symbol, spot, level)
-    filters = {}
-    if event == "PDH_BREAKOUT":
-        if not entry_window_open(datetime.now(IST)):
-            return
-        if not await _pdh_filters_pass(provider, symbol, datetime.now(IST)):
-            return
-        filters = {"min_premium": settings.PDH_MIN_PREMIUM, "target_pct": settings.PDH_TARGET_PCT}
-        if settings.PDH_STOP_MODE.upper() == "SPOT":
-            filters["spot_stop"] = round(level * (1 - settings.PDH_SPOT_STOP_PCT / 100.0), 2)
+    if not entry_window_open(datetime.now(IST)):
+        return
+    if not await _pdh_filters_pass(provider, symbol, datetime.now(IST), event):
+        return
+    filters = {"min_premium": settings.PDH_MIN_PREMIUM, "target_pct": settings.PDH_TARGET_PCT}
+    if event == "PDH_BREAKOUT" and settings.PDH_STOP_MODE.upper() == "SPOT":
+        filters["spot_stop"] = round(level * (1 - settings.PDH_SPOT_STOP_PCT / 100.0), 2)
     await ws_hub.broadcast_channel("signals", {
         "symbol": symbol, "timeframe": "LIVE", "signal": "BUY" if option_type == "CE" else "SELL",
         "strategy": event, "price": spot, "level": level,
@@ -455,8 +463,9 @@ def _underlying_of(t: dict) -> str:
 
 
 def _on_position_closed(pos: dict, reason: str) -> None:
-    """Re-arm a PDH stock after its option is stopped out, so a fresh break buys again."""
-    if not settings.PDH_REENTER_AFTER_SL or pos.get("strategy") != "PDH_BREAKOUT" or reason not in STOP_EXITS:
+    """Re-arm a PDH/PDL stock after its option is stopped out, so a fresh break buys again."""
+    if (not settings.PDH_REENTER_AFTER_SL or pos.get("strategy") not in ("PDH_BREAKOUT", "PDL_BREAKDOWN")
+            or reason not in STOP_EXITS):
         return
     sym = _underlying_of(pos)
     today = datetime.now(IST).date()

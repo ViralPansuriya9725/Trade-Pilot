@@ -237,3 +237,48 @@ def test_restart_rebuilds_rearmed_state(monkeypatch, tmp_path):
     assert not d.fired_today("XYZ", day) and d.entries_today("XYZ", day) == 1    # stopped out: may buy again
     assert d.fired_today("QQQ", day)                                             # hit target: done for today
     assert not PDHBreakoutDetector(state_path=tmp_path / "s.json").fired_today("XYZ", day)   # persisted
+
+
+def _setup_pdl(monkeypatch, sym):
+    _setup(monkeypatch, sym)
+    monkeypatch.setattr(settings, "OPTION_STRIKES_PE", None)
+    monkeypatch.setattr(settings, "PDL_MIN_RVOL", 2.0)
+    monkeypatch.setattr(settings, "PDL_REQUIRE_NIFTY_DOWN", False)
+    monkeypatch.setattr(settings, "PDH_TARGET_PCT", 20.0)
+
+
+def test_pdl_breakdown_buys_put_with_premium_stop_even_when_nifty_up(monkeypatch):
+    _setup_pdl(monkeypatch, "PDL1")
+    _now_mid_session(monkeypatch)
+    asyncio.run(m._enter_breakout_option(FakeProvider(nifty_ltp=24100.0), "PDL1", "PDL_BREAKDOWN", 979.0))
+    pos = _opened("PDL1")
+    assert len(pos) == 1
+    p = pos[0]
+    assert p["strategy"] == "PDL_BREAKDOWN" and p["side"] == "LONG" and not p.get("spot_stop")
+    assert abs(p["stop_loss"] - 18.0) < 0.01 and abs(p["target_1"] - 24.0) < 0.01   # -10% / +20% on 20
+
+
+def test_pdl_filters_block_low_volume_and_nifty_when_enabled(monkeypatch):
+    _now_mid_session(monkeypatch)
+    _setup_pdl(monkeypatch, "PDL2")
+    asyncio.run(m._enter_breakout_option(FakeProvider(today_vol=1900), "PDL2", "PDL_BREAKDOWN", 979.0))
+    assert _opened("PDL2") == []
+    _setup_pdl(monkeypatch, "PDL3")
+    monkeypatch.setattr(settings, "PDL_REQUIRE_NIFTY_DOWN", True)
+    asyncio.run(m._enter_breakout_option(FakeProvider(nifty_ltp=24100.0), "PDL3", "PDL_BREAKDOWN", 979.0))
+    assert _opened("PDL3") == []
+    reasons = " | ".join(x["reason"] for x in todays_skips())
+    assert "PDL: volume 1.90x" in reasons and "PDL: NIFTY" in reasons
+
+
+def test_pdl_rearms_after_stop_loss(monkeypatch):
+    _setup_pdl(monkeypatch, "PDL4")
+    monkeypatch.setattr(settings, "PDH_REENTER_AFTER_SL", True)
+    _now_mid_session(monkeypatch)
+    today = datetime.now(IST).date()
+    m.pdh_detector.mark_fired("PDL4", today)
+    asyncio.run(m._enter_breakout_option(FakeProvider(), "PDL4", "PDL_BREAKDOWN", 979.0))
+    p = _opened("PDL4")[0]
+    m.paper_engine.update_price_tick(p["symbol"], 17.0, 17.0, 17.0)
+    assert m.paper_engine.closed_trades[-1]["exit_reason"] == "STOP_LOSS"
+    assert not m.pdh_detector.fired_today("PDL4", today)          # re-armed for a fresh break

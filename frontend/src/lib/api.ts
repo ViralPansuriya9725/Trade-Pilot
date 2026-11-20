@@ -129,6 +129,9 @@ export interface PdhFilters {
   trail_start_pct: number;
   reenter_after_sl: boolean;
   max_entries_per_day: number;
+  pdl_enabled: boolean;
+  pdl_min_rvol: number;
+  pdl_require_nifty_down: boolean;
   skipped_today: { time: string; symbol: string; reason: string }[];
 }
 

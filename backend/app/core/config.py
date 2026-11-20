@@ -89,7 +89,7 @@ class Settings(BaseSettings):
     # Previous-Day-High breakout: buys calls (and puts on a previous-day-low break if enabled)
     PDH_BREAKOUT_ENABLED: bool = True
     PDH_UNIVERSE: str = "FNO"               # "FNO" = scan every F&O stock; "WATCHLIST" = dashboard list only
-    PDH_TRADE_PDL_BREAKDOWN: bool = False
+    PDH_TRADE_PDL_BREAKDOWN: bool = True    # also buy ATM puts when a stock breaks below its previous-day low
     PDH_BUY_STOCK: bool = False             # shares too (ignored while OPTIONS_ONLY=true)
     PDH_STOCK_SL_PCT: float = 0.5
     # Entry filters + exit for PDH option buys (from the Nov 2026 no-look-ahead backtest)
@@ -101,6 +101,9 @@ class Settings(BaseSettings):
     PDH_TARGET_PCT: float = 20.0            # book the whole option at +this % (PDH trades only)
     PDH_REENTER_AFTER_SL: bool = True       # after a stop-loss exit, buy again on a fresh break of the PDH
     PDH_MAX_ENTRIES_PER_DAY: int = 3        # most buys of one stock per day (first + re-entries)
+    # PDL breakdown put buys (Nov 2026 backtest: NIFTY filter hurt puts, 2x volume was steadiest)
+    PDL_MIN_RVOL: float = 2.0               # volume filter for PDL puts (0 = off)
+    PDL_REQUIRE_NIFTY_DOWN: bool = False    # only buy puts while NIFTY is below its day open
 
     # SwiftTrend Parameters
     SWIFTTREND_PERIOD: int = 100

@@ -1928,7 +1928,7 @@ export default function TradePilotDashboard() {
             {/* PDH entry filters + breakouts skipped today */}
             <div className="bg-surface border border-surfaceBorder rounded-lg p-4">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-surfaceBorder mb-3">
-                <h3 className="font-bold text-sm text-white">Breakout Filters</h3>
+                <h3 className="font-bold text-sm text-white">Breakout Filters <span className="text-mutedText font-normal">· PDH calls{pdhFilters?.pdl_enabled ? " + PDL puts" : ""}</span></h3>
                 {pdhFilters && (
                   <div className="flex flex-wrap gap-1.5 text-[11px] font-mono">
                     {pdhFilters.min_rvol > 0 && <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">Volume ≥ {pdhFilters.min_rvol}× normal</span>}
@@ -1948,6 +1948,11 @@ export default function TradePilotDashboard() {
                       </span>
                     )}
                     <span className="px-2 py-0.5 rounded bg-bullish/10 text-bullish border border-bullish/30">Target +{pdhFilters.target_pct}%</span>
+                    {pdhFilters.pdl_enabled && (
+                      <span className="px-2 py-0.5 rounded bg-bearish/10 text-bearish border border-bearish/30">
+                        PDL puts: volume ≥ {pdhFilters.pdl_min_rvol}×{pdhFilters.pdl_require_nifty_down ? ", NIFTY below open" : ", any NIFTY"}
+                      </span>
+                    )}
                   </div>
                 )}
               </div>

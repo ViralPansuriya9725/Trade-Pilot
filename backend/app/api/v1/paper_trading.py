@@ -251,6 +251,9 @@ async def get_pdh_filters():
         "trail_start_pct": settings.OPTION_TRAIL_START_PCT,
         "reenter_after_sl": settings.PDH_REENTER_AFTER_SL,
         "max_entries_per_day": settings.PDH_MAX_ENTRIES_PER_DAY,
+        "pdl_enabled": settings.PDH_TRADE_PDL_BREAKDOWN,
+        "pdl_min_rvol": settings.PDL_MIN_RVOL,
+        "pdl_require_nifty_down": settings.PDL_REQUIRE_NIFTY_DOWN,
         "skipped_today": todays_skips(),
     }
 
