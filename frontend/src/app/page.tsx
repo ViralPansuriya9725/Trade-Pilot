@@ -1955,8 +1955,14 @@ export default function TradePilotDashboard() {
               </div>
               {(() => {
                 const skips = pdhFilters?.skipped_today || [];
-                const putSkips = skips.filter((x) => x.reason.startsWith("PDL"));
-                const callSkips = skips.filter((x) => !x.reason.startsWith("PDL"));
+                // Highest volume first; skips without a volume figure (NIFTY, premium) go last
+                const vol = (r: string) => {
+                  const m = r.match(/volume ([\d.]+)x/);
+                  return m ? parseFloat(m[1]) : -1;
+                };
+                const byVolume = (a: (typeof skips)[number], b: (typeof skips)[number]) => vol(b.reason) - vol(a.reason);
+                const putSkips = skips.filter((x) => x.reason.startsWith("PDL")).sort(byVolume);
+                const callSkips = skips.filter((x) => !x.reason.startsWith("PDL")).sort(byVolume);
                 const chip = "px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder";
                 const section = (
                   title: string,
@@ -1972,7 +1978,7 @@ export default function TradePilotDashboard() {
                         ? chips.filter(Boolean).map((c) => <span key={c as string} className={chip}>{c}</span>)
                         : <span className={chip}>Off</span>}
                     </div>
-                    <div className="text-xs text-mutedText font-mono mb-1">Skipped today: {rows.length}</div>
+                    <div className="text-xs text-mutedText font-mono mb-1">Skipped today: {rows.length} · highest volume first</div>
                     <div className="max-h-40 overflow-y-auto">
                       <table className="w-full text-left text-xs font-mono">
                         <tbody className="divide-y divide-surfaceBorder">
@@ -2038,7 +2044,7 @@ export default function TradePilotDashboard() {
                   ["PUTS · stock down on the day", "text-bearish", highVolume?.puts ?? []],
                 ] as const).map(([title, tone, rows]) => (
                   <div key={title} className="min-w-0">
-                    <div className={`text-xs font-bold mb-2 ${tone}`}>{title} ({rows.length})</div>
+                    <div className={`text-xs font-bold mb-2 ${tone}`}>{title} ({rows.length}) <span className="text-mutedText font-normal">· highest volume first</span></div>
                     <div className="max-h-64 overflow-y-auto">
                       <table className="w-full text-left text-xs font-mono">
                         <thead className="text-mutedText">
