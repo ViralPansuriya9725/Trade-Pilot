@@ -66,3 +66,17 @@ def test_baselines_are_saved_and_reloaded(tmp_path):
     vl._write_cache(day)
     again = VolumeLeaders(cache_path=path)
     assert again.has_baseline("AXISBANK", day)
+
+
+def test_time_is_when_the_stock_first_turned_high_volume(tmp_path):
+    day = date(2026, 11, 20)
+    curve = [100.0 * (i + 1) for i in range(75)]
+    vl = VolumeLeaders(cache_path=tmp_path / "vb.json")
+    vl.set_baseline("AXISBANK", day, curve)
+    vl.update_quotes({"AXISBANK": SimpleNamespace(ltp=100, change_pct=1.0, volume=600, is_demo=False)})
+    first = vl.leaders(IST.localize(datetime(2026, 11, 20, 9, 25)), 1.5, 20)
+    later = vl.leaders(IST.localize(datetime(2026, 11, 20, 9, 26)), 1.5, 20)
+    assert first["calls"][0]["since"] == "09:25:00"
+    assert later["calls"][0]["since"] == "09:25:00"
+    reloaded = VolumeLeaders(cache_path=tmp_path / "vb.json")
+    assert reloaded._first_seen["AXISBANK"] == (day, "09:25:00")

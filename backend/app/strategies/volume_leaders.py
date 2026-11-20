@@ -73,6 +73,7 @@ class VolumeLeaders:
         self._quotes: Dict[str, object] = {}
         self._loader: Optional[asyncio.Task] = None
         self._loader_started = 0.0
+        self._first_seen: Dict[str, tuple] = {}  # symbol -> (day, "HH:MM:SS" it first turned high-volume)
         self.cache_path = cache_path
         self._read_cache()
 
@@ -85,6 +86,8 @@ class VolumeLeaders:
             day = date.fromisoformat(data["day"])
             for sym, curve in data["curves"].items():
                 self._curves[sym] = (day, curve)
+            for sym, t in data.get("first_seen", {}).items():
+                self._first_seen[sym] = (day, t)
         except Exception:
             logger.warning("Could not read %s; high-volume baselines will be reloaded", self.cache_path)
 
@@ -93,8 +96,9 @@ class VolumeLeaders:
             return
         try:
             curves = {s: c for s, (d, c) in self._curves.items() if d == day and c}
+            first_seen = {s: t for s, (d, t) in self._first_seen.items() if d == day}
             self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-            self.cache_path.write_text(json.dumps({"day": day.isoformat(), "curves": curves}))
+            self.cache_path.write_text(json.dumps({"day": day.isoformat(), "curves": curves, "first_seen": first_seen}))
         except OSError:
             logger.warning("Could not save %s", self.cache_path)
 
@@ -147,6 +151,7 @@ class VolumeLeaders:
         day = now.date()
         calls, puts = [], []
         loaded = 0
+        new_entries = False
         for sym, (d, curve) in self._curves.items():
             if d != day or not curve:
                 continue
@@ -160,6 +165,10 @@ class VolumeLeaders:
             rvol = q.volume / exp
             if rvol < min_rvol:
                 continue
+            seen = self._first_seen.get(sym)
+            if not seen or seen[0] != day:
+                seen = self._first_seen[sym] = (day, now.strftime("%H:%M:%S"))
+                new_entries = True
             lv = levels(sym)
             pdh = getattr(lv, "prev_high", None)
             pdl = getattr(lv, "prev_low", None)
@@ -170,11 +179,13 @@ class VolumeLeaders:
             else:
                 level = "Inside range"
             row = {
-                "symbol": sym, "ltp": round(q.ltp, 2), "change_pct": round(q.change_pct or 0.0, 2),
+                "symbol": sym, "since": seen[1], "ltp": round(q.ltp, 2), "change_pct": round(q.change_pct or 0.0, 2),
                 "rvol": round(rvol, 2), "volume": int(q.volume),
                 "pdh": pdh, "pdl": pdl, "level": level,
             }
             (calls if (q.change_pct or 0.0) >= 0 else puts).append(row)
+        if new_entries:
+            self._write_cache(day)   # keep the times across a restart
         calls.sort(key=lambda r: r["rvol"], reverse=True)
         puts.sort(key=lambda r: r["rvol"], reverse=True)
         return {

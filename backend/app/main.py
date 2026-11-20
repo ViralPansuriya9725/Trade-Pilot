@@ -362,6 +362,8 @@ async def live_broadcast_worker():
                 extra = [s for s in scan_syms if s not in quotes]
                 scan_quotes = {**quotes, **(await provider.get_quotes(extra) if extra else {})}
                 volume_leaders.update_quotes(scan_quotes)
+                # Checked every loop (not only when the dashboard asks) so each stock's time is when it first qualified
+                volume_leaders.leaders(now_ist, settings.HIGH_VOLUME_MIN_RVOL, 0)
                 if scan_syms and (_pdh_loader is None or _pdh_loader.done()):
                     # Display-only list loads after the trading levels, never at the same time (Upstox rate limits)
                     volume_leaders.ensure_baselines(provider, scan_syms, now_ist.date())

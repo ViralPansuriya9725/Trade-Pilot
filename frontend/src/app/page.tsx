@@ -2049,6 +2049,7 @@ export default function TradePilotDashboard() {
                       <table className="w-full text-left text-xs font-mono">
                         <thead className="text-mutedText">
                           <tr>
+                            <th className="py-1 px-2" title="When the stock first turned high-volume today">Time</th>
                             <th className="py-1 px-2">Stock</th>
                             <th className="py-1 px-2 text-right">Price</th>
                             <th className="py-1 px-2 text-right">Change</th>
@@ -2059,6 +2060,7 @@ export default function TradePilotDashboard() {
                         <tbody className="divide-y divide-surfaceBorder">
                           {rows.map((r) => (
                             <tr key={r.symbol}>
+                              <td className="py-1.5 px-2 text-mutedText tabular-nums">{r.since}</td>
                               <td className="py-1.5 px-2 font-bold text-white">{r.symbol}</td>
                               <td className="py-1.5 px-2 text-right tabular-nums">{r.ltp.toFixed(2)}</td>
                               <td className={`py-1.5 px-2 text-right tabular-nums ${r.change_pct >= 0 ? "text-bullish" : "text-bearish"}`}>
@@ -2074,7 +2076,7 @@ export default function TradePilotDashboard() {
                           ))}
                           {rows.length === 0 && (
                             <tr>
-                              <td colSpan={5} className="py-3 px-2 text-mutedText">No stock above the volume threshold right now.</td>
+                              <td colSpan={6} className="py-3 px-2 text-mutedText">No stock above the volume threshold right now.</td>
                             </tr>
                           )}
                         </tbody>

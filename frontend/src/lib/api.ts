@@ -143,6 +143,7 @@ export async function fetchPdhFilters(): Promise<PdhFilters> {
 
 export interface HighVolumeRow {
   symbol: string;
+  since: string; // IST time it first turned high-volume today
   ltp: number;
   change_pct: number;
   rvol: number;
