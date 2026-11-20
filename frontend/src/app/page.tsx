@@ -1925,58 +1925,97 @@ export default function TradePilotDashboard() {
 
             {sizingPanel}
 
-            {/* PDH entry filters + breakouts skipped today */}
+            {/* Breakout filters + breakouts skipped today, split into calls (PDH) and puts (PDL) */}
             <div className="bg-surface border border-surfaceBorder rounded-lg p-4">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-surfaceBorder mb-3">
-                <h3 className="font-bold text-sm text-white">Breakout Filters <span className="text-mutedText font-normal">· PDH calls{pdhFilters?.pdl_enabled ? " + PDL puts" : ""}</span></h3>
+                <h3 className="font-bold text-sm text-white">Breakout Filters</h3>
                 {pdhFilters && (
                   <div className="flex flex-wrap gap-1.5 text-[11px] font-mono">
-                    {pdhFilters.min_rvol > 0 && <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">Volume ≥ {pdhFilters.min_rvol}× normal</span>}
-                    {pdhFilters.min_premium > 0 && <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">Premium ≥ ₹{pdhFilters.min_premium}</span>}
-                    {pdhFilters.require_nifty_up && <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">NIFTY above open</span>}
+                    <span className="text-mutedText self-center">Exits (both):</span>
                     <span className="px-2 py-0.5 rounded bg-bearish/10 text-bearish border border-bearish/30">
                       {pdhFilters.stop_mode === "SPOT" ? `Stop: stock < PDH −${pdhFilters.spot_stop_pct}%` : `Stop loss −${pdhFilters.sl_pct}%`}
                     </span>
-                    {pdhFilters.reenter_after_sl && (
-                      <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">
-                        Re-buy after SL on a fresh break (max {pdhFilters.max_entries_per_day}/stock/day)
-                      </span>
-                    )}
                     {pdhFilters.trail_pct > 0 && (
                       <span className="px-2 py-0.5 rounded bg-warning/10 text-warning border border-warning/30">
                         Trailing {pdhFilters.trail_pct}% after +{pdhFilters.trail_start_pct}%
                       </span>
                     )}
                     <span className="px-2 py-0.5 rounded bg-bullish/10 text-bullish border border-bullish/30">Target +{pdhFilters.target_pct}%</span>
-                    {pdhFilters.pdl_enabled && (
-                      <span className="px-2 py-0.5 rounded bg-bearish/10 text-bearish border border-bearish/30">
-                        PDL puts: volume ≥ {pdhFilters.pdl_min_rvol}×{pdhFilters.pdl_require_nifty_down ? ", NIFTY below open" : ", any NIFTY"}
+                    {pdhFilters.reenter_after_sl && (
+                      <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">
+                        Re-buy after SL (max {pdhFilters.max_entries_per_day}/stock/day)
                       </span>
                     )}
                   </div>
                 )}
               </div>
-              <div className="text-xs text-mutedText font-mono mb-2">
-                Breakouts skipped today: {pdhFilters?.skipped_today.length ?? 0}
-              </div>
-              <div className="max-h-40 overflow-y-auto">
-                <table className="w-full text-left text-xs font-mono">
-                  <tbody className="divide-y divide-surfaceBorder">
-                    {(pdhFilters?.skipped_today || []).slice(0, 50).map((x, i) => (
-                      <tr key={i}>
-                        <td className="py-1.5 px-2 text-mutedText w-20">{x.time}</td>
-                        <td className="py-1.5 px-2 font-bold text-white w-32">{x.symbol}</td>
-                        <td className="py-1.5 px-2 text-warning">{x.reason}</td>
-                      </tr>
-                    ))}
-                    {(pdhFilters?.skipped_today || []).length === 0 && (
-                      <tr>
-                        <td className="py-3 px-2 text-mutedText">None yet. Breakouts that fail a filter are listed here with the reason.</td>
-                      </tr>
+              {(() => {
+                const skips = pdhFilters?.skipped_today || [];
+                const putSkips = skips.filter((x) => x.reason.startsWith("PDL"));
+                const callSkips = skips.filter((x) => !x.reason.startsWith("PDL"));
+                const chip = "px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder";
+                const section = (
+                  title: string,
+                  tone: string,
+                  enabled: boolean,
+                  chips: (string | false)[],
+                  rows: typeof skips,
+                ) => (
+                  <div className="min-w-0">
+                    <div className={`text-xs font-bold mb-2 ${tone}`}>{title}</div>
+                    <div className="flex flex-wrap gap-1.5 text-[11px] font-mono mb-2">
+                      {enabled
+                        ? chips.filter(Boolean).map((c) => <span key={c as string} className={chip}>{c}</span>)
+                        : <span className={chip}>Off</span>}
+                    </div>
+                    <div className="text-xs text-mutedText font-mono mb-1">Skipped today: {rows.length}</div>
+                    <div className="max-h-40 overflow-y-auto">
+                      <table className="w-full text-left text-xs font-mono">
+                        <tbody className="divide-y divide-surfaceBorder">
+                          {rows.slice(0, 50).map((x, i) => (
+                            <tr key={i}>
+                              <td className="py-1.5 px-2 text-mutedText w-20">{x.time}</td>
+                              <td className="py-1.5 px-2 font-bold text-white w-32">{x.symbol}</td>
+                              <td className="py-1.5 px-2 text-warning">{x.reason.replace(/^PDL:\s*/, "")}</td>
+                            </tr>
+                          ))}
+                          {rows.length === 0 && (
+                            <tr>
+                              <td className="py-3 px-2 text-mutedText">None yet. Breakouts that fail a filter are listed here with the reason.</td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                );
+                return (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {section(
+                      "CALLS · break above previous-day high (PDH)",
+                      "text-bullish",
+                      true,
+                      [
+                        !!pdhFilters && pdhFilters.min_rvol > 0 && `Volume ≥ ${pdhFilters.min_rvol}× normal`,
+                        !!pdhFilters && pdhFilters.min_premium > 0 && `Premium ≥ ₹${pdhFilters.min_premium}`,
+                        !!pdhFilters?.require_nifty_up && "NIFTY above open",
+                      ],
+                      callSkips,
                     )}
-                  </tbody>
-                </table>
-              </div>
+                    {section(
+                      "PUTS · break below previous-day low (PDL)",
+                      "text-bearish",
+                      !!pdhFilters?.pdl_enabled,
+                      [
+                        !!pdhFilters && pdhFilters.pdl_min_rvol > 0 && `Volume ≥ ${pdhFilters.pdl_min_rvol}× normal`,
+                        !!pdhFilters && pdhFilters.min_premium > 0 && `Premium ≥ ₹${pdhFilters.min_premium}`,
+                        pdhFilters?.pdl_require_nifty_down ? "NIFTY below open" : "Any NIFTY direction",
+                      ],
+                      putSkips,
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Open Positions Table */}
