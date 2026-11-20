@@ -150,7 +150,7 @@ export interface HighVolumeRow {
   volume: number;
   pdh: number | null;
   pdl: number | null;
-  level: "Above PDH" | "Below PDL" | "Inside range";
+  level: "Above PDH" | "Below PDL" | "Inside range" | "Levels loading";
   // When it first broke the level today; exact = seen live, otherwise the 5-min bar it happened in
   breakout: { time: string; exact: boolean } | null;
 }

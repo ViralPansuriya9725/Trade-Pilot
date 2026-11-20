@@ -104,3 +104,12 @@ def test_breakout_time_live_beats_candle_estimate_and_shows_on_the_row(tmp_path)
     vl.record_cross("AXISBANK", "PDH", IST.localize(datetime(2026, 11, 20, 9, 50)))      # later: ignored
     assert vl.leaders(now, 1.5, 20, levels=lv)["calls"][0]["breakout"] == {"time": "09:22:07", "exact": True}
     assert vl.missing_cross == []
+
+
+def test_missing_levels_say_loading_not_inside_range():
+    day = date(2026, 11, 20)
+    vl = VolumeLeaders()
+    vl.set_baseline("HDFCBANK", day, [100.0 * (i + 1) for i in range(75)])
+    vl.update_quotes({"HDFCBANK": SimpleNamespace(ltp=849, change_pct=3.0, volume=600, is_demo=False)})
+    row = vl.leaders(IST.localize(datetime(2026, 11, 20, 9, 25)), 1.5, 20)["calls"][0]
+    assert row["level"] == "Levels loading"

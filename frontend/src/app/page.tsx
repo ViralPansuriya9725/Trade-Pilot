@@ -2070,7 +2070,7 @@ export default function TradePilotDashboard() {
                               <td className="py-1.5 px-2">
                                 <span className={`px-1.5 rounded text-[10px] ${
                                   r.level === "Above PDH" ? "bg-bullish/10 text-bullish" : r.level === "Below PDL" ? "bg-bearish/10 text-bearish" : "text-mutedText"
-                                }`}>{r.level}</span>
+                                }`}>{r.level === "Levels loading" ? "Levels loading…" : r.level}</span>
                                 {r.breakout && (
                                   <span
                                     className="ml-1.5 text-white tabular-nums"

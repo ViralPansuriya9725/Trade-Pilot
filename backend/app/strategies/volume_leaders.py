@@ -244,6 +244,8 @@ class VolumeLeaders:
                 breakout = self.cross_time(sym, "PDL", day)
                 if not breakout:
                     self.missing_cross.append((sym, "PDL", pdl))
+            elif pdh is None or pdl is None:
+                level = "Levels loading"   # previous-day levels not loaded yet (e.g. just after a restart)
             else:
                 level = "Inside range"
             row = {
