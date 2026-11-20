@@ -14,6 +14,8 @@ def _no_real_account_files(monkeypatch):
     monkeypatch.setattr(pdh_filters, "SKIPS_PATH", None)
     from app.strategies.volume_leaders import volume_leaders
     monkeypatch.setattr(volume_leaders, "cache_path", None)
+    from app.strategies.hv_orb import hv_orb
+    monkeypatch.setattr(hv_orb, "state_path", None)
     from app.paper_trading.sizing import sizing
     monkeypatch.setattr(sizing, "path", None)
     monkeypatch.setattr(sizing, "mode", "AMOUNT")

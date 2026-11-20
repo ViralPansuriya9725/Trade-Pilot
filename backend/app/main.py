@@ -76,6 +76,7 @@ from app.paper_trading.trade_history import DEFAULT_HISTORY_FILE
 from app.paper_trading.sizing import sizing as trade_sizing
 from app.strategies.pdh_filters import record_skip as _record_skip, relative_volume, load_skips
 from app.strategies.volume_leaders import volume_leaders
+from app.strategies.hv_orb import hv_orb, opening_range, RANGE_END
 
 pdh_detector = PDHBreakoutDetector(
     entry_start=_hhmm(settings.ENTRY_START),
@@ -114,6 +115,66 @@ async def _process_pending_breakouts(provider, now_ist: datetime, quotes: dict) 
             continue
         logger.info("%s %s: opening breakout re-checked at %s", event, sym, now_ist.strftime("%H:%M:%S"))
         await _enter_breakout_option(provider, sym, event, q.ltp)
+
+
+_hv_range_loader = None           # background task loading 09:15-09:30 ranges from candles (after a restart)
+_hv_range_snapshot_day = None
+
+
+def _hv_record_ranges_from_quotes(now_ist: datetime, quotes: dict) -> None:
+    """Right after 09:30 each quote's day high/low IS the opening range: record it for every stock."""
+    global _hv_range_snapshot_day
+    if _hv_range_snapshot_day == now_ist.date() or not (RANGE_END <= now_ist.time() < dt_time(9, 31)):
+        return
+    for sym, q in quotes.items():
+        if q is not None and not q.is_demo and q.high and q.low and not hv_orb.range_for(sym, now_ist.date()):
+            hv_orb.set_range(sym, now_ist.date(), q.high, q.low)
+    _hv_range_snapshot_day = now_ist.date()
+
+
+async def _hv_load_ranges(provider, symbols: List[str], day) -> None:
+    for sym in symbols:
+        if getattr(getattr(provider, "historical", None), "rate_limited", False):
+            return
+        try:
+            rng = opening_range(await provider.get_historical_candles(sym, timeframe="5m", limit=75), day)
+            if rng:
+                hv_orb.set_range(sym, day, *rng)
+        except Exception:
+            logger.exception("HV_ORB opening range load failed for %s", sym)
+        await asyncio.sleep(PDH_LOAD_PAUSE_SECONDS)
+
+
+async def _hv_orb_check(provider, now_ist: datetime, quotes: dict) -> None:
+    """At each 5-min bar close: buy the ATM option of 3x-volume stocks breaking their opening range."""
+    global _hv_range_loader
+    _hv_record_ranges_from_quotes(now_ist, quotes)
+    if hv_orb.due(now_ist) is None:
+        return
+    day = now_ist.date()
+    hot = [s for s in quotes if (rv := volume_leaders.rvol(s, now_ist)) is not None and rv >= settings.HV_ORB_MIN_RVOL]
+    missing = [s for s in hot if not hv_orb.range_for(s, day)]
+    if missing and (_hv_range_loader is None or _hv_range_loader.done()):
+        _hv_range_loader = asyncio.create_task(_hv_load_ranges(provider, missing, day))
+    if not hot:
+        return
+    nq = (await provider.get_quotes(["NIFTY"])).get("NIFTY")
+    nifty_side = 0 if not nq or not nq.open else (1 if nq.ltp > nq.open else -1 if nq.ltp < nq.open else 0)
+    for sym in hot:
+        q = quotes.get(sym)
+        if q is None or q.is_demo or q.freshness == "STALE":
+            continue
+        side = hv_orb.signal(sym, day, q.ltp, q.change_pct or 0.0, volume_leaders.rvol(sym, now_ist), nifty_side,
+                             settings.HV_ORB_MIN_RVOL, settings.HV_ORB_REQUIRE_NIFTY)
+        if not side:
+            continue
+        hi, lo = hv_orb.range_for(sym, day)
+        hv_orb.mark_traded(sym, day)
+        logger.info("HV_ORB %s: %.2f broke opening range %.2f-%.2f on %.1fx volume, NIFTY %s -> buy %s",
+                    sym, q.ltp, lo, hi, volume_leaders.rvol(sym, now_ist) or 0, "up" if nifty_side > 0 else "down", side)
+        await _enter_options(provider, sym, side, "HV_ORB", {"underlying": sym, "range_high": hi, "range_low": lo},
+                             min_premium=settings.HV_ORB_MIN_PREMIUM, target_pct=settings.HV_ORB_TARGET_PCT,
+                             sl_pct=settings.HV_ORB_SL_PCT, trail=False)
 
 
 PDH_LOAD_PAUSE_SECONDS = 0.3      # pause between daily-candle requests (Upstox rate-limits bursts)
@@ -183,7 +244,8 @@ def pos_entry_price(pos_id: str) -> Optional[float]:
 
 async def _enter_options(provider, underlying: str, option_type: str, strategy: str, context: dict,
                          min_premium: float = 0.0, target_pct: Optional[float] = None,
-                         spot_stop: Optional[float] = None) -> int:
+                         spot_stop: Optional[float] = None, sl_pct: Optional[float] = None,
+                         trail: bool = True) -> int:
     """
     Paper-buy the configured strikes (e.g. ATM + OTM1) of `underlying`, nearest expiry.
     The per-trade risk budget is split equally across the strikes. Returns positions opened.
@@ -211,7 +273,7 @@ async def _enter_options(provider, underlying: str, option_type: str, strategy: 
             _record_skip(underlying, f"premium ₹{premium:.2f} < ₹{min_premium:.0f}")
             continue
         # Every buy: stop OPTION_SL_PCT below entry (or the stock-based stop), book the whole position at target
-        sl = 0.0 if spot_stop else round(premium * (1 - settings.OPTION_SL_PCT / 100.0), 2)
+        sl = 0.0 if spot_stop else round(premium * (1 - (settings.OPTION_SL_PCT if sl_pct is None else sl_pct) / 100.0), 2)
         tp = settings.OPTION_TARGET_PCT if target_pct is None else target_pct
         target = round(premium * (1 + tp / 100.0), 2)
         t1 = t2 = t3 = target
@@ -229,7 +291,7 @@ async def _enter_options(provider, underlying: str, option_type: str, strategy: 
             opened += 1
             extra = {"spot_stop": spot_stop, "underlying": underlying} if spot_stop else {"underlying": underlying}
             extra["entry_no"] = max(1, pdh_detector.entries_today(underlying, now_ist.date())) if strategy in ("PDH_BREAKOUT", "PDL_BREAKDOWN") else 1
-            if settings.OPTION_TRAIL_SL_PCT > 0:
+            if trail and settings.OPTION_TRAIL_SL_PCT > 0:
                 extra.update(trail_pct=settings.OPTION_TRAIL_SL_PCT, trail_start_pct=settings.OPTION_TRAIL_START_PCT,
                              peak_price=pos_entry_price(pos_id))
             paper_engine.set_position_fields(pos_id, expiry=opt.get("expiry"), **extra)
@@ -420,6 +482,8 @@ async def live_broadcast_worker():
                         if settings.PDH_BUY_STOCK and not settings.OPTIONS_ONLY:
                             await _enter_breakout_stock(sym, event, q.ltp)
                 await _process_pending_breakouts(provider, now_ist, scan_quotes)
+                if settings.HV_ORB_ENABLED and settings.ENABLE_AUTO_PAPER_TRADING and paper_engine.risk_manager.is_trading_allowed:
+                    await _hv_orb_check(provider, now_ist, scan_quotes)
             await _manage_option_positions(provider, now_ist)
 
             if loop.time() - last_refresh >= SIGNAL_REFRESH_SECONDS:

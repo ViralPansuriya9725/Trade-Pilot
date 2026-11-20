@@ -153,6 +153,7 @@ export interface HighVolumeRow {
   level: "Above PDH" | "Below PDL" | "Inside range" | "Levels loading";
   // When it first broke the level today; exact = seen live, otherwise the 5-min bar it happened in
   breakout: { time: string; exact: boolean } | null;
+  traded?: boolean; // bought today by the high-volume opening-range-break rule
 }
 
 export interface HighVolume {
@@ -161,6 +162,7 @@ export interface HighVolume {
   stocks_tracked: number;
   calls: HighVolumeRow[];
   puts: HighVolumeRow[];
+  auto_trade?: { enabled: boolean; min_rvol: number; require_nifty: boolean; sl_pct: number; target_pct: number; min_premium: number };
 }
 
 export async function fetchHighVolume(): Promise<HighVolume> {

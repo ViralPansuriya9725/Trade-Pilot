@@ -109,6 +109,14 @@ class Settings(BaseSettings):
     HIGH_VOLUME_MIN_RVOL: float = 1.5       # list stocks trading at least this x their normal volume for the time of day
     HIGH_VOLUME_LIST_SIZE: int = 20         # most stocks shown on each side (calls / puts)
 
+    # High-volume opening-range break: auto option buys (Nov 2026 backtest: +Rs 19.6L/yr, PF 1.20)
+    HV_ORB_ENABLED: bool = True             # buy ATM call/put when a 3x-volume stock breaks its 09:15-09:30 range
+    HV_ORB_MIN_RVOL: float = 3.0            # volume so far today >= this x normal for the time of day
+    HV_ORB_REQUIRE_NIFTY: bool = True       # calls only while NIFTY is above its open, puts only while below
+    HV_ORB_MIN_PREMIUM: float = 10.0
+    HV_ORB_SL_PCT: float = 20.0             # stop loss on the option premium
+    HV_ORB_TARGET_PCT: float = 40.0         # target on the option premium (no trailing for this strategy)
+
     # SwiftTrend Parameters
     SWIFTTREND_PERIOD: int = 100
     SWIFTTREND_BAND_MULTIPLIER: float = 2.5

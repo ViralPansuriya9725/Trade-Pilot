@@ -162,6 +162,16 @@ class VolumeLeaders:
                 logger.exception("Breakout time lookup failed for %s", sym)
             await asyncio.sleep(LOAD_PAUSE_SECONDS)
 
+    def rvol(self, symbol: str, now: datetime) -> Optional[float]:
+        """Today's volume so far / normal volume by this time of day, or None if unknown."""
+        now = now.astimezone(IST) if now.tzinfo else IST.localize(now)
+        entry = self._curves.get(symbol)
+        q = self._quotes.get(symbol)
+        if not entry or entry[0] != now.date() or not entry[1] or q is None or not getattr(q, "volume", 0):
+            return None
+        exp = expected_volume(entry[1], now)
+        return q.volume / exp if exp else None
+
     def update_quotes(self, quotes: Dict[str, object]) -> None:
         self._quotes.update(quotes)
 

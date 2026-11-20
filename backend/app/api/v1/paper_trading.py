@@ -265,8 +265,18 @@ async def get_high_volume():
     import pytz
     from app.strategies.volume_leaders import volume_leaders
     from app.main import pdh_detector
-    return volume_leaders.leaders(datetime.now(pytz.timezone("Asia/Kolkata")), settings.HIGH_VOLUME_MIN_RVOL,
-                                  settings.HIGH_VOLUME_LIST_SIZE, levels=pdh_detector.levels)
+    from app.strategies.hv_orb import hv_orb
+    now = datetime.now(pytz.timezone("Asia/Kolkata"))
+    out = volume_leaders.leaders(now, settings.HIGH_VOLUME_MIN_RVOL, settings.HIGH_VOLUME_LIST_SIZE,
+                                 levels=pdh_detector.levels)
+    for row in out["calls"] + out["puts"]:
+        row["traded"] = hv_orb.traded_today(row["symbol"], now.date())
+    out["auto_trade"] = {
+        "enabled": settings.HV_ORB_ENABLED, "min_rvol": settings.HV_ORB_MIN_RVOL,
+        "require_nifty": settings.HV_ORB_REQUIRE_NIFTY, "sl_pct": settings.HV_ORB_SL_PCT,
+        "target_pct": settings.HV_ORB_TARGET_PCT, "min_premium": settings.HV_ORB_MIN_PREMIUM,
+    }
+    return out
 
 
 class SizingUpdate(BaseModel):

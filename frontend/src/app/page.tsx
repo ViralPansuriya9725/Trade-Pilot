@@ -2038,6 +2038,21 @@ export default function TradePilotDashboard() {
                   {highVolume ? `${highVolume.stocks_tracked} F&O stocks tracked · updated ${highVolume.updated}` : "Loading…"}
                 </span>
               </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono mb-3">
+                <span className="text-mutedText">Auto-trade:</span>
+                {highVolume?.auto_trade?.enabled ? (
+                  <>
+                    <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">Volume ≥ {highVolume.auto_trade.min_rvol}×</span>
+                    <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">Breaks 09:15–09:30 high (call) / low (put)</span>
+                    {highVolume.auto_trade.require_nifty && <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">NIFTY same way</span>}
+                    <span className="px-2 py-0.5 rounded bg-bearish/10 text-bearish border border-bearish/30">Stop loss −{highVolume.auto_trade.sl_pct}%</span>
+                    <span className="px-2 py-0.5 rounded bg-bullish/10 text-bullish border border-bullish/30">Target +{highVolume.auto_trade.target_pct}%</span>
+                    <span className="text-mutedText">· 1 trade per stock per day</span>
+                  </>
+                ) : (
+                  <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">Off</span>
+                )}
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {([
                   ["CALLS · stock up on the day", "text-bullish", highVolume?.calls ?? []],
@@ -2061,7 +2076,12 @@ export default function TradePilotDashboard() {
                           {rows.map((r) => (
                             <tr key={r.symbol}>
                               <td className="py-1.5 px-2 text-mutedText tabular-nums">{r.since}</td>
-                              <td className="py-1.5 px-2 font-bold text-white">{r.symbol}</td>
+                              <td className="py-1.5 px-2 font-bold text-white whitespace-nowrap">
+                                {r.symbol}
+                                {r.traded && (
+                                  <span className="ml-1.5 px-1 rounded text-[9px] font-bold bg-bullish/15 text-bullish" title="Bought today: 3x volume + opening-range break">BOUGHT</span>
+                                )}
+                              </td>
                               <td className="py-1.5 px-2 text-right tabular-nums">{r.ltp.toFixed(2)}</td>
                               <td className={`py-1.5 px-2 text-right tabular-nums ${r.change_pct >= 0 ? "text-bullish" : "text-bearish"}`}>
                                 {r.change_pct >= 0 ? "+" : ""}{r.change_pct.toFixed(2)}%
