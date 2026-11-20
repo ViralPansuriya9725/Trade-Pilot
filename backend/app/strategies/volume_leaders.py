@@ -121,15 +121,22 @@ class VolumeLeaders:
             self._loader = asyncio.create_task(self._load(provider, todo, day))
 
     async def _load(self, provider, symbols: List[str], day: date) -> None:
-        loaded = 0
+        loaded = failures = 0
         for sym in symbols:
             try:
                 candles = await provider.get_historical_candles(sym, timeframe="5m", limit=12 * BARS_PER_DAY)
                 if candles:   # empty = fetch failed (e.g. rate limit): leave it missing so it is retried later
                     self.set_baseline(sym, day, baseline_curve(candles, day))
                     loaded += 1
+                    failures = 0
+                else:
+                    failures += 1
             except Exception:
+                failures += 1
                 logger.exception("High-volume baseline load failed for %s", sym)
+            if failures >= 5:
+                logger.warning("High-volume baselines: 5 fetches in a row failed (Upstox rate limit?); retrying later")
+                break
             await asyncio.sleep(LOAD_PAUSE_SECONDS)
         self._write_cache(day)
         logger.info("High-volume baselines: loaded %d/%d stocks", loaded, len(symbols))

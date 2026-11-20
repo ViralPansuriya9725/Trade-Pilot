@@ -85,10 +85,11 @@ pdh_detector = PDHBreakoutDetector(
 )
 
 
-PDH_LOAD_CONCURRENCY = 4          # parallel daily-candle requests (well inside Upstox rate limits)
+PDH_LOAD_PAUSE_SECONDS = 0.3      # pause between daily-candle requests (Upstox rate-limits bursts)
+PDH_LOAD_MAX_FAILURES = 5         # stop a load after this many failures in a row and retry later
 _pdh_loader = None                # background task loading previous-day levels
 _pdh_loader_started = 0.0         # monotonic time of the last load, so failed loads aren't retried in a tight loop
-PDH_LOAD_RETRY_SECONDS = 60.0
+PDH_LOAD_RETRY_SECONDS = 120.0
 
 
 async def _refresh_pdh_levels(provider, instruments, today) -> None:
@@ -97,19 +98,26 @@ async def _refresh_pdh_levels(provider, instruments, today) -> None:
             if i.segment == "EQUITY" and i.is_fno_eligible and not pdh_detector.has_levels_for(i.symbol, today)]
     if not todo:
         return
-    sem = asyncio.Semaphore(PDH_LOAD_CONCURRENCY)
+    # One stock at a time with a short pause: bursts get this connection rate-limited by
+    # Upstox (HTTP 429), which then blocks every candle request for minutes.
+    failures = 0
+    for inst in todo:
+        try:
+            daily = await provider.get_historical_candles(inst.symbol, timeframe="1d", limit=5)
+            prev = [c for c in daily if c.timestamp.astimezone(IST).date() < today]
+            if prev:
+                pdh_detector.set_levels(inst.symbol, today, prev[-1].high, prev[-1].low)
+                failures = 0
+            else:
+                failures += 1
+        except Exception:
+            failures += 1
+            logger.exception("PDH level load failed for %s", inst.symbol)
+        if failures >= PDH_LOAD_MAX_FAILURES:
+            logger.warning("PDH levels: %d fetches in a row failed (Upstox rate limit?); retrying later", failures)
+            break
+        await asyncio.sleep(PDH_LOAD_PAUSE_SECONDS)
 
-    async def load(inst) -> None:
-        async with sem:
-            try:
-                daily = await provider.get_historical_candles(inst.symbol, timeframe="1d", limit=5)
-                prev = [c for c in daily if c.timestamp.astimezone(IST).date() < today]
-                if prev:
-                    pdh_detector.set_levels(inst.symbol, today, prev[-1].high, prev[-1].low)
-            except Exception:
-                logger.exception("PDH level load failed for %s", inst.symbol)
-
-    await asyncio.gather(*(load(i) for i in todo))
     ready = sum(1 for i in instruments if pdh_detector.has_levels_for(i.symbol, today))
     logger.info("PDH levels ready for %d/%d F&O stocks", ready, len(instruments))
 
@@ -354,7 +362,9 @@ async def live_broadcast_worker():
                 extra = [s for s in scan_syms if s not in quotes]
                 scan_quotes = {**quotes, **(await provider.get_quotes(extra) if extra else {})}
                 volume_leaders.update_quotes(scan_quotes)
-                volume_leaders.ensure_baselines(provider, [i.symbol for i in universe if i.segment == "EQUITY" and i.is_fno_eligible], now_ist.date())
+                if scan_syms and (_pdh_loader is None or _pdh_loader.done()):
+                    # Display-only list loads after the trading levels, never at the same time (Upstox rate limits)
+                    volume_leaders.ensure_baselines(provider, scan_syms, now_ist.date())
                 for sym in scan_syms:
                     q = scan_quotes.get(sym)
                     if q is None:
