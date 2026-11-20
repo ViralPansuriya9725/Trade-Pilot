@@ -44,6 +44,8 @@ import {
   exitGroup,
   setPositionLevels,
   fetchPdhFilters,
+  fetchHighVolume,
+  HighVolume,
   setTradeSizing,
   PdhFilters,
   ExitGroup,
@@ -128,6 +130,7 @@ export default function TradePilotDashboard() {
   const [noTarget, setNoTarget] = useState(false);
   const [editErr, setEditErr] = useState("");
   const [pdhFilters, setPdhFilters] = useState<PdhFilters | null>(null);
+  const [highVolume, setHighVolume] = useState<HighVolume | null>(null);
   const [sizeMode, setSizeMode] = useState<"AMOUNT" | "LOTS">("AMOUNT");
   const [sizeAmount, setSizeAmount] = useState("50000");
   const [sizeLots, setSizeLots] = useState("1");
@@ -250,6 +253,7 @@ export default function TradePilotDashboard() {
         fetchSystemHealth().catch(() => null),
       ]);
       fetchPdhFilters().then(setPdhFilters).catch(() => {});
+      fetchHighVolume().then(setHighVolume).catch(() => {});
 
       if (mStatus) setStatus(mStatus);
       if (mQuotes) setQuotes(mQuotes);
@@ -2016,6 +2020,63 @@ export default function TradePilotDashboard() {
                   </div>
                 );
               })()}
+            </div>
+
+            {/* High-volume F&O stocks right now: calls side (stock up), puts side (stock down). Display only. */}
+            <div className="bg-surface border border-surfaceBorder rounded-lg p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-surfaceBorder mb-3">
+                <h3 className="font-bold text-sm text-white">
+                  High Volume Stocks <span className="text-mutedText font-normal">· volume ≥ {highVolume?.min_rvol ?? 1.5}× normal for the time of day</span>
+                </h3>
+                <span className="text-[11px] text-mutedText font-mono">
+                  {highVolume ? `${highVolume.stocks_tracked} F&O stocks tracked · updated ${highVolume.updated}` : "Loading…"}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {([
+                  ["CALLS · stock up on the day", "text-bullish", highVolume?.calls ?? []],
+                  ["PUTS · stock down on the day", "text-bearish", highVolume?.puts ?? []],
+                ] as const).map(([title, tone, rows]) => (
+                  <div key={title} className="min-w-0">
+                    <div className={`text-xs font-bold mb-2 ${tone}`}>{title} ({rows.length})</div>
+                    <div className="max-h-64 overflow-y-auto">
+                      <table className="w-full text-left text-xs font-mono">
+                        <thead className="text-mutedText">
+                          <tr>
+                            <th className="py-1 px-2">Stock</th>
+                            <th className="py-1 px-2 text-right">Price</th>
+                            <th className="py-1 px-2 text-right">Change</th>
+                            <th className="py-1 px-2 text-right">Volume</th>
+                            <th className="py-1 px-2">Level</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-surfaceBorder">
+                          {rows.map((r) => (
+                            <tr key={r.symbol}>
+                              <td className="py-1.5 px-2 font-bold text-white">{r.symbol}</td>
+                              <td className="py-1.5 px-2 text-right tabular-nums">{r.ltp.toFixed(2)}</td>
+                              <td className={`py-1.5 px-2 text-right tabular-nums ${r.change_pct >= 0 ? "text-bullish" : "text-bearish"}`}>
+                                {r.change_pct >= 0 ? "+" : ""}{r.change_pct.toFixed(2)}%
+                              </td>
+                              <td className="py-1.5 px-2 text-right tabular-nums text-warning font-bold">{r.rvol.toFixed(2)}×</td>
+                              <td className="py-1.5 px-2">
+                                <span className={`px-1.5 rounded text-[10px] ${
+                                  r.level === "Above PDH" ? "bg-bullish/10 text-bullish" : r.level === "Below PDL" ? "bg-bearish/10 text-bearish" : "text-mutedText"
+                                }`}>{r.level}</span>
+                              </td>
+                            </tr>
+                          ))}
+                          {rows.length === 0 && (
+                            <tr>
+                              <td colSpan={5} className="py-3 px-2 text-mutedText">No stock above the volume threshold right now.</td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
 
             {/* Open Positions Table */}

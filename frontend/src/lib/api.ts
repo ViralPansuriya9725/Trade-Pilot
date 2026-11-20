@@ -141,6 +141,31 @@ export async function fetchPdhFilters(): Promise<PdhFilters> {
   return res.json();
 }
 
+export interface HighVolumeRow {
+  symbol: string;
+  ltp: number;
+  change_pct: number;
+  rvol: number;
+  volume: number;
+  pdh: number | null;
+  pdl: number | null;
+  level: "Above PDH" | "Below PDL" | "Inside range";
+}
+
+export interface HighVolume {
+  min_rvol: number;
+  updated: string;
+  stocks_tracked: number;
+  calls: HighVolumeRow[];
+  puts: HighVolumeRow[];
+}
+
+export async function fetchHighVolume(): Promise<HighVolume> {
+  const res = await fetch(`${API_BASE}/paper/high-volume`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch high-volume list");
+  return res.json();
+}
+
 export interface TradeSizing {
   mode: "AMOUNT" | "LOTS";
   amount: number;

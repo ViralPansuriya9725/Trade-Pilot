@@ -75,6 +75,7 @@ def entry_window_open(now_ist: datetime) -> bool:
 from app.paper_trading.trade_history import DEFAULT_HISTORY_FILE
 from app.paper_trading.sizing import sizing as trade_sizing
 from app.strategies.pdh_filters import record_skip as _record_skip, relative_volume
+from app.strategies.volume_leaders import volume_leaders
 
 pdh_detector = PDHBreakoutDetector(
     entry_start=_hhmm(settings.ENTRY_START),
@@ -86,6 +87,8 @@ pdh_detector = PDHBreakoutDetector(
 
 PDH_LOAD_CONCURRENCY = 4          # parallel daily-candle requests (well inside Upstox rate limits)
 _pdh_loader = None                # background task loading previous-day levels
+_pdh_loader_started = 0.0         # monotonic time of the last load, so failed loads aren't retried in a tight loop
+PDH_LOAD_RETRY_SECONDS = 60.0
 
 
 async def _refresh_pdh_levels(provider, instruments, today) -> None:
@@ -122,11 +125,15 @@ async def _pdh_universe(provider, watchlist):
 
 def _ensure_pdh_levels(provider, instruments, today) -> None:
     """Load missing levels in the background so the 2-second worker loop never stalls."""
-    global _pdh_loader
+    global _pdh_loader, _pdh_loader_started
     if _pdh_loader is not None and not _pdh_loader.done():
         return
+    now = asyncio.get_running_loop().time()
+    if _pdh_loader is not None and now - _pdh_loader_started < PDH_LOAD_RETRY_SECONDS:
+        return  # last load just finished with some missing (e.g. Upstox rate limit): wait before retrying
     if any(i.segment == "EQUITY" and i.is_fno_eligible and not pdh_detector.has_levels_for(i.symbol, today)
            for i in instruments):
+        _pdh_loader_started = now
         _pdh_loader = asyncio.create_task(_refresh_pdh_levels(provider, instruments, today))
 
 
@@ -346,6 +353,8 @@ async def live_broadcast_worker():
                 scan_syms = [i.symbol for i in universe if pdh_detector.has_levels_for(i.symbol, now_ist.date())]
                 extra = [s for s in scan_syms if s not in quotes]
                 scan_quotes = {**quotes, **(await provider.get_quotes(extra) if extra else {})}
+                volume_leaders.update_quotes(scan_quotes)
+                volume_leaders.ensure_baselines(provider, [i.symbol for i in universe if i.segment == "EQUITY" and i.is_fno_eligible], now_ist.date())
                 for sym in scan_syms:
                     q = scan_quotes.get(sym)
                     if q is None:

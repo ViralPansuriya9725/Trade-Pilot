@@ -258,6 +258,17 @@ async def get_pdh_filters():
     }
 
 
+@router.get("/high-volume")
+async def get_high_volume():
+    """F&O stocks trading well above normal volume now: calls side (stock up), puts side (stock down)."""
+    from datetime import datetime
+    import pytz
+    from app.strategies.volume_leaders import volume_leaders
+    from app.main import pdh_detector
+    return volume_leaders.leaders(datetime.now(pytz.timezone("Asia/Kolkata")), settings.HIGH_VOLUME_MIN_RVOL,
+                                  settings.HIGH_VOLUME_LIST_SIZE, levels=pdh_detector.levels)
+
+
 class SizingUpdate(BaseModel):
     mode: Optional[str] = None      # AMOUNT or LOTS
     amount: Optional[float] = None  # ₹ per trade (AMOUNT mode)

@@ -105,6 +105,10 @@ class Settings(BaseSettings):
     PDL_MIN_RVOL: float = 2.0               # volume filter for PDL puts (0 = off)
     PDL_REQUIRE_NIFTY_DOWN: bool = False    # only buy puts while NIFTY is below its day open
 
+    # High-volume list on the dashboard (display only, no trades)
+    HIGH_VOLUME_MIN_RVOL: float = 1.5       # list stocks trading at least this x their normal volume for the time of day
+    HIGH_VOLUME_LIST_SIZE: int = 20         # most stocks shown on each side (calls / puts)
+
     # SwiftTrend Parameters
     SWIFTTREND_PERIOD: int = 100
     SWIFTTREND_BAND_MULTIPLIER: float = 2.5
