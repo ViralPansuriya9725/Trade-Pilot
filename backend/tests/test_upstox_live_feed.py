@@ -114,3 +114,28 @@ def test_forming_bar_detection():
     assert forming is False
     yesterday = (now - timedelta(days=1)).replace(hour=9, minute=15)
     assert UpstoxHistoricalData._bar_is_closed(yesterday, "days", 1440) is True
+
+
+def test_candle_requests_pause_after_rate_limit(monkeypatch):
+    import asyncio
+    import httpx
+    from app.providers.upstox.historical_data import UpstoxHistoricalData
+
+    calls = []
+
+    def handler(request):
+        calls.append(request.url)
+        return httpx.Response(429, text="rate limited")
+
+    hd = UpstoxHistoricalData(lambda: "test-token")
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            first = await hd._fetch(client, "https://api.upstox.com/v3/historical-candle/x", {})
+            second = await hd._fetch(client, "https://api.upstox.com/v3/historical-candle/y", {})
+        return first, second
+
+    first, second = asyncio.run(run())
+    assert first == [] and second == []
+    assert len(calls) == 1          # the second request was never sent
+    assert hd.rate_limited

@@ -43,6 +43,7 @@ TIMEFRAME_MAP: Dict[str, Tuple[str, int, int]] = {
 SESSION_MINUTES = 375  # 09:15 - 15:30
 CACHE_TTL_SECONDS = 20.0
 MAX_CHUNKS = 8
+RATE_LIMIT_PAUSE_SECONDS = 60.0  # after an HTTP 429, send no candle requests for this long
 
 
 def _chunk_days(unit: str, interval: int) -> int:
@@ -71,6 +72,11 @@ class UpstoxHistoricalData:
         self._token_getter = token_getter
         self._cache: Dict[Tuple[str, str, int], Tuple[float, List[CandleBar]]] = {}
         self.last_error: Optional[str] = None
+        self._paused_until = 0.0   # monotonic time; set when Upstox answers 429
+
+    @property
+    def rate_limited(self) -> bool:
+        return time.monotonic() < self._paused_until
 
     def _headers(self) -> Optional[Dict[str, str]]:
         token = self._token_getter()
@@ -79,7 +85,16 @@ class UpstoxHistoricalData:
         return {"Accept": "application/json", "Authorization": f"Bearer {token}"}
 
     async def _fetch(self, client: httpx.AsyncClient, url: str, headers: Dict[str, str]) -> List[list]:
+        # While rate-limited, don't send anything: retries would only keep the block going
+        if self.rate_limited:
+            return []
         resp = await client.get(url, headers=headers)
+        if resp.status_code == 429:
+            self._paused_until = time.monotonic() + RATE_LIMIT_PAUSE_SECONDS
+            self.last_error = f"HTTP 429 (rate limited) for {url.split('/v3/')[-1]}"
+            logger.warning("Upstox candles: rate limited (HTTP 429); pausing candle requests for %.0fs",
+                           RATE_LIMIT_PAUSE_SECONDS)
+            return []
         if resp.status_code != 200:
             self.last_error = f"HTTP {resp.status_code} for {url.split('/v3/')[-1]}: {resp.text[:200]}"
             logger.warning("Upstox candles: %s", self.last_error)
