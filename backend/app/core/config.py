@@ -99,7 +99,7 @@ class Settings(BaseSettings):
     PDH_STOP_MODE: str = "PREMIUM"             # "SPOT": exit when the stock falls back below PDH; "PREMIUM": OPTION_SL_PCT
     PDH_SPOT_STOP_PCT: float = 0.2          # SPOT stop: stock below previous-day high minus this %
     PDH_TARGET_PCT: float = 20.0            # book the whole option at +this % (PDH trades only)
-    PDH_REENTER_AFTER_SL: bool = True       # after a stop-loss exit, buy again on a fresh break of the PDH
+    PDH_REENTER_AFTER_SL: bool = False      # after a stop-loss exit, buy again on a fresh break of the PDH (off: one buy per stock per day)
     PDH_MAX_ENTRIES_PER_DAY: int = 3        # most buys of one stock per day (first + re-entries)
     # PDL breakdown put buys (Nov 2026 backtest: NIFTY filter hurt puts, 2x volume was steadiest)
     PDL_MIN_RVOL: float = 2.0               # volume filter for PDL puts (0 = off)
