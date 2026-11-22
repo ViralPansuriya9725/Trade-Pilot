@@ -174,7 +174,7 @@ export async function fetchHighVolume(): Promise<HighVolume> {
 export interface NewsItem {
   id: string;
   source: string;
-  kind: "EXCHANGE" | "NEWS";
+  kind: "EXCHANGE" | "NEWS" | "BLOCK";
   title: string;
   subject: string;
   summary: string;
@@ -182,6 +182,9 @@ export interface NewsItem {
   symbols: string[];
   important: boolean;
   routine: boolean;
+  block_deal?: boolean;
+  time_known?: boolean;
+  deal?: { symbol: string; client: string; side: "BUY" | "SELL"; quantity: number; price: number; value_cr: number; date: string };
   published: string;
   seen: string;
   held: string[];

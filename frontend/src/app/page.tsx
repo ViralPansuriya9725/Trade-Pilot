@@ -221,8 +221,11 @@ export default function TradePilotDashboard() {
           if (!prev) return; // first load: no pop-ups for the backlog
           const fresh = data.items.filter((n) => n.seen > prev && !n.routine && isAlertWorthy(n));
           if (fresh.length === 0) return;
+          fresh.sort((a, b) => Number(!!b.block_deal) - Number(!!a.block_deal)); // block deals first
           setNewsToasts((t) => [...fresh.slice(0, 3), ...t].slice(0, 4));
-          fresh.slice(0, 3).forEach((n) => setTimeout(() => setNewsToasts((t) => t.filter((x) => x.id !== n.id)), 20000));
+          fresh
+            .slice(0, 3)
+            .forEach((n) => setTimeout(() => setNewsToasts((t) => t.filter((x) => x.id !== n.id)), n.block_deal ? 120000 : 20000));
           if (soundRef.current) {
             try {
               const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
@@ -239,7 +242,9 @@ export default function TradePilotDashboard() {
             } catch {}
           }
           if (notifyRef.current && "Notification" in window) {
-            fresh.slice(0, 2).forEach((n) => new Notification(`${n.symbols.join(", ") || n.source} · news`, { body: n.title }));
+            fresh
+              .slice(0, 2)
+              .forEach((n) => new Notification(`${n.block_deal ? "BLOCK DEAL" : "News"} · ${n.symbols.join(", ") || n.source}`, { body: n.title }));
           }
         })
         .catch(() => {});
@@ -2979,10 +2984,13 @@ export default function TradePilotDashboard() {
       {newsToasts.length > 0 && (
         <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 w-[380px] max-w-[calc(100vw-2rem)]">
           {newsToasts.map((n) => (
-            <div key={n.id} className="bg-surface border border-warning/50 shadow-xl rounded-lg p-3 text-xs">
+            <div
+              key={n.id}
+              className={`bg-surface shadow-xl rounded-lg p-3 text-xs border ${n.block_deal ? "border-bearish ring-1 ring-bearish/40" : "border-warning/50"}`}
+            >
               <div className="flex items-center justify-between gap-2 mb-1">
-                <span className="flex items-center gap-1.5 font-bold text-warning">
-                  <Radio className="w-3.5 h-3.5" /> {n.kind === "EXCHANGE" ? "NSE filing" : n.source}
+                <span className={`flex items-center gap-1.5 font-bold ${n.block_deal ? "text-bearish" : "text-warning"}`}>
+                  <Radio className="w-3.5 h-3.5" /> {n.block_deal ? "BLOCK DEAL" : n.kind === "EXCHANGE" ? "NSE filing" : n.source}
                   {n.symbols.map((sym) => (
                     <span key={sym} className="px-1.5 rounded bg-surfaceHover text-lightText font-mono text-[10px]">
                       {sym}

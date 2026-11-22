@@ -11,12 +11,15 @@ you hold or that are on the high-volume list.
 """
 
 import asyncio
+import csv
+import io
+import sys
 import hashlib
 import html
 import logging
 import re
 import xml.etree.ElementTree as ET
-from datetime import datetime
+from datetime import datetime, time
 from email.utils import parsedate_to_datetime
 from typing import Dict, Iterable, List, Optional, Tuple
 
@@ -37,7 +40,13 @@ SOURCES: List[Tuple[str, str, str, str, int]] = [
     ("bs_markets", "Business Standard", "NEWS", "https://www.business-standard.com/rss/markets-106.rss", 60),
     ("bs_companies", "Business Standard", "NEWS", "https://www.business-standard.com/rss/companies-101.rss", 90),
     ("mint", "Livemint", "NEWS", "https://www.livemint.com/rss/markets", 90),
+    ("nse_block", "NSE Block Deals", "BLOCK", "https://nsearchives.nseindia.com/content/equities/block.csv", 60),
 ]
+OFF_HOURS_SECONDS = 900          # block-deal file outside 08:40-18:45 on weekdays: every 15 min
+
+# Headlines about a block deal (often the first public word of one)
+BLOCK_DEAL = re.compile(r"block deals?|equity changes? hands|shares? change hands|stake sale via block|"
+                        r"block trade", re.I)
 BLOCKED_BACKOFF_SECONDS = 300    # after a 403/429 leave that source alone for 5 minutes
 MAX_ITEMS = 400
 
@@ -145,6 +154,11 @@ class SymbolTagger:
         return found[:4]
 
 
+def _block_hours(now: datetime) -> bool:
+    """Weekdays 08:40-18:45 IST: block windows (08:45, 14:05) through NSE's evening file update."""
+    return now.weekday() < 5 and time(8, 40) <= now.time() <= time(18, 45)
+
+
 def _text(el: Optional[ET.Element]) -> str:
     return (el.text or "").strip() if el is not None else ""
 
@@ -214,13 +228,89 @@ def parse_feed(xml_text: str, source: Tuple[str, str, str, str, int], tagger: Sy
             summary = desc[:280]
             symbols = tagger.tag(title)
             important = routine = False
+            if BLOCK_DEAL.search(title) or BLOCK_DEAL.search(desc[:300]):
+                important = True
         uid = hashlib.sha1(f"{src_id}|{link}|{title}".encode()).hexdigest()[:16]
         out.append({
             "id": uid, "source": label, "kind": kind, "title": headline[:300], "subject": subject[:120],
             "summary": summary, "link": link, "symbols": symbols, "important": important, "routine": routine,
+            "block_deal": bool(BLOCK_DEAL.search(title) or (kind == "NEWS" and BLOCK_DEAL.search(desc[:300]))),
             "published": published.isoformat(),
         })
     return out
+
+
+def _crore(value: float) -> str:
+    return f"{value / 1e7:,.1f}"
+
+
+def _shares(qty: int) -> str:
+    if qty >= 1e7:
+        return f"{qty / 1e7:.2f} Cr"
+    if qty >= 1e5:
+        return f"{qty / 1e5:.2f} L"
+    return f"{qty:,}"
+
+
+def parse_block_csv(text: str, source: Tuple[str, str, str, str, int], now: Optional[datetime] = None) -> List[dict]:
+    """NSE block.csv: Date,Symbol,Security Name,Client Name,Buy/Sell,Quantity Traded,Trade Price / Wght. Avg. Price"""
+    src_id, label, kind, _, _ = source
+    now = now or datetime.now(IST)
+    out = []
+    try:
+        rows = list(csv.reader(io.StringIO(text.strip())))
+    except csv.Error:
+        return []
+    if not rows or not rows[0] or not rows[0][0].strip().lower().startswith("date"):
+        return []
+    for r in rows[1:]:
+        if len(r) < 7:
+            continue
+        day_s, sym, name, client, side, qty_s, price_s = (x.strip() for x in r[:7])
+        try:
+            day = datetime.strptime(day_s.title(), "%d-%b-%Y").date()
+            qty = int(float(qty_s.replace(",", "")))
+            price = float(price_s.replace(",", ""))
+        except ValueError:
+            continue
+        value = qty * price
+        side = side.upper()
+        verb = "bought" if side == "BUY" else "sold"
+        # time of the deal isn't in the file: today's rows get the time we first saw them
+        published = now if day == now.date() else IST.localize(datetime.combine(day, time(0, 0)))
+        uid = hashlib.sha1(f"{src_id}|{day_s}|{sym}|{client}|{side}|{qty}|{price}".encode()).hexdigest()[:16]
+        out.append({
+            "id": uid, "source": label, "kind": kind,
+            "title": f"{sym} block deal: {client} {verb} {_shares(qty)} shares @ ₹{price:,.2f} (₹{_crore(value)} Cr)",
+            "subject": name, "summary": "", "link": "https://www.nseindia.com/report-detail/display-bulk-and-block-deals",
+            "symbols": [sym.upper()], "important": True, "routine": False, "block_deal": True,
+            "published": published.isoformat(), "time_known": day == now.date(),
+            "deal": {"symbol": sym.upper(), "client": client, "side": side, "quantity": qty, "price": price,
+                     "value_cr": round(value / 1e7, 2), "date": day.isoformat()},
+        })
+    return out
+
+
+def _desktop_notify(title: str, body: str) -> None:
+    """macOS notification centre banner, so a block deal reaches you even with the browser closed."""
+    if sys.platform != "darwin":
+        return
+    script = ['-e', 'on run argv', '-e',
+              'display notification (item 1 of argv) with title (item 2 of argv) sound name "Glass"', '-e', 'end run']
+
+    async def _run():
+        try:
+            proc = await asyncio.create_subprocess_exec("osascript", *script, body[:240], title[:80],
+                                                        stdout=asyncio.subprocess.DEVNULL,
+                                                        stderr=asyncio.subprocess.DEVNULL)
+            await asyncio.wait_for(proc.wait(), timeout=10)
+        except Exception as exc:
+            logger.debug("Desktop notification failed: %s", exc)
+
+    try:
+        asyncio.get_running_loop().create_task(_run())
+    except RuntimeError:
+        pass
 
 
 class NewsFeed:
@@ -232,11 +322,14 @@ class NewsFeed:
         self._status: Dict[str, dict] = {}
         self._task: Optional[asyncio.Task] = None
         self._universe_loaded = 0.0
+        self._primed: set = set()            # sources fetched once: their backlog never triggers alerts
+        self.desktop_alerts = True
 
     # ---- data
-    def add(self, items: Iterable[dict], seen_at: Optional[datetime] = None) -> int:
+    def add(self, items: Iterable[dict], seen_at: Optional[datetime] = None) -> List[dict]:
+        """Store items; returns the ones not seen before."""
         seen_at = seen_at or datetime.now(IST)
-        new = 0
+        new: List[dict] = []
         for item in items:
             if item["id"] in self._items:
                 old = self._items[item["id"]]
@@ -245,7 +338,7 @@ class NewsFeed:
                 continue
             item = dict(item, seen=seen_at.isoformat())
             self._items[item["id"]] = item
-            new += 1
+            new.append(item)
         if len(self._items) > MAX_ITEMS:
             keep = sorted(self._items.values(), key=lambda x: x["published"], reverse=True)[:MAX_ITEMS]
             self._items = {i["id"]: i for i in keep}
@@ -254,7 +347,9 @@ class NewsFeed:
     def latest(self, limit: int = 100, kind: Optional[str] = None, symbols: Optional[set] = None,
                important_only: bool = False) -> List[dict]:
         rows = sorted(self._items.values(), key=lambda x: x["published"], reverse=True)
-        if kind:
+        if kind == "BLOCK":
+            rows = [r for r in rows if r.get("block_deal")]
+        elif kind:
             rows = [r for r in rows if r["kind"] == kind]
         if symbols is not None:
             rows = [r for r in rows if set(r["symbols"]) & symbols]
@@ -289,9 +384,11 @@ class NewsFeed:
         loop = asyncio.get_running_loop()
         total = 0
         for src in self.sources:
-            src_id, label, _, url, every = src
+            src_id, label, kind, url, every = src
             if loop.time() < self._next_poll.get(src_id, 0):
                 continue
+            if kind == "BLOCK" and not _block_hours(datetime.now(IST)):
+                every = OFF_HOURS_SECONDS
             self._next_poll[src_id] = loop.time() + every
             try:
                 resp = await client.get(url)
@@ -300,15 +397,33 @@ class NewsFeed:
                     self._status[src_id] = {"source": label, "ok": False, "error": f"HTTP {resp.status_code}"}
                     continue
                 resp.raise_for_status()
-                new = self.add(parse_feed(resp.text, src, self.tagger))
-                total += new
+                parsed = parse_block_csv(resp.text, src) if kind == "BLOCK" else parse_feed(resp.text, src, self.tagger)
+                new = self.add(parsed)
+                total += len(new)
+                if src_id in self._primed:
+                    self._alert_block_deals(new)
+                self._primed.add(src_id)
                 self._status[src_id] = {"source": label, "ok": True, "at": datetime.now(IST).isoformat()}
             except Exception as exc:
                 self._status[src_id] = {"source": label, "ok": False, "error": type(exc).__name__}
         return total
 
+    def _alert_block_deals(self, items: List[dict]) -> None:
+        deals = [i for i in items if i.get("block_deal")]
+        for it in deals:
+            logger.info("BLOCK DEAL: %s", it["title"])
+        if not deals or not self.desktop_alerts:
+            return
+        if len(deals) <= 3:
+            for it in deals:
+                head = "Block deal" + (f" · {', '.join(it['symbols'])}" if it["symbols"] else "")
+                _desktop_notify(f"TradePilot: {head}", it["title"])
+        else:
+            syms = sorted({s for it in deals for s in it["symbols"]})
+            _desktop_notify(f"TradePilot: {len(deals)} block deals", ", ".join(syms[:12]) or deals[0]["title"])
+
     async def run(self, provider_getter) -> None:
-        headers = {"User-Agent": USER_AGENT, "Accept": "application/rss+xml, application/xml, text/xml"}
+        headers = {"User-Agent": USER_AGENT, "Accept": "application/rss+xml, application/xml, text/xml, text/csv, */*"}
         async with httpx.AsyncClient(timeout=15.0, headers=headers, follow_redirects=True) as client:
             while True:
                 try:

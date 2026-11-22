@@ -647,6 +647,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     # 5. Live news (NSE filings + market headlines), display only
     if settings.NEWS_ENABLED:
+        news_feed.desktop_alerts = settings.BLOCK_DEAL_DESKTOP_ALERTS
         news_feed.start(get_market_data_provider)
 
     yield

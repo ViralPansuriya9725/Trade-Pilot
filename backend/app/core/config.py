@@ -107,6 +107,7 @@ class Settings(BaseSettings):
 
     # Live news panel (NSE filings + market headlines), display only
     NEWS_ENABLED: bool = True
+    BLOCK_DEAL_DESKTOP_ALERTS: bool = True  # Mac notification banner for every new block deal
 
     # High-volume list on the dashboard (display only, no trades)
     HIGH_VOLUME_MIN_RVOL: float = 1.5       # list stocks trading at least this x their normal volume for the time of day

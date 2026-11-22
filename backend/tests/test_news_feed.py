@@ -2,7 +2,8 @@ from datetime import datetime
 
 import pytz
 
-from app.news.feed import NewsFeed, SymbolTagger, parse_feed
+import app.news.feed as feed_mod
+from app.news.feed import NewsFeed, SymbolTagger, parse_block_csv, parse_feed
 
 IST = pytz.timezone("Asia/Kolkata")
 UNIVERSE = [("HDFCBANK", "HDFC BANK LTD"), ("TITAN", "TITAN COMPANY LIMITED"), ("FEDERALBNK", "FEDERAL BANK LTD"),
@@ -51,8 +52,8 @@ def test_feed_dedupes_and_filters():
     xml = rss(("Titan shares hit record", "d", "https://x/1", "Sun, 22 Nov 2026 12:03:45 +0530"),
               ("Gold prices fall", "d", "https://x/2", "Sun, 22 Nov 2026 13:03:45 +0530"))
     f = NewsFeed(sources=[])
-    assert f.add(parse_feed(xml, ET, t)) == 2
-    assert f.add(parse_feed(xml, ET, t)) == 0                  # same items again: nothing new
+    assert len(f.add(parse_feed(xml, ET, t))) == 2
+    assert f.add(parse_feed(xml, ET, t)) == []                  # same items again: nothing new
     assert [r["title"] for r in f.latest()] == ["Gold prices fall", "Titan shares hit record"]   # newest first
     assert [r["title"] for r in f.latest(symbols={"TITAN"})] == ["Titan shares hit record"]
     assert f.latest(kind="EXCHANGE") == []
@@ -60,3 +61,42 @@ def test_feed_dedupes_and_filters():
 
 def test_bad_xml_is_ignored():
     assert parse_feed("<html>blocked</html", ET, SymbolTagger(UNIVERSE)) == []
+
+
+BLOCK = ("nse_block", "NSE Block Deals", "BLOCK", "u", 60)
+CSV = """Date,Symbol,Security Name,Client Name,Buy/Sell,Quantity Traded,Trade Price / Wght. Avg. Price
+23-NOV-2026,HDFCBANK,HDFC Bank Limited,ABC FUND,BUY,1250000,850.50
+20-NOV-2026,INDGN,Indegene Limited,RAJESH BHASKARAN NAIR,SELL,380750,657.00
+"""
+
+
+def test_block_csv_rows_become_alert_items():
+    now = IST.localize(datetime(2026, 11, 23, 14, 12))
+    a, b = parse_block_csv(CSV, BLOCK, now)
+    assert a["kind"] == "BLOCK" and a["block_deal"] and a["important"] and a["symbols"] == ["HDFCBANK"]
+    assert a["title"] == "HDFCBANK block deal: ABC FUND bought 12.50 L shares @ ₹850.50 (₹106.3 Cr)"
+    assert a["deal"]["value_cr"] == 106.31 and a["time_known"] and a["published"] == now.isoformat()
+    assert b["deal"]["side"] == "SELL" and not b["time_known"]          # older day: time not known
+    assert parse_block_csv("<html>blocked</html>", BLOCK, now) == []
+
+
+def test_block_deal_headline_is_flagged():
+    xml = rss(("Indegene shares fall 4% as 2.1% equity changes hands in block deal", "d", "https://x/9",
+               "Mon, 23 Nov 2026 09:20:00 +0530"),
+              ("Gold prices fall", "d", "https://x/2", "Mon, 23 Nov 2026 09:21:00 +0530"))
+    a, b = parse_feed(xml, ET, SymbolTagger(UNIVERSE))
+    assert a["block_deal"] and a["important"] and not b["block_deal"]
+
+
+def test_desktop_alert_only_for_new_deals_after_first_fetch(monkeypatch):
+    sent = []
+    monkeypatch.setattr(feed_mod, "_desktop_notify", lambda title, body: sent.append((title, body)))
+    f = NewsFeed(sources=[])
+    now = IST.localize(datetime(2026, 11, 23, 14, 12))
+    first = f.add(parse_block_csv(CSV, BLOCK, now))
+    assert len(first) == 2 and f.latest(kind="BLOCK") != []
+    f._alert_block_deals(f.add(parse_block_csv(CSV, BLOCK, now)))      # same file again: nothing new, no alert
+    assert sent == []
+    more = CSV + "23-NOV-2026,ITC,ITC Limited,XYZ LLP,SELL,5000000,410.00\n"
+    f._alert_block_deals(f.add(parse_block_csv(more, BLOCK, now)))
+    assert sent == [("TradePilot: Block deal · ITC", "ITC block deal: XYZ LLP sold 50.00 L shares @ ₹410.00 (₹205.0 Cr)")]

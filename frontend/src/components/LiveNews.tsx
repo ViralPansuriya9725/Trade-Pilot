@@ -4,10 +4,11 @@ import React, { useMemo, useState } from "react";
 import { ExternalLink, Radio } from "lucide-react";
 import type { NewsItem, NewsResponse } from "@/lib/api";
 
-type Filter = "all" | "exchange" | "news" | "mine" | "important";
+type Filter = "all" | "block" | "exchange" | "news" | "mine" | "important";
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: "all", label: "All" },
+  { id: "block", label: "Block deals" },
   { id: "exchange", label: "NSE filings" },
   { id: "news", label: "Market news" },
   { id: "important", label: "Important only" },
@@ -27,9 +28,9 @@ export function isMine(n: NewsItem) {
   return n.held.length > 0 || n.high_volume.length > 0;
 }
 
-/** Items worth a pop-up: price-moving NSE filings, or any news on a stock you hold / on the high-volume list. */
+/** Items worth a pop-up: block deals, price-moving NSE filings, or any news on a stock you hold / on the high-volume list. */
 export function isAlertWorthy(n: NewsItem) {
-  return (n.kind === "EXCHANGE" && n.important && n.symbols.length > 0) || isMine(n);
+  return !!n.block_deal || (n.kind === "EXCHANGE" && n.important && n.symbols.length > 0) || isMine(n);
 }
 
 export default function LiveNews({
@@ -50,6 +51,7 @@ export default function LiveNews({
     let rows = news?.items ?? [];
     if (hideRoutine) rows = rows.filter((n) => !n.routine);
     if (fnoOnly) rows = rows.filter((n) => n.symbols.length > 0);
+    if (filter === "block") rows = rows.filter((n) => n.block_deal);
     if (filter === "exchange") rows = rows.filter((n) => n.kind === "EXCHANGE");
     if (filter === "news") rows = rows.filter((n) => n.kind === "NEWS");
     if (filter === "important") rows = rows.filter((n) => n.important || isMine(n));
@@ -62,6 +64,7 @@ export default function LiveNews({
   const sources = Object.values(news?.sources ?? {});
   const down = sources.filter((s) => !s.ok);
   const recentCutoff = Date.now() - 10 * 60 * 1000;
+  const todayStart = new Date(new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) + "T00:00:00+05:30").getTime();
 
   let lastDay = "";
   return (
@@ -69,7 +72,7 @@ export default function LiveNews({
       <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-surfaceBorder mb-3">
         <h3 className="font-bold text-sm text-white flex items-center gap-2">
           <Radio className="w-4 h-4 text-bearish animate-pulse" />
-          Live News <span className="text-mutedText font-normal">· NSE company filings + market headlines, updates every 15 s</span>
+          Live News <span className="text-mutedText font-normal">· NSE filings, block deals + market headlines, updates every 15 s</span>
         </h3>
         <span className="text-[11px] text-mutedText font-mono">
           {news ? `${news.items.length} items · ${sources.length - down.length}/${sources.length} sources live` : "Loading…"}
@@ -109,22 +112,39 @@ export default function LiveNews({
           const day = dayLabel(n.published);
           const showDay = day !== lastDay;
           lastDay = day;
-          const fresh = (lastSeen && n.seen > lastSeen) || new Date(n.published).getTime() > recentCutoff;
+          const publishedMs = new Date(n.published).getTime();
+          const fresh = publishedMs > todayStart && ((!!lastSeen && n.seen > lastSeen) || publishedMs > recentCutoff);
           return (
             <React.Fragment key={n.id}>
               {showDay && <div className="pt-3 pb-1 text-[10px] uppercase tracking-wider text-mutedText font-semibold">{day}</div>}
-              <div className={`py-2 px-2 flex gap-3 text-xs ${fresh ? "bg-warning/5" : ""} ${n.important ? "border-l-2 border-warning" : "border-l-2 border-transparent"}`}>
-                <span className="font-mono text-mutedText w-11 shrink-0 pt-0.5">{hhmm(n.published)}</span>
+              <div
+                className={`py-2 px-2 flex gap-3 text-xs ${fresh ? "bg-warning/5" : ""} ${n.block_deal ? "bg-bearish/5" : ""} ${
+                  n.block_deal ? "border-l-2 border-bearish" : n.important ? "border-l-2 border-warning" : "border-l-2 border-transparent"
+                }`}
+              >
+                <span className="font-mono text-mutedText w-11 shrink-0 pt-0.5" title={n.time_known === false ? "NSE's file gives the date only" : undefined}>
+                  {n.time_known === false ? "—" : hhmm(n.published)}
+                </span>
                 <span
                   className={`shrink-0 h-fit px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                    n.kind === "EXCHANGE" ? "bg-bullish/15 text-bullish" : "bg-surfaceHover text-mutedText"
+                    n.kind === "BLOCK"
+                      ? "bg-bearish/20 text-bearish"
+                      : n.kind === "EXCHANGE"
+                      ? "bg-bullish/15 text-bullish"
+                      : "bg-surfaceHover text-mutedText"
                   }`}
                 >
-                  {n.kind === "EXCHANGE" ? "NSE" : n.source}
+                  {n.kind === "BLOCK" ? "BLOCK DEAL" : n.kind === "EXCHANGE" ? "NSE" : n.source}
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     {fresh && <span className="px-1 rounded bg-warning text-black text-[9px] font-black">NEW</span>}
+                    {n.block_deal && n.kind !== "BLOCK" && <span className="px-1 rounded bg-bearish text-white text-[9px] font-black">BLOCK DEAL</span>}
+                    {n.deal && (
+                      <span className={`px-1 rounded text-[9px] font-black ${n.deal.side === "BUY" ? "bg-bullish text-black" : "bg-bearish text-white"}`}>
+                        {n.deal.side} ₹{n.deal.value_cr.toLocaleString("en-IN")} Cr
+                      </span>
+                    )}
                     {n.symbols.map((s) => (
                       <button
                         key={s}
@@ -160,7 +180,8 @@ export default function LiveNews({
         })}
       </div>
       <p className="text-[10px] text-mutedText mt-3">
-        News is for information only; it does not place trades. Yellow edge = price-moving filing (orders, results, acquisitions, dividends…).
+        News is for information only; it does not place trades. Red edge = block deal (also sent as a Mac notification) · yellow edge = price-moving filing (orders, results, acquisitions, dividends…).
+        NSE&apos;s block-deal file gives the date only, so today&apos;s deals show the time TradePilot first saw them.
         Green stock tag = you hold it · yellow = on the high-volume list.
       </p>
     </div>
