@@ -8,7 +8,6 @@ import {
   PaperAccountSummary,
   PaperPosition,
   PaperTradeAudit,
-  BacktestSummary,
 } from "@/types";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
@@ -250,28 +249,6 @@ export async function placeManualOrder(order: {
     const err = await res.json();
     throw new Error(err.detail || "Failed to place order");
   }
-  return res.json();
-}
-
-export async function runBacktest(params: {
-  symbol: string;
-  timeframe: string;
-  days_back?: number;
-  confirmation_mode?: string;
-  swifttrend_period: number;
-  swifttrend_band_mult: number;
-  swifttrend_tol_mult: number;
-}): Promise<BacktestSummary> {
-  const res = await fetch(`${API_BASE}/backtest/run`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      days_back: params.days_back || 1095,
-      confirmation_mode: params.confirmation_mode || "SWIFTTREND_ONLY",
-      ...params,
-    }),
-  });
-  if (!res.ok) throw new Error("Backtest execution failed");
   return res.json();
 }
 

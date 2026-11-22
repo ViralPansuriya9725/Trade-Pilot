@@ -14,7 +14,6 @@ import {
   AlertTriangle,
   RefreshCw,
   Search,
-  Sliders,
   DollarSign,
   History,
   Clock,
@@ -53,7 +52,6 @@ import {
   PdhFilters,
   ExitGroup,
   placeManualOrder,
-  runBacktest,
   fetchSystemHealth,
   fetchUpstoxStatus,
   UPSTOX_LOGIN_URL,
@@ -75,7 +73,6 @@ import {
   PaperAccountSummary,
   PaperPosition,
   PaperTradeAudit,
-  BacktestSummary,
 } from "@/types";
 
 import TradingViewChart, { TradeMark } from "@/components/TradingViewChart";
@@ -108,7 +105,6 @@ export default function TradePilotDashboard() {
     | "paper"
     | "news"
     | "history"
-    | "backtest"
     | "settings"
   >("overview");
 
@@ -125,9 +121,6 @@ export default function TradePilotDashboard() {
   const [paperAcct, setPaperAcct] = useState<PaperAccountSummary | null>(null);
   const [paperPositions, setPaperPositions] = useState<PaperPosition[]>([]);
   const [paperTrades, setPaperTrades] = useState<PaperTradeAudit[]>([]);
-  const [backtestResult, setBacktestResult] = useState<BacktestSummary | null>(null);
-  const [backtestDays, setBacktestDays] = useState<number>(1095); // 3 full years by default
-  const [backtestMode, setBacktestMode] = useState<string>("SWIFTTREND_ONLY");
   const [systemHealth, setSystemHealth] = useState<any>(null);
   const [upstox, setUpstox] = useState<UpstoxStatus | null>(null);
   const [historyDays, setHistoryDays] = useState<number>(0);
@@ -868,26 +861,6 @@ export default function TradePilotDashboard() {
     }
   }
 
-  async function handleRunBacktest() {
-    setLoading(true);
-    try {
-      const res = await runBacktest({
-        symbol: selectedSymbol,
-        timeframe: selectedTimeframe,
-        days_back: backtestDays,
-        confirmation_mode: backtestMode,
-        swifttrend_period: 100,
-        swifttrend_band_mult: 2.5,
-        swifttrend_tol_mult: 2.5,
-      });
-      setBacktestResult(res);
-    } catch (e: any) {
-      alert(e.message);
-    } finally {
-      setLoading(false);
-    }
-  }
-
   // Active BUY and SELL signal counts
   const activeBuySignals = stItems.filter((i) => i.latest_signal === "BUY");
   const activeSellSignals = stItems.filter((i) => i.latest_signal === "SELL");
@@ -1087,7 +1060,6 @@ export default function TradePilotDashboard() {
           { id: "paper", label: "Paper Trading Terminal", icon: Shield },
           { id: "news", label: "Live News", icon: Radio },
           { id: "history", label: "Trade History & P&L", icon: History },
-          { id: "backtest", label: "Backtesting Lab", icon: Sliders },
           { id: "settings", label: "API & Daily Routine", icon: ExternalLink },
         ].map((tab) => {
           const Icon = tab.icon;
@@ -2743,162 +2715,6 @@ export default function TradePilotDashboard() {
                 </tbody>
               </table>
             </div>
-          </div>
-        )}
-
-        {/* ======================= TAB 9: BACKTESTING LAB ======================= */}
-        {activeTab === "backtest" && (
-          <div className="space-y-4 max-w-7xl mx-auto">
-            <div className="bg-surface border border-surfaceBorder rounded-lg p-4">
-              <h3 className="font-bold text-sm text-white mb-3">SwiftTrend Strategy Backtesting Engine</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs font-mono">
-                <div>
-                  <label className="text-mutedText block mb-1">Underlying Symbol:</label>
-                  <select
-                    value={selectedSymbol}
-                    onChange={(e) => setSelectedSymbol(e.target.value)}
-                    className="w-full bg-background border border-surfaceBorder px-2.5 py-1.5 rounded text-white"
-                  >
-                    {quotes.map((q) => (
-                      <option key={q.symbol} value={q.symbol}>
-                        {q.symbol}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-mutedText block mb-1">Timeframe:</label>
-                  <select
-                    value={selectedTimeframe}
-                    onChange={(e) => setSelectedTimeframe(e.target.value)}
-                    className="w-full bg-background border border-surfaceBorder px-2.5 py-1.5 rounded text-white"
-                  >
-                    {["5m", "15m", "30m", "1h", "1d"].map((tf) => (
-                      <option key={tf} value={tf}>
-                        {tf}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="text-mutedText block mb-1">Period (SMA Body):</label>
-                  <input
-                    type="number"
-                    defaultValue={100}
-                    disabled
-                    className="w-full bg-background/50 border border-surfaceBorder px-2.5 py-1.5 rounded text-white opacity-70"
-                  />
-                </div>
-
-                <div className="flex items-end">
-                  <button
-                    onClick={handleRunBacktest}
-                    disabled={loading}
-                    className="w-full py-1.5 bg-bullish text-black font-bold rounded hover:bg-bullish/90 transition text-xs"
-                  >
-                    {loading ? "Simulating..." : "RUN BACKTEST"}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Backtest Results Display */}
-            {backtestResult && (
-              <div className="space-y-4">
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-                  <div className="bg-surface border border-surfaceBorder rounded p-3 text-center">
-                    <div className="text-[11px] text-mutedText font-mono uppercase">Net Profit</div>
-                    <div
-                      className={`text-lg font-bold mt-1 tabular-nums ${
-                        backtestResult.net_profit >= 0 ? "text-bullish" : "text-bearish"
-                      }`}
-                    >
-                      {backtestResult.net_profit >= 0 ? "+" : ""}₹{backtestResult.net_profit.toLocaleString("en-IN")}
-                    </div>
-                  </div>
-
-                  <div className="bg-surface border border-surfaceBorder rounded p-3 text-center">
-                    <div className="text-[11px] text-mutedText font-mono uppercase">Return %</div>
-                    <div
-                      className={`text-lg font-bold mt-1 tabular-nums ${
-                        backtestResult.net_profit_pct >= 0 ? "text-bullish" : "text-bearish"
-                      }`}
-                    >
-                      {backtestResult.net_profit_pct.toFixed(2)}%
-                    </div>
-                  </div>
-
-                  <div className="bg-surface border border-surfaceBorder rounded p-3 text-center">
-                    <div className="text-[11px] text-mutedText font-mono uppercase">Win Rate</div>
-                    <div className="text-lg font-bold text-white mt-1 tabular-nums">
-                      {backtestResult.win_rate_pct.toFixed(1)}%
-                    </div>
-                  </div>
-
-                  <div className="bg-surface border border-surfaceBorder rounded p-3 text-center">
-                    <div className="text-[11px] text-mutedText font-mono uppercase">Total Trades</div>
-                    <div className="text-lg font-bold text-white mt-1 tabular-nums">
-                      {backtestResult.total_trades}
-                    </div>
-                  </div>
-
-                  <div className="bg-surface border border-surfaceBorder rounded p-3 text-center">
-                    <div className="text-[11px] text-mutedText font-mono uppercase">Profit Factor</div>
-                    <div className="text-lg font-bold text-white mt-1 tabular-nums">
-                      {backtestResult.profit_factor.toFixed(2)}
-                    </div>
-                  </div>
-
-                  <div className="bg-surface border border-surfaceBorder rounded p-3 text-center">
-                    <div className="text-[11px] text-mutedText font-mono uppercase">Max Drawdown</div>
-                    <div className="text-lg font-bold text-bearish mt-1 tabular-nums">
-                      {backtestResult.max_drawdown_pct.toFixed(2)}%
-                    </div>
-                  </div>
-                </div>
-
-                {/* Backtest Trades Table */}
-                <div className="bg-surface border border-surfaceBorder rounded-lg p-3">
-                  <h4 className="font-bold text-xs text-white uppercase mb-2">Simulated Trade History</h4>
-                  <div className="max-h-72 overflow-y-auto">
-                    <table className="w-full text-left text-xs font-mono">
-                      <thead className="bg-surfaceHover/80 text-mutedText uppercase sticky top-0">
-                        <tr>
-                          <th className="py-2 px-3">Side</th>
-                          <th className="py-2 px-3">Entry Time</th>
-                          <th className="py-2 px-3">Entry Price</th>
-                          <th className="py-2 px-3">Exit Time</th>
-                          <th className="py-2 px-3">Exit Price</th>
-                          <th className="py-2 px-3">Exit Reason</th>
-                          <th className="py-2 px-3">Net P&L</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-surfaceBorder">
-                        {backtestResult.trade_logs.map((t, idx) => (
-                          <tr key={idx} className="hover:bg-surfaceHover/40">
-                            <td className="py-1.5 px-3 font-bold">{t.side}</td>
-                            <td className="py-1.5 px-3 text-mutedText">{t.entry_time}</td>
-                            <td className="py-1.5 px-3 tabular-nums">₹{t.entry_price.toFixed(2)}</td>
-                            <td className="py-1.5 px-3 text-mutedText">{t.exit_time}</td>
-                            <td className="py-1.5 px-3 tabular-nums">₹{t.exit_price.toFixed(2)}</td>
-                            <td className="py-1.5 px-3 font-semibold text-warning">{t.exit_reason}</td>
-                            <td
-                              className={`py-1.5 px-3 font-bold tabular-nums ${
-                                t.net_pnl >= 0 ? "text-bullish" : "text-bearish"
-                              }`}
-                            >
-                              {t.net_pnl >= 0 ? "+" : ""}₹{t.net_pnl.toFixed(2)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
         )}
 
