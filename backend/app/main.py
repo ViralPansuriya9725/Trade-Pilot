@@ -24,6 +24,8 @@ from app.api.v1.paper_trading import router as paper_router, paper_engine
 from app.api.v1.charts import router as charts_router
 from app.api.v1.backtest import router as backtest_router
 from app.api.v1.system import router as system_router
+from app.api.v1.news import router as news_router
+from app.news.feed import news_feed
 from app.api.websocket_router import router as ws_router, ws_hub
 from app.strategies.pdh_breakout import PDHBreakoutDetector
 
@@ -643,11 +645,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     global stream_task
     stream_task = asyncio.create_task(live_broadcast_worker())
 
+    # 5. Live news (NSE filings + market headlines), display only
+    if settings.NEWS_ENABLED:
+        news_feed.start(get_market_data_provider)
+
     yield
 
     # Teardown
     if stream_task:
         stream_task.cancel()
+    news_feed.stop()
     scheduler.stop()
     await provider.disconnect()
 
@@ -678,6 +685,7 @@ app.include_router(paper_router, prefix="/api/v1")
 app.include_router(charts_router, prefix="/api/v1")
 app.include_router(backtest_router, prefix="/api/v1")
 app.include_router(system_router, prefix="/api/v1")
+app.include_router(news_router, prefix="/api/v1")
 
 # Mount WebSocket Router
 app.include_router(ws_router)

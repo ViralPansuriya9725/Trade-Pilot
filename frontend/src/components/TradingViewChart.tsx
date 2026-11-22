@@ -4,17 +4,25 @@ import React, { useEffect, useRef } from "react";
 import { createChart, IChartApi, ISeriesApi, CandlestickData, LineData, Time } from "lightweight-charts";
 import { CandleResponse } from "@/types";
 
+export interface TradeMark {
+  time: number;        // epoch seconds (UTC)
+  kind: "BUY" | "EXIT";
+  text: string;        // e.g. "BUY CE", "EXIT +₹1,200"
+  win?: boolean;
+}
+
 interface ChartProps {
   candles: CandleResponse[];
   symbol: string;
   timeframe: string;
+  trades?: TradeMark[];
 }
 
 // Lightweight Charts renders UTC; shift by +5:30 so candles show NSE (IST) clock times.
 const IST_OFFSET_SECONDS = 19800;
 const toIST = (t: number): Time => (t + IST_OFFSET_SECONDS) as Time;
 
-export default function TradingViewChart({ candles, symbol, timeframe }: ChartProps) {
+export default function TradingViewChart({ candles, symbol, timeframe, trades = [] }: ChartProps) {
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
 
@@ -145,7 +153,23 @@ export default function TradingViewChart({ candles, symbol, timeframe }: ChartPr
         });
       }
     });
+    // 6. Your paper trades on this stock: marker on the candle where each buy / exit happened
+    const firstBar = candles.length ? candles[0].time : 0;
+    trades.forEach((t) => {
+      if (t.time < firstBar) return;
+      let bar = candles[0];
+      for (const c of candles) {
+        if (c.time <= t.time) bar = c;
+        else break;
+      }
+      markers.push(
+        t.kind === "BUY"
+          ? { time: toIST(bar.time), position: "belowBar", color: "#f59e0b", shape: "arrowUp", text: t.text }
+          : { time: toIST(bar.time), position: "aboveBar", color: t.win ? "#089981" : "#f23645", shape: "circle", text: t.text }
+      );
+    });
     if (markers.length > 0) {
+      markers.sort((a, b) => (a.time as number) - (b.time as number));
       candleSeries.setMarkers(markers);
     }
 
@@ -166,7 +190,8 @@ export default function TradingViewChart({ candles, symbol, timeframe }: ChartPr
         chartRef.current = null;
       }
     };
-  }, [candles, symbol, timeframe]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [candles, symbol, timeframe, JSON.stringify(trades)]);
 
   return (
     <div className="w-full bg-surface border border-surfaceBorder rounded-lg p-3">

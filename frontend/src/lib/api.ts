@@ -171,6 +171,35 @@ export async function fetchHighVolume(): Promise<HighVolume> {
   return res.json();
 }
 
+export interface NewsItem {
+  id: string;
+  source: string;
+  kind: "EXCHANGE" | "NEWS";
+  title: string;
+  subject: string;
+  summary: string;
+  link: string;
+  symbols: string[];
+  important: boolean;
+  routine: boolean;
+  published: string;
+  seen: string;
+  held: string[];
+  high_volume: string[];
+}
+
+export interface NewsResponse {
+  items: NewsItem[];
+  sources: Record<string, { source: string; ok: boolean; at?: string; error?: string }>;
+  now: string;
+}
+
+export async function fetchNews(limit: number = 300): Promise<NewsResponse> {
+  const res = await fetch(`${API_BASE}/news?limit=${limit}`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch news");
+  return res.json();
+}
+
 export interface TradeSizing {
   mode: "AMOUNT" | "LOTS";
   amount: number;

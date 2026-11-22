@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   TrendingUp,
   TrendingDown,
@@ -45,6 +45,9 @@ import {
   setPositionLevels,
   fetchPdhFilters,
   fetchHighVolume,
+  fetchNews,
+  NewsResponse,
+  NewsItem,
   HighVolume,
   setTradeSizing,
   PdhFilters,
@@ -75,12 +78,22 @@ import {
   BacktestSummary,
 } from "@/types";
 
-import TradingViewChart from "@/components/TradingViewChart";
+import TradingViewChart, { TradeMark } from "@/components/TradingViewChart";
+import LiveNews, { isAlertWorthy } from "@/components/LiveNews";
 
 const fmtDay = (d?: string | null) =>
   d ? new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : "—";
 const inr0 = (n?: number | null) => `₹${(n ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 const heldLabel = (days?: number) => (days && days > 0 ? `${days}d` : "Today");
+
+function underlyingOf(p: { symbol: string; underlying?: string | null }) {
+  return (p.underlying || p.symbol.split(" ")[0]).toUpperCase();
+}
+
+function optionSide(symbol: string) {
+  const last = symbol.trim().split(" ").pop() || "";
+  return last === "CE" || last === "PE" ? last : "STOCK";
+}
 
 export default function TradePilotDashboard() {
   // Navigation tabs
@@ -93,6 +106,7 @@ export default function TradePilotDashboard() {
     | "options"
     | "chart"
     | "paper"
+    | "news"
     | "history"
     | "backtest"
     | "settings"
@@ -181,6 +195,147 @@ export default function TradePilotDashboard() {
       }
     }
   };
+
+  // Live news: polled every 15s; pop-ups for price-moving filings and news on your / high-volume stocks
+  const [news, setNews] = useState<NewsResponse | null>(null);
+  const [newsSeenAt, setNewsSeenAt] = useState<string | null>(null);      // newest item seen when you last opened the tab
+  const [newsHighlightFrom, setNewsHighlightFrom] = useState<string | null>(null);
+  const [newsToasts, setNewsToasts] = useState<NewsItem[]>([]);
+  const newsMaxSeenRef = useRef<string | null>(null);
+  const soundRef = useRef(soundEnabled);
+  const notifyRef = useRef(notificationsEnabled);
+  soundRef.current = soundEnabled;
+  notifyRef.current = notificationsEnabled;
+
+  useEffect(() => {
+    try {
+      setNewsSeenAt(window.localStorage.getItem("tp_news_seen_at"));
+    } catch {}
+    const load = () =>
+      fetchNews(300)
+        .then((data) => {
+          setNews(data);
+          const maxSeen = data.items.reduce((m, n) => (n.seen > m ? n.seen : m), "");
+          const prev = newsMaxSeenRef.current;
+          newsMaxSeenRef.current = maxSeen || prev;
+          if (!prev) return; // first load: no pop-ups for the backlog
+          const fresh = data.items.filter((n) => n.seen > prev && !n.routine && isAlertWorthy(n));
+          if (fresh.length === 0) return;
+          setNewsToasts((t) => [...fresh.slice(0, 3), ...t].slice(0, 4));
+          fresh.slice(0, 3).forEach((n) => setTimeout(() => setNewsToasts((t) => t.filter((x) => x.id !== n.id)), 20000));
+          if (soundRef.current) {
+            try {
+              const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
+              const osc = ctx.createOscillator();
+              const gain = ctx.createGain();
+              osc.connect(gain);
+              gain.connect(ctx.destination);
+              osc.frequency.setValueAtTime(1046.5, ctx.currentTime);
+              osc.frequency.setValueAtTime(1318.5, ctx.currentTime + 0.12);
+              gain.gain.setValueAtTime(0.15, ctx.currentTime);
+              gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.35);
+              osc.start();
+              osc.stop(ctx.currentTime + 0.35);
+            } catch {}
+          }
+          if (notifyRef.current && "Notification" in window) {
+            fresh.slice(0, 2).forEach((n) => new Notification(`${n.symbols.join(", ") || n.source} · news`, { body: n.title }));
+          }
+        })
+        .catch(() => {});
+    load();
+    const t = setInterval(load, 15000);
+    return () => clearInterval(t);
+  }, []);
+
+  const newsUnread = (news?.items ?? []).filter((n) => !n.routine && (!newsSeenAt || n.seen > newsSeenAt)).length;
+
+  function markNewsSeen() {
+    const maxSeen = newsMaxSeenRef.current;
+    setNewsHighlightFrom(newsSeenAt);
+    if (maxSeen) {
+      setNewsSeenAt(maxSeen);
+      try {
+        window.localStorage.setItem("tp_news_seen_at", maxSeen);
+      } catch {}
+    }
+  }
+
+  function openNewsChart(sym: string) {
+    setSelectedSymbol(sym);
+    setActiveTab("chart");
+  }
+
+  // Stocks bought today: shown on the Live Interactive Charts tab, and the chart jumps to each new buy
+  const [todayTrades, setTodayTrades] = useState<ClosedTrade[]>([]);
+  const knownPositionIdsRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const load = () => {
+      fetchPaperPositions().then(setPaperPositions).catch(() => {});
+      fetchTradeHistory(1).then((h) => setTodayTrades(h.trades)).catch(() => {});
+    };
+    load();
+    const t = setInterval(load, 10000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    const open = paperPositions.filter((p) => p.status === "OPEN");
+    const known = knownPositionIdsRef.current;
+    knownPositionIdsRef.current = new Set(paperPositions.map((p) => p.id));
+    if (!known) return; // first load: don't jump
+    const fresh = open.filter((p) => !known.has(p.id));
+    if (fresh.length === 0) return;
+    const sym = underlyingOf(fresh[fresh.length - 1]);
+    setSelectedSymbol(sym);
+    setNotice(`Bought ${fresh.map((p) => p.symbol).join(", ")} · added to Live Interactive Charts`);
+    setTimeout(() => setNotice(""), 15000);
+  }, [paperPositions]);
+
+  const boughtToday = useMemo(() => {
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    const isToday = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) === today;
+    const rows: { underlying: string; symbol: string; opened_at: string; closed_at: string | null; open: boolean; pnl: number; side: string }[] = [];
+    paperPositions
+      .filter((p) => p.status === "OPEN")
+      .forEach((p) =>
+        rows.push({ underlying: underlyingOf(p), symbol: p.symbol, opened_at: p.opened_at, closed_at: null, open: true, pnl: p.unrealized_pnl, side: optionSide(p.symbol) })
+      );
+    todayTrades
+      .filter((t) => isToday(t.opened_at) && !rows.some((r) => r.symbol === t.symbol && r.opened_at === t.opened_at))
+      .forEach((t) =>
+        rows.push({ underlying: underlyingOf(t), symbol: t.symbol, opened_at: t.opened_at, closed_at: t.closed_at, open: false, pnl: t.net_pnl, side: optionSide(t.symbol) })
+      );
+    rows.sort((a, b) => b.opened_at.localeCompare(a.opened_at));
+    // one chip per stock: open trade first, P&L summed over the day
+    const byStock = new Map<string, { underlying: string; sides: string[]; open: boolean; pnl: number; last: string; trades: typeof rows }>();
+    rows.forEach((r) => {
+      const g = byStock.get(r.underlying) ?? { underlying: r.underlying, sides: [], open: false, pnl: 0, last: r.opened_at, trades: [] };
+      if (!g.sides.includes(r.side)) g.sides.push(r.side);
+      g.open = g.open || r.open;
+      g.pnl += r.pnl || 0;
+      g.trades.push(r);
+      byStock.set(r.underlying, g);
+    });
+    return Array.from(byStock.values());
+  }, [paperPositions, todayTrades]);
+
+  const chartTradeMarks: TradeMark[] = useMemo(() => {
+    const g = boughtToday.find((b) => b.underlying === selectedSymbol);
+    if (!g) return [];
+    const marks: TradeMark[] = [];
+    g.trades.forEach((t) => {
+      marks.push({ time: Math.floor(new Date(t.opened_at).getTime() / 1000), kind: "BUY", text: `BUY ${t.side}` });
+      if (t.closed_at)
+        marks.push({
+          time: Math.floor(new Date(t.closed_at).getTime() / 1000),
+          kind: "EXIT",
+          text: `EXIT ${t.pnl >= 0 ? "+" : "−"}₹${Math.abs(Math.round(t.pnl)).toLocaleString("en-IN")}`,
+          win: t.pnl >= 0,
+        });
+    });
+    return marks;
+  }, [boughtToday, selectedSymbol]);
 
   // Upstox login state: polled so the Connect button / LIVE badge stay current
   useEffect(() => {
@@ -925,6 +1080,7 @@ export default function TradePilotDashboard() {
           { id: "options", label: "Options Scanner & Greeks", icon: Layers },
           { id: "chart", label: "Live Interactive Charts", icon: BarChart2 },
           { id: "paper", label: "Paper Trading Terminal", icon: Shield },
+          { id: "news", label: "Live News", icon: Radio },
           { id: "history", label: "Trade History & P&L", icon: History },
           { id: "backtest", label: "Backtesting Lab", icon: Sliders },
           { id: "settings", label: "API & Daily Routine", icon: ExternalLink },
@@ -934,7 +1090,10 @@ export default function TradePilotDashboard() {
           return (
             <button
               key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
+              onClick={() => {
+                if (tab.id === "news" || activeTab === "news") markNewsSeen();
+                setActiveTab(tab.id as any);
+              }}
               className={`flex items-center space-x-1.5 px-3 py-1.5 rounded transition whitespace-nowrap ${
                 isActive
                   ? "bg-surfaceHover text-white font-semibold border-b-2 border-bullish"
@@ -943,6 +1102,11 @@ export default function TradePilotDashboard() {
             >
               <Icon className={`w-3.5 h-3.5 ${isActive ? "text-bullish" : ""}`} />
               <span>{tab.label}</span>
+              {tab.id === "news" && activeTab !== "news" && newsUnread > 0 && (
+                <span className="ml-1 px-1.5 py-0.2 rounded-full bg-warning text-black font-black text-[10px]">
+                  {newsUnread > 99 ? "99+" : newsUnread}
+                </span>
+              )}
               {tab.id === "signals" && (activeBuySignals.length > 0 || activeSellSignals.length > 0) && (
                 <span className="ml-1 px-1.5 py-0.2 rounded-full bg-bullish text-black font-black text-[10px]">
                   {activeBuySignals.length + activeSellSignals.length}
@@ -1838,11 +2002,25 @@ export default function TradePilotDashboard() {
                   onChange={(e) => setSelectedSymbol(e.target.value)}
                   className="bg-background border border-surfaceBorder px-3 py-1.5 rounded text-xs text-white font-mono font-bold focus:outline-none focus:border-bullish"
                 >
-                  {quotes.map((q) => (
-                    <option key={q.symbol} value={q.symbol}>
-                      {q.symbol} (₹{q.ltp.toFixed(2)})
-                    </option>
-                  ))}
+                  {boughtToday.length > 0 && (
+                    <optgroup label="Bought today">
+                      {boughtToday.map((b) => (
+                        <option key={`b-${b.underlying}`} value={b.underlying}>
+                          {b.underlying} · {b.sides.join("/")} {b.open ? "(open)" : "(closed)"}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {!quotes.some((q) => q.symbol === selectedSymbol) && !boughtToday.some((b) => b.underlying === selectedSymbol) && (
+                    <option value={selectedSymbol}>{selectedSymbol}</option>
+                  )}
+                  <optgroup label="Watchlist">
+                    {quotes.map((q) => (
+                      <option key={q.symbol} value={q.symbol}>
+                        {q.symbol} (₹{q.ltp.toFixed(2)})
+                      </option>
+                    ))}
+                  </optgroup>
                 </select>
               </div>
 
@@ -1863,15 +2041,44 @@ export default function TradePilotDashboard() {
               </div>
             </div>
 
+            {/* Every stock bought today, added automatically; the newest buy opens on the chart by itself */}
+            <div className="bg-surface border border-surfaceBorder p-3 rounded-lg flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+              <span className="text-mutedText mr-1">Bought today:</span>
+              {boughtToday.length === 0 && <span className="text-mutedText">nothing yet · each stock TradePilot buys appears here and opens on the chart automatically</span>}
+              {boughtToday.map((b) => (
+                <button
+                  key={b.underlying}
+                  onClick={() => setSelectedSymbol(b.underlying)}
+                  className={`px-2 py-1 rounded border transition flex items-center gap-1.5 ${
+                    selectedSymbol === b.underlying ? "bg-surfaceHover border-bullish text-white" : "bg-background border-surfaceBorder text-lightText hover:border-bullish/50"
+                  }`}
+                >
+                  {b.open && <span className="w-1.5 h-1.5 rounded-full bg-bullish animate-pulse" title="Open position" />}
+                  <span className="font-bold">{b.underlying}</span>
+                  <span className="text-mutedText">{b.sides.join("/")}</span>
+                  <span className={b.pnl >= 0 ? "text-bullish" : "text-bearish"}>
+                    {b.pnl >= 0 ? "+" : "−"}₹{Math.abs(Math.round(b.pnl)).toLocaleString("en-IN")}
+                  </span>
+                </button>
+              ))}
+            </div>
+
             <TradingViewChart
               candles={chartCandles}
               symbol={selectedSymbol}
               timeframe={selectedTimeframe}
+              trades={chartTradeMarks}
             />
           </div>
         )}
 
         {/* ======================= TAB 7: PAPER TRADING TERMINAL ======================= */}
+        {activeTab === "news" && (
+          <div className="max-w-7xl mx-auto">
+            <LiveNews news={news} lastSeen={newsHighlightFrom} onOpenChart={openNewsChart} />
+          </div>
+        )}
+
         {activeTab === "paper" && (
           <div className="space-y-4 max-w-7xl mx-auto">
             {/* Portfolio Summary Cards */}
@@ -2767,6 +2974,40 @@ export default function TradePilotDashboard() {
           </div>
         )}
       </main>
+
+      {/* Live news pop-ups (bottom right) */}
+      {newsToasts.length > 0 && (
+        <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 w-[380px] max-w-[calc(100vw-2rem)]">
+          {newsToasts.map((n) => (
+            <div key={n.id} className="bg-surface border border-warning/50 shadow-xl rounded-lg p-3 text-xs">
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="flex items-center gap-1.5 font-bold text-warning">
+                  <Radio className="w-3.5 h-3.5" /> {n.kind === "EXCHANGE" ? "NSE filing" : n.source}
+                  {n.symbols.map((sym) => (
+                    <span key={sym} className="px-1.5 rounded bg-surfaceHover text-lightText font-mono text-[10px]">
+                      {sym}
+                      {n.held.includes(sym) ? " · HELD" : n.high_volume.includes(sym) ? " · HIGH VOL" : ""}
+                    </span>
+                  ))}
+                </span>
+                <button onClick={() => setNewsToasts((t) => t.filter((x) => x.id !== n.id))} className="text-mutedText hover:text-white" title="Dismiss">
+                  <XCircle className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <button
+                onClick={() => {
+                  markNewsSeen();
+                  setActiveTab("news");
+                  setNewsToasts((t) => t.filter((x) => x.id !== n.id));
+                }}
+                className="text-left text-lightText hover:text-white"
+              >
+                {n.title}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
