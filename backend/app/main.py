@@ -292,6 +292,7 @@ async def _enter_options(provider, underlying: str, option_type: str, strategy: 
         if ok:
             opened += 1
             extra = {"spot_stop": spot_stop, "underlying": underlying} if spot_stop else {"underlying": underlying}
+            extra["entry_spot"] = opt.get("spot")      # stock price at the buy, for the position's stock chart
             extra["entry_no"] = max(1, pdh_detector.entries_today(underlying, now_ist.date())) if strategy in ("PDH_BREAKOUT", "PDL_BREAKDOWN") else 1
             if trail and settings.OPTION_TRAIL_SL_PCT > 0:
                 extra.update(trail_pct=settings.OPTION_TRAIL_SL_PCT, trail_start_pct=settings.OPTION_TRAIL_START_PCT,

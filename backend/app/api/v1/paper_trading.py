@@ -258,6 +258,52 @@ async def get_pdh_filters():
     }
 
 
+@router.get("/positions/{position_id}/chart")
+async def get_position_chart(position_id: str, view: str = "option", timeframe: str = "5m", limit: int = 200):
+    """Candles for an open position (the option itself, or its stock) with buy / SL / target levels and % from entry."""
+    from app.paper_trading.position_chart import (option_levels, parse_option_symbol, spot_at, stock_levels,
+                                                  _as_dt)
+    from app.providers.factory import get_market_data_provider
+    from app.strategies.hv_orb import IST
+    pos = paper_engine.positions.get(position_id)
+    if not pos or pos.get("status") != "OPEN":
+        raise HTTPException(status_code=404, detail="Position not open")
+    pos = dict(pos, has_target=pos["target_1"] < paper_engine.NO_TARGET)
+    provider = get_market_data_provider()
+    opt = parse_option_symbol(pos["symbol"])
+    underlying = (pos.get("underlying") or (opt[0] if opt else pos["symbol"].split(" ")[0])).upper()
+    opened = _as_dt(pos.get("opened_at"))
+    limit = max(50, min(limit, 500))
+
+    if view == "option" and pos.get("is_option"):
+        hist = getattr(provider, "historical", None)
+        key = pos.get("instrument_key")
+        candles = await hist.get_candles(key, timeframe=timeframe, limit=limit) if hist and key else []
+        levels = option_levels(pos)
+        title = pos["symbol"]
+    else:
+        view = "stock"
+        candles = await provider.get_historical_candles(underlying, timeframe=timeframe, limit=limit)
+        entry_spot = pos.get("entry_spot")
+        if not entry_spot:
+            # older positions: stock price from the 1-minute candle when the option was bought
+            m1 = await provider.get_historical_candles(underlying, timeframe="1m", limit=400)
+            entry_spot = spot_at(m1, opened.astimezone(IST) if opened else None) or spot_at(candles, opened)
+        quotes = await provider.get_quotes([underlying])
+        q = quotes.get(underlying)
+        spot_ltp = float(q.ltp) if q else (float(candles[-1].close) if candles else None)
+        levels = stock_levels(pos, entry_spot, spot_ltp)
+        title = underlying
+    bars = [{"time": int(c.timestamp.timestamp()), "open": c.open, "high": c.high, "low": c.low, "close": c.close,
+             "volume": int(c.volume or 0)} for c in candles]
+    return {
+        "view": view, "title": title, "symbol": pos["symbol"], "underlying": underlying, "timeframe": timeframe,
+        "entry_time": int(opened.timestamp()) if opened else None, "candles": bars, "levels": levels,
+        "note": ("Option stop loss / target converted to stock prices with the option's delta at entry (approximate)."
+                 if view == "stock" and pos.get("is_option") else ""),
+    }
+
+
 @router.get("/high-volume")
 async def get_high_volume():
     """F&O stocks trading well above normal volume now: calls side (stock up), puts side (stock down)."""

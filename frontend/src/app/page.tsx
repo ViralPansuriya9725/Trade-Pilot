@@ -77,6 +77,7 @@ import {
 
 import TradingViewChart, { TradeMark } from "@/components/TradingViewChart";
 import LiveNews, { isAlertWorthy } from "@/components/LiveNews";
+import PositionChartModal from "@/components/PositionChartModal";
 
 const fmtDay = (d?: string | null) =>
   d ? new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : "—";
@@ -263,6 +264,9 @@ export default function TradePilotDashboard() {
     setSelectedSymbol(sym);
     setActiveTab("chart");
   }
+
+  // Equity / option chart window for one open position
+  const [posChart, setPosChart] = useState<{ id: string; view: "option" | "stock"; isOption: boolean } | null>(null);
 
   // Stocks bought today: shown on the Live Interactive Charts tab, and the chart jumps to each new buy
   const [todayTrades, setTodayTrades] = useState<ClosedTrade[]>([]);
@@ -2314,6 +2318,7 @@ export default function TradePilotDashboard() {
                   <thead className="bg-surfaceHover/80 text-mutedText uppercase">
                     <tr>
                       <th className="py-2.5 px-3">Symbol</th>
+                      <th className="py-2.5 px-3">Charts</th>
                       <th className="py-2.5 px-3">Side</th>
                       <th className="py-2.5 px-3">Qty</th>
                       <th className="py-2.5 px-3">Entry (₹)</th>
@@ -2337,6 +2342,24 @@ export default function TradePilotDashboard() {
                             <span className="ml-1.5 px-1 rounded text-[9px] font-bold bg-warning/15 text-warning" title="Bought again after a stop loss, on a fresh break of yesterday's high">
                               RE-ENTRY #{pos.entry_no}
                             </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <button
+                            onClick={() => setPosChart({ id: pos.id, view: "stock", isOption: pos.is_option })}
+                            className="px-2 py-0.5 rounded text-[10px] font-bold border border-surfaceBorder bg-surfaceHover text-lightText hover:border-bullish/60 hover:text-white mr-1"
+                            title="Stock chart with buy price, stop loss and target"
+                          >
+                            Equity chart
+                          </button>
+                          {pos.is_option && (
+                            <button
+                              onClick={() => setPosChart({ id: pos.id, view: "option", isOption: true })}
+                              className="px-2 py-0.5 rounded text-[10px] font-bold border border-surfaceBorder bg-surfaceHover text-lightText hover:border-bullish/60 hover:text-white"
+                              title="Option premium chart with buy price, stop loss and target"
+                            >
+                              Option chart
+                            </button>
                           )}
                         </td>
                         <td className="py-2.5 px-3">
@@ -2387,7 +2410,7 @@ export default function TradePilotDashboard() {
                     ))}
                     {paperPositions.length === 0 && (
                       <tr>
-                        <td colSpan={13} className="py-8 text-center text-mutedText text-xs font-mono">
+                        <td colSpan={14} className="py-8 text-center text-mutedText text-xs font-mono">
                           No open positions. Automated signals will execute when confirmed.
                         </td>
                       </tr>
@@ -2795,6 +2818,16 @@ export default function TradePilotDashboard() {
           </div>
         )}
       </main>
+
+      {posChart && (
+        <PositionChartModal
+          key={posChart.id}
+          positionId={posChart.id}
+          initialView={posChart.view}
+          isOption={posChart.isOption}
+          onClose={() => setPosChart(null)}
+        />
+      )}
 
       {/* Live news pop-ups (bottom right) */}
       {newsToasts.length > 0 && (

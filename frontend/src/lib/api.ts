@@ -202,6 +202,35 @@ export async function fetchNews(limit: number = 300): Promise<NewsResponse> {
   return res.json();
 }
 
+export interface PositionChartLevel {
+  kind: "entry" | "sl" | "target" | "ltp";
+  label: string;
+  price: number;
+  pct: number | null;
+  approx: boolean;
+}
+
+export interface PositionChart {
+  view: "option" | "stock";
+  title: string;
+  symbol: string;
+  underlying: string;
+  timeframe: string;
+  entry_time: number | null;
+  candles: { time: number; open: number; high: number; low: number; close: number; volume: number }[];
+  levels: PositionChartLevel[];
+  note: string;
+}
+
+export async function fetchPositionChart(id: string, view: "option" | "stock", timeframe: string): Promise<PositionChart> {
+  const res = await fetch(`${API_BASE}/paper/positions/${encodeURIComponent(id)}/chart?view=${view}&timeframe=${timeframe}`, {
+    cache: "no-store",
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Could not load chart");
+  return data;
+}
+
 export interface TradeSizing {
   mode: "AMOUNT" | "LOTS";
   amount: number;
