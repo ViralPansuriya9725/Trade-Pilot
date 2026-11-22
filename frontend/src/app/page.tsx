@@ -45,6 +45,9 @@ import {
   fetchPdhFilters,
   fetchHighVolume,
   fetchNews,
+  fetchBackupStatus,
+  runBackupNow,
+  BackupStatus,
   NewsResponse,
   NewsItem,
   HighVolume,
@@ -263,6 +266,24 @@ export default function TradePilotDashboard() {
   function openNewsChart(sym: string) {
     setSelectedSymbol(sym);
     setActiveTab("chart");
+  }
+
+  // Daily OneDrive backup (API & Daily Routine tab)
+  const [backup, setBackup] = useState<BackupStatus | null>(null);
+  const [backupMsg, setBackupMsg] = useState("");
+  useEffect(() => {
+    if (activeTab !== "settings") return;
+    fetchBackupStatus().then(setBackup).catch(() => {});
+  }, [activeTab]);
+  async function handleBackupNow() {
+    setBackupMsg("Backing up…");
+    try {
+      const r = await runBackupNow();
+      setBackupMsg(`Done: ${r.files} files copied at ${new Date(r.backed_up_at).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" })}`);
+      fetchBackupStatus().then(setBackup).catch(() => {});
+    } catch (e: any) {
+      setBackupMsg(e.message);
+    }
   }
 
   // Equity / option chart window for one open position
@@ -2744,6 +2765,36 @@ export default function TradePilotDashboard() {
         {/* ======================= TAB 10: SETTINGS & DAILY ROUTINE ======================= */}
         {activeTab === "settings" && (
           <div className="space-y-4 max-w-4xl mx-auto">
+            {/* Daily OneDrive backup */}
+            <div className="bg-surface border border-surfaceBorder rounded-lg p-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-bold text-sm text-white">OneDrive Backup</h3>
+                  <p className="text-mutedText font-mono mt-0.5">
+                    Trade history, open positions and settings are copied to OneDrive every weekday at {backup?.time ?? "15:45"} ·
+                    daily copies kept {backup?.keep_days ?? 60} days · no login tokens are copied
+                  </p>
+                </div>
+                <button
+                  onClick={handleBackupNow}
+                  className="px-3 py-1.5 rounded text-xs font-semibold bg-bullish/10 text-bullish border border-bullish/40 hover:bg-bullish hover:text-black transition"
+                >
+                  Back up now
+                </button>
+              </div>
+              <div className="mt-2 font-mono text-mutedText space-y-0.5">
+                <div>Folder: <span className="text-lightText">{backup?.folder ?? (backup ? "OneDrive not found on this Mac" : "…")}</span></div>
+                <div>
+                  Last backup:{" "}
+                  <span className="text-lightText">
+                    {backup?.last ? `${new Date(backup.last.backed_up_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} · ${backup.last.files} files` : "none since the backend started"}
+                  </span>
+                </div>
+                {backup?.error && <div className="text-bearish">Last error: {backup.error}</div>}
+                {backupMsg && <div className="text-warning">{backupMsg}</div>}
+              </div>
+            </div>
+
             {/* Daily Routine Guide */}
             <div className="bg-surface border border-surfaceBorder rounded-lg p-4">
               <h3 className="font-bold text-sm text-white flex items-center space-x-2 mb-2">

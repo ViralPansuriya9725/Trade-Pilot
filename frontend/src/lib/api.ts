@@ -231,6 +231,29 @@ export async function fetchPositionChart(id: string, view: "option" | "stock", t
   return data;
 }
 
+export interface BackupStatus {
+  enabled: boolean;
+  time: string;
+  keep_days: number;
+  onedrive: string | null;
+  folder: string | null;
+  last: { backed_up_at: string; day: string; files: number; folder: string } | null;
+  error: string | null;
+}
+
+export async function fetchBackupStatus(): Promise<BackupStatus> {
+  const res = await fetch(`${API_BASE}/system/backup`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch backup status");
+  return res.json();
+}
+
+export async function runBackupNow(): Promise<{ files: number; folder: string; backed_up_at: string }> {
+  const res = await fetch(`${API_BASE}/system/backup`, { method: "POST" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Backup failed");
+  return data;
+}
+
 export interface TradeSizing {
   mode: "AMOUNT" | "LOTS";
   amount: number;

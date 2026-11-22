@@ -101,3 +101,24 @@ async def handle_upstox_callback(req: UpstoxAuthRequest):
 async def upstox_logout():
     session_store.clear()
     return {"success": True}
+
+
+@router.get("/backup")
+async def get_backup_status():
+    """Daily OneDrive backup: where it goes and the last copy made."""
+    from app.paper_trading.backup import daily_backup
+    return dict(daily_backup.status(settings.ONEDRIVE_BACKUP_DIR), enabled=settings.ONEDRIVE_BACKUP_ENABLED,
+                time=settings.BACKUP_TIME, keep_days=settings.BACKUP_KEEP_DAYS)
+
+
+@router.post("/backup")
+async def run_backup_now():
+    """Copy the data folder to OneDrive now (same as the daily 15:45 run)."""
+    import asyncio
+    from fastapi import HTTPException
+    from app.paper_trading.backup import daily_backup
+    try:
+        return await asyncio.get_running_loop().run_in_executor(
+            None, daily_backup.run_now, settings.ONEDRIVE_BACKUP_DIR, settings.BACKUP_KEEP_DAYS)
+    except (OSError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=500, detail=str(exc))

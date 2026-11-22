@@ -26,6 +26,7 @@ from app.api.v1.backtest import router as backtest_router
 from app.api.v1.system import router as system_router
 from app.api.v1.news import router as news_router
 from app.news.feed import news_feed
+from app.paper_trading.backup import daily_backup
 from app.api.websocket_router import router as ws_router, ws_hub
 from app.strategies.pdh_breakout import PDHBreakoutDetector
 
@@ -651,12 +652,17 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         news_feed.desktop_alerts = settings.BLOCK_DEAL_DESKTOP_ALERTS
         news_feed.start(get_market_data_provider)
 
+    # 6. Daily OneDrive backup of the data folder
+    if settings.ONEDRIVE_BACKUP_ENABLED:
+        daily_backup.start(settings)
+
     yield
 
     # Teardown
     if stream_task:
         stream_task.cancel()
     news_feed.stop()
+    daily_backup.stop()
     scheduler.stop()
     await provider.disconnect()
 

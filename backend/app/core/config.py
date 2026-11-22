@@ -107,6 +107,12 @@ class Settings(BaseSettings):
 
     # Live news panel (NSE filings + market headlines), display only
     NEWS_ENABLED: bool = True
+
+    # Daily copy of backend/data (trade history, positions, settings) to OneDrive after the close
+    ONEDRIVE_BACKUP_ENABLED: bool = True
+    ONEDRIVE_BACKUP_DIR: str = ""           # empty: the OneDrive app's folder on this Mac
+    BACKUP_TIME: str = "15:45"              # IST, weekdays
+    BACKUP_KEEP_DAYS: int = 60              # daily copies older than this are removed
     BLOCK_DEAL_DESKTOP_ALERTS: bool = True  # Mac notification banner for every new block deal
 
     # High-volume list on the dashboard (display only, no trades)
