@@ -33,3 +33,20 @@ def test_auto_summary_matches_an_account_without_manual_trades():
         assert abs(getattr(a, f) - getattr(b, f)) < 0.01, (f, getattr(a, f), getattr(b, f))
     full = both.get_summary()
     assert full.open_positions_count == 2 and b.open_positions_count == 1          # the combined view still exists
+
+
+def test_manual_book_has_its_own_10_lakh_and_cash_check():
+    from app.core.config import settings
+    e = engine()
+    auto_before = e.book("AUTO")["free_cash"]
+    assert e.book("MANUAL")["capital"] == settings.MANUAL_CAPITAL == 1_000_000
+    buy(e, "GOLDM 27NOV 125000 PE", "MANUAL", price=200.0)            # 100 qty x 200 = 20,000 + charges
+    m = e.book("MANUAL")
+    assert 19_990 < m["used"] < 20_050                                # 100 x ~200 (incl. slippage)
+    assert 1_000_000 - 20_150 < m["free_cash"] < 1_000_000 - m["used"]
+    assert e.book("AUTO")["free_cash"] == auto_before                  # manual buy doesn't touch the auto account
+    # a manual buy bigger than the manual account is refused even though the auto account has cash
+    ok, msg, _ = e.execute_signal_entry(symbol="SILVER 28DEC 150000 CE", side="BUY", price=5000.0, stop_loss=4000.0,
+                                        target_1=9000, target_2=9000, target_3=9000, lot_size=30, is_option=True,
+                                        strategy="MANUAL", fixed_lots=7)          # 7 x 30 x 5000 = 10.5 L
+    assert not ok and "manual account" in msg

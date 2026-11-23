@@ -54,6 +54,7 @@ class Settings(BaseSettings):
 
     # Paper Trading Controls
     INITIAL_VIRTUAL_CAPITAL: float = 1_000_000.0  # 10 Lakhs INR
+    MANUAL_CAPITAL: float = 1_000_000.0           # separate virtual capital for your manual trades (10 Lakhs)
     MAX_RISK_PER_TRADE_PCT: float = 1.0  # 1% per trade
     MAX_CONCURRENT_POSITIONS: int = 5
     MAX_DAILY_LOSS_PCT: float = 3.0  # 3% daily circuit breaker

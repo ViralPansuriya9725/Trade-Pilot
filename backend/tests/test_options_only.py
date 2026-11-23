@@ -113,7 +113,7 @@ def test_invested_amount_full_premium_and_free_cash_limit():
     assert summary.available_balance == round(eng.current_balance - summary.used_margin, 2)
 
     # free cash, not total balance, limits new trades
-    eng.capital_in_use = lambda: eng.current_balance - 1_000   # almost all cash tied up in trades
+    eng.book = lambda which: {"free_cash": 1_000.0}   # almost all cash tied up in trades
     ok2, msg2, _ = eng.execute_signal_entry(
         symbol="SBIN 23NOV 1110 CE", side="BUY", price=15.0, stop_loss=10.5,
         target_1=19.5, target_2=24.0, target_3=28.5, lot_size=750, is_option=True,

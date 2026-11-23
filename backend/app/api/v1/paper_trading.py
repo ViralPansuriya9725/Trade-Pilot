@@ -385,7 +385,12 @@ async def manual_overview():
     worth = sum(p["current_price"] * p["quantity"] for p in open_pos)
     summary = paper_engine.history_summary(manual)
     open_pnl = sum(p["unrealized_pnl"] for p in open_pos)
+    book = paper_engine.book("MANUAL")
     return {
+        "capital": book["capital"],
+        "equity": round(book["equity"], 2),
+        "free_cash": round(book["free_cash"], 2),
+        "used": round(book["used"], 2),
         "today": paper_engine.today_pnl(where=is_manual),
         "booked_total": summary["net_pnl"],
         "open_pnl": round(open_pnl, 2),

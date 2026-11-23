@@ -393,6 +393,10 @@ export async function fetchLiveIndices(): Promise<LiveIndex[]> {
 }
 
 export interface ManualOverviewData {
+  capital: number;
+  equity: number;
+  free_cash: number;
+  used: number;
   today: { today_pnl: number; today_booked: number; today_open_mtm: number; today_closed_count: number; today_wins: number; today_losses: number };
   booked_total: number;
   open_pnl: number;

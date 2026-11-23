@@ -281,10 +281,11 @@ class PaperTradingEngine:
         # Option buying needs the full premium; equity intraday uses 5x MIS leverage
         margin_required = fill_price * quantity if is_option else (fill_price * quantity) / 5.0
 
-        free_cash = self.current_balance - self.capital_in_use()
+        book = "MANUAL" if strategy == "MANUAL" else "AUTO"   # each book has its own virtual capital
+        free_cash = self.book(book)["free_cash"]
         if free_cash < margin_required + charges["total_charges"]:
-            return False, (f"Not enough free cash: needs ₹{margin_required + charges['total_charges']:,.0f}, "
-                           f"₹{free_cash:,.0f} available."), None
+            return False, (f"Not enough free cash in the {book.lower()} account: needs "
+                           f"₹{margin_required + charges['total_charges']:,.0f}, ₹{free_cash:,.0f} available."), None
 
         position_id = str(uuid.uuid4())[:8]
         order_id = f"ORD_{uuid.uuid4().hex[:6].upper()}"
@@ -573,26 +574,42 @@ class PaperTradingEngine:
             "profit_factor": round(gross_win / gross_loss, 2) if gross_loss else None,
         }
 
+    # ---- two books: TradePilot's automatic trades and your manual trades, each with its own capital
+    def book(self, which: str) -> Dict[str, float]:
+        """Cash and P&L of one book. AUTO starts with initial_capital, MANUAL with settings.MANUAL_CAPITAL.
+        The engine keeps one running balance; a book's share is worked out from its own trades."""
+        is_manual = lambda t: (t.get("strategy") or "") == "MANUAL"
+        mine = is_manual if which == "MANUAL" else (lambda t: not is_manual(t))
+        open_pos = [p for p in self.positions.values() if p["status"] == "OPEN"]
+        man_open = [p for p in open_pos if is_manual(p)]
+        man_closed = [t for t in self.closed_trades if is_manual(t)]
+        # what manual trades have done to the running balance: booked net P&L, minus entry charges still open
+        manual_cash = sum(t["net_pnl"] for t in man_closed) - sum(p.get("total_charges", 0.0) for p in man_open)
+        if which == "MANUAL":
+            balance = float(getattr(settings, "MANUAL_CAPITAL", self.initial_capital)) + manual_cash
+            start = float(getattr(settings, "MANUAL_CAPITAL", self.initial_capital))
+        else:
+            balance = self.current_balance - manual_cash
+            start = self.initial_capital
+        mine_open = [p for p in open_pos if mine(p)]
+        used = sum(self.capital_blocked(p) for p in mine_open)
+        unrealized = sum(p["unrealized_pnl"] for p in mine_open)
+        return {"capital": start, "balance": balance, "used": used, "free_cash": balance - used,
+                "unrealized": unrealized, "equity": balance + unrealized}
+
     def _auto_summary(self) -> PaperAccountSummary:
         is_manual = lambda t: (t.get("strategy") or "") == "MANUAL"
         auto = lambda t: not is_manual(t)
         open_pos = [p for p in self.positions.values() if p["status"] == "OPEN"]
         auto_open = [p for p in open_pos if auto(p)]
-        man_open = [p for p in open_pos if is_manual(p)]
-        man_closed = [t for t in self.closed_trades if is_manual(t)]
-        # manual P&L (booked after charges + still open) and the cash manual trades hold
-        manual_pnl = sum(t["net_pnl"] for t in man_closed) + sum(p["unrealized_pnl"] - p.get("total_charges", 0.0)
-                                                                 for p in man_open)
-        manual_blocked = sum(self.capital_blocked(p) for p in man_open)
-        equity = self.get_current_equity() - manual_pnl
-        used = self.capital_in_use() - manual_blocked
+        b = self.book("AUTO")
+        equity, used = b["equity"], b["used"]
         hist = self.history_summary([t for t in self.closed_trades if auto(t)])
         gross_loss = abs(sum(t["net_pnl"] for t in self.closed_trades if auto(t) and t["net_pnl"] < 0))
         return PaperAccountSummary(
             initial_capital=self.initial_capital,
             current_equity=round(equity, 2),
-            available_balance=round(self.current_balance + sum(p.get("total_charges", 0.0) for p in man_open)
-                                    - sum(t["net_pnl"] for t in man_closed) - used, 2),
+            available_balance=round(b["free_cash"], 2),
             used_margin=round(used, 2),
             total_invested=round(sum(self.invested_amount(p) for p in auto_open), 2),
             current_value=round(sum(p["current_price"] * p["quantity"] for p in auto_open), 2),

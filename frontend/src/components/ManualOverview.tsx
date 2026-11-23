@@ -25,11 +25,17 @@ export default function ManualOverview({ refreshKey }: { refreshKey: number }) {
   const s = d?.summary;
   const cards = [
     {
+      label: "Virtual capital (manual)",
+      value: inr(d?.equity ?? d?.capital ?? 1000000),
+      cls: "text-white",
+      sub: `Started with ${inr(d?.capital ?? 1000000)} · free cash ${inr(d?.free_cash)}`,
+      hl: true,
+    },
+    {
       label: "Today's P&L",
       value: signed(d?.today.today_pnl),
       cls: tone(d?.today.today_pnl),
       sub: `Booked ${signed(d?.today.today_booked)} · Open ${signed(d?.today.today_open_mtm)}`,
-      hl: true,
     },
     {
       label: "Total P&L (manual)",
@@ -47,7 +53,7 @@ export default function ManualOverview({ refreshKey }: { refreshKey: number }) {
       label: "Invested now",
       value: inr(d?.invested_now),
       cls: "text-white",
-      sub: `Worth now ${inr(d?.worth_now)}`,
+      sub: `Worth now ${inr(d?.worth_now)} · ${d?.capital ? (((d.invested_now ?? 0) / d.capital) * 100).toFixed(1) : "0.0"}% of capital`,
     },
     {
       label: "Win rate",
@@ -56,7 +62,7 @@ export default function ManualOverview({ refreshKey }: { refreshKey: number }) {
       sub: `${s?.wins ?? 0} won / ${s?.losses ?? 0} lost · ${s?.trades ?? 0} closed`,
     },
     {
-      label: "Best / worst",
+      label: "Best / worst trade",
       value: `${signed(s?.best_trade)}`,
       cls: "text-bullish",
       sub: `Worst ${signed(s?.worst_trade)} · charges ${inr(s?.charges)}`,
@@ -67,10 +73,11 @@ export default function ManualOverview({ refreshKey }: { refreshKey: number }) {
     <div className="space-y-2">
       <div className="flex items-center justify-between">
         <h3 className="font-bold text-sm text-white">
-          Manual Trading Overview <span className="text-mutedText font-normal">· your own trades only, never mixed with TradePilot&apos;s automatic trades</span>
+          Manual Trading Overview{" "}
+          <span className="text-mutedText font-normal">· separate ₹10 lakh paper account, never mixed with TradePilot&apos;s automatic trades</span>
         </h3>
       </div>
-      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3">
         {cards.map((c) => (
           <div key={c.label} className={`bg-surface border rounded-lg p-3.5 ${c.hl ? "border-warning/50" : "border-surfaceBorder"}`}>
             <div className="text-xs text-mutedText font-mono uppercase">{c.label}</div>
