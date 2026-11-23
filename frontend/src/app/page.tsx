@@ -25,6 +25,7 @@ import {
   Bell,
   Radio,
   Zap,
+  Briefcase,
 } from "lucide-react";
 
 import {
@@ -81,6 +82,7 @@ import {
 import TradingViewChart, { TradeMark } from "@/components/TradingViewChart";
 import LiveNews, { isAlertWorthy } from "@/components/LiveNews";
 import PositionChartModal from "@/components/PositionChartModal";
+import BrokersPanel from "@/components/BrokersPanel";
 
 const fmtDay = (d?: string | null) =>
   d ? new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : "—";
@@ -108,6 +110,7 @@ export default function TradePilotDashboard() {
     | "chart"
     | "paper"
     | "news"
+    | "brokers"
     | "history"
     | "settings"
   >("overview");
@@ -268,6 +271,11 @@ export default function TradePilotDashboard() {
     setActiveTab("chart");
   }
 
+  // Back from a broker's login page (?broker=...): open the Brokers tab, which shows the result
+  useEffect(() => {
+    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("broker")) setActiveTab("brokers");
+  }, []);
+
   // Daily OneDrive backup (API & Daily Routine tab)
   const [backup, setBackup] = useState<BackupStatus | null>(null);
   const [backupMsg, setBackupMsg] = useState("");
@@ -292,9 +300,15 @@ export default function TradePilotDashboard() {
   // Stocks bought today: shown on the Live Interactive Charts tab, and the chart jumps to each new buy
   const [todayTrades, setTodayTrades] = useState<ClosedTrade[]>([]);
   const knownPositionIdsRef = useRef<Set<string> | null>(null);
+  const [positionsReady, setPositionsReady] = useState(false);   // first real fetch done: don't announce old positions
   useEffect(() => {
     const load = () => {
-      fetchPaperPositions().then(setPaperPositions).catch(() => {});
+      fetchPaperPositions()
+        .then((p) => {
+          setPaperPositions(p);
+          setPositionsReady(true);
+        })
+        .catch(() => {});
       fetchTradeHistory(1).then((h) => setTodayTrades(h.trades)).catch(() => {});
     };
     load();
@@ -303,6 +317,7 @@ export default function TradePilotDashboard() {
   }, []);
 
   useEffect(() => {
+    if (!positionsReady) return;
     const open = paperPositions.filter((p) => p.status === "OPEN");
     const known = knownPositionIdsRef.current;
     knownPositionIdsRef.current = new Set(paperPositions.map((p) => p.id));
@@ -313,7 +328,7 @@ export default function TradePilotDashboard() {
     setSelectedSymbol(sym);
     setNotice(`Bought ${fresh.map((p) => p.symbol).join(", ")} · added to Live Interactive Charts`);
     setTimeout(() => setNotice(""), 15000);
-  }, [paperPositions]);
+  }, [paperPositions, positionsReady]);
 
   const boughtToday = useMemo(() => {
     const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
@@ -1085,6 +1100,7 @@ export default function TradePilotDashboard() {
           { id: "paper", label: "Paper Trading Terminal", icon: Shield },
           { id: "news", label: "Live News", icon: Radio },
           { id: "history", label: "Trade History & P&L", icon: History },
+          { id: "brokers", label: "Brokers", icon: Briefcase },
           { id: "settings", label: "API & Daily Routine", icon: ExternalLink },
         ].map((tab) => {
           const Icon = tab.icon;
@@ -2075,6 +2091,12 @@ export default function TradePilotDashboard() {
         )}
 
         {/* ======================= TAB 7: PAPER TRADING TERMINAL ======================= */}
+        {activeTab === "brokers" && (
+          <div className="max-w-6xl mx-auto">
+            <BrokersPanel />
+          </div>
+        )}
+
         {activeTab === "news" && (
           <div className="max-w-7xl mx-auto">
             <LiveNews news={news} lastSeen={newsHighlightFrom} onOpenChart={openNewsChart} />

@@ -20,5 +20,11 @@ frontend/out/
 backend/.upstox_session.json
 backend/.upstox_session.tmp
 
+# Other brokers: API app details and login sessions (private, never commit)
+backend/.broker_apps.json
+backend/.broker_apps.tmp
+backend/.broker_sessions.json
+backend/.broker_sessions.tmp
+
 # Paper trade history
 backend/data/

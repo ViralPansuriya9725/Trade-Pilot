@@ -254,6 +254,61 @@ export async function runBackupNow(): Promise<{ files: number; folder: string; b
   return data;
 }
 
+export interface BrokerAppField {
+  key: string;
+  label: string;
+  secret: boolean;
+  has_value: boolean;
+}
+
+export interface BrokerInfo {
+  id: string;
+  name: string;
+  login_kind: "oauth" | "token" | "credentials";
+  configured: boolean;
+  connected: boolean;
+  user_name: string | null;
+  user_id: string | null;
+  expires_at: string | null;
+  app_fields: BrokerAppField[];
+  redirect_uri: string | null;
+  docs_url: string;
+  last_error: string | null;
+}
+
+export interface BrokersStatus {
+  price_source: string;
+  active_source: string;
+  sources: string[];
+  last_used: string | null;
+  brokers: BrokerInfo[];
+  upstox: { id: string; name: string; connected: boolean; feed_connected: boolean; user_name: string | null; expires_at: string | null; login_path: string };
+}
+
+async function brokerCall<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}/brokers${path}`, {
+    cache: "no-store",
+    ...init,
+    headers: init?.body ? { "Content-Type": "application/json" } : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || `Request failed (${res.status})`);
+  return data;
+}
+
+export const fetchBrokers = () => brokerCall<BrokersStatus>("");
+export const saveBrokerApp = (id: string, fields: Record<string, string>) =>
+  brokerCall<BrokerInfo>(`/${id}/app`, { method: "POST", body: JSON.stringify({ fields }) });
+export const removeBroker = (id: string) => brokerCall<{ removed: string }>(`/${id}/app`, { method: "DELETE" });
+export const brokerFormLogin = (id: string, body: { access_token?: string; mpin?: string; totp?: string }) =>
+  brokerCall<BrokerInfo & { message: string }>(`/${id}/login`, { method: "POST", body: JSON.stringify(body) });
+export const brokerLogout = (id: string) => brokerCall<{ logged_out: string }>(`/${id}/logout`, { method: "POST" });
+export const testBrokerQuotes = (id: string) =>
+  brokerCall<{ broker: string; quotes: { symbol: string; ltp: number; change_pct: number }[] }>(`/${id}/test`);
+export const setPriceSource = (source: string) =>
+  brokerCall<BrokersStatus>("/price-source", { method: "POST", body: JSON.stringify({ source }) });
+export const brokerLoginUrl = (id: string) => `${API_BASE}/brokers/${id}/login`;
+
 export interface TradeSizing {
   mode: "AMOUNT" | "LOTS";
   amount: number;

@@ -211,6 +211,20 @@ class UpstoxProvider(MarketDataProvider):
         return await self.instruments.fno_stocks()
 
     async def get_quotes(self, symbols: List[str]) -> Dict[str, QuoteSchema]:
+        """Live quotes: Upstox's feed, or another connected broker per the dashboard's price-source choice."""
+        from app.brokers.hub import broker_hub, to_quote_schema
+        alt = broker_hub.quote_broker(upstox_live=bool(self.auth.get_token()) and self.ws.is_connected)
+        if alt is None:
+            broker_hub.last_source = "upstox"
+            return await self._upstox_quotes(symbols)
+        got = await broker_hub.quotes(alt, list(symbols))
+        quotes = {s: to_quote_schema(q, alt.id) for s, q in got.items()}
+        missing = [s for s in symbols if s not in quotes]
+        if missing and self.auth.get_token():
+            quotes.update(await self._upstox_quotes(missing))    # gaps (e.g. a symbol the broker lacks)
+        return quotes
+
+    async def _upstox_quotes(self, symbols: List[str]) -> Dict[str, QuoteSchema]:
         await self.instruments.sync_instruments()
         if settings.PDH_UNIVERSE.upper() == "FNO":
             await self.instruments.fno_stocks()   # keys for universe symbols

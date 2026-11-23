@@ -25,6 +25,7 @@ from app.api.v1.charts import router as charts_router
 from app.api.v1.backtest import router as backtest_router
 from app.api.v1.system import router as system_router
 from app.api.v1.news import router as news_router
+from app.api.v1.brokers import router as brokers_router
 from app.news.feed import news_feed
 from app.paper_trading.backup import daily_backup
 from app.api.websocket_router import router as ws_router, ws_hub
@@ -694,6 +695,7 @@ app.include_router(charts_router, prefix="/api/v1")
 app.include_router(backtest_router, prefix="/api/v1")
 app.include_router(system_router, prefix="/api/v1")
 app.include_router(news_router, prefix="/api/v1")
+app.include_router(brokers_router, prefix="/api/v1")
 
 # Mount WebSocket Router
 app.include_router(ws_router)
