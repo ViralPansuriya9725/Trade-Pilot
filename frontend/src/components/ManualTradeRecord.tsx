@@ -24,7 +24,17 @@ function when(iso: string | null | undefined) {
 }
 
 /** Separate record of the trades you placed from the Manual Trade panel: open ones and finished ones. */
-export default function ManualTradeRecord({ positions, refreshKey }: { positions: PaperPosition[]; refreshKey: number }) {
+export default function ManualTradeRecord({
+  positions,
+  refreshKey,
+  onExit,
+  onChart,
+}: {
+  positions: PaperPosition[];
+  refreshKey: number;
+  onExit: (pos: PaperPosition, portion: "all" | "half") => void;
+  onChart: (pos: PaperPosition) => void;
+}) {
   const [days, setDays] = useState(0);
   const [trades, setTrades] = useState<ClosedTrade[]>([]);
   const [summary, setSummary] = useState<SourceSummary | null>(null);
@@ -109,7 +119,19 @@ export default function ManualTradeRecord({ positions, refreshKey }: { positions
                 <td className={`py-2 px-2 font-bold ${cls(p.unrealized_pnl)}`}>
                   {signed(p.unrealized_pnl)} ({p.pnl_pct.toFixed(1)}%)
                 </td>
-                <td className="py-2 px-2 text-mutedText">—</td>
+                <td className="py-2 px-2 whitespace-nowrap">
+                  <button onClick={() => onChart(p)} className="px-1.5 py-0.5 rounded text-[10px] font-bold border border-surfaceBorder bg-surfaceHover text-lightText hover:text-white mr-1">
+                    Chart
+                  </button>
+                  <button onClick={() => onExit(p, "all")} className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-bearish/15 text-bearish border border-bearish/40 hover:bg-bearish hover:text-white mr-1">
+                    Exit
+                  </button>
+                  {p.lots && p.lots > 1 ? (
+                    <button onClick={() => onExit(p, "half")} className="px-1.5 py-0.5 rounded text-[10px] font-bold border border-surfaceBorder text-mutedText hover:text-white">
+                      Exit 50%
+                    </button>
+                  ) : null}
+                </td>
               </tr>
             ))}
             {trades.map((t) => (

@@ -87,6 +87,7 @@ import PositionChartModal from "@/components/PositionChartModal";
 import BrokersPanel from "@/components/BrokersPanel";
 import ManualTradePanel from "@/components/ManualTradePanel";
 import ManualTradeRecord from "@/components/ManualTradeRecord";
+import ManualOverview from "@/components/ManualOverview";
 import IndexLiveChart from "@/components/IndexLiveChart";
 
 const fmtDay = (d?: string | null) =>
@@ -100,6 +101,7 @@ export default function TradePilotDashboard() {
     | "overview"
     | "options"
     | "paper"
+    | "manual"
     | "news"
     | "brokers"
     | "history"
@@ -303,6 +305,9 @@ export default function TradePilotDashboard() {
       setBackupMsg(e.message);
     }
   }
+
+  // TradePilot's own (automatic) open positions; manual ones live on the Manual Trading tab
+  const autoPositions = paperPositions.filter((p) => p.strategy !== "MANUAL");
 
   // Bumped after a manual buy so the Manual Trade Record refreshes at once
   const [manualRefresh, setManualRefresh] = useState(0);
@@ -769,7 +774,7 @@ export default function TradePilotDashboard() {
 
   const todayCard = (
     <div className={`bg-surface border rounded-lg p-3.5 ${(paperAcct?.today_pnl ?? 0) >= 0 ? "border-bullish/50" : "border-bearish/50"}`}>
-      <div className="text-xs text-mutedText font-mono uppercase">Today&apos;s P&amp;L</div>
+      <div className="text-xs text-mutedText font-mono uppercase">Today&apos;s P&amp;L · auto trades</div>
       <div className={`text-xl font-bold mt-1 tabular-nums ${pnlCls(paperAcct?.today_pnl)}`}>
         {signedInr(paperAcct?.today_pnl)}
         <span className="text-xs font-semibold ml-1.5">({todayPct >= 0 ? "+" : ""}{todayPct.toFixed(2)}%)</span>
@@ -962,9 +967,9 @@ export default function TradePilotDashboard() {
               className={`text-xs font-mono font-bold px-2.5 py-1 rounded border tabular-nums ${
                 (paperAcct.today_pnl ?? 0) >= 0 ? "border-bullish/40 bg-bullish/10 text-bullish" : "border-bearish/40 bg-bearish/10 text-bearish"
               }`}
-              title="Today's P&L: booked today + today's move on open trades"
+              title="Today's P&L of TradePilot's automatic trades (manual trades: Manual Trading tab)"
             >
-              TODAY {signedInr(paperAcct.today_pnl)}
+              AUTO TODAY {signedInr(paperAcct.today_pnl)}
             </span>
           )}
           {notice && (
@@ -1019,6 +1024,7 @@ export default function TradePilotDashboard() {
           { id: "overview", label: "Overview", icon: Activity },
           { id: "options", label: "Options Scanner & Greeks", icon: Layers },
           { id: "paper", label: "Paper Trading Terminal", icon: Shield },
+          { id: "manual", label: "Manual Trading", icon: DollarSign },
           { id: "news", label: "Live News", icon: Radio },
           { id: "history", label: "Trade History & P&L", icon: History },
           { id: "brokers", label: "Brokers", icon: Briefcase },
@@ -1158,7 +1164,7 @@ export default function TradePilotDashboard() {
             <div className="bg-surface border border-warning/40 rounded-lg p-4">
               <div className="flex items-center justify-between pb-3 border-b border-surfaceBorder mb-3">
                 <h3 className="font-bold text-sm text-white">
-                  Carried Forward Positions ({paperPositions.filter((p) => p.carried_forward).length})
+                  Carried Forward Positions ({autoPositions.filter((p) => p.carried_forward).length})
                 </h3>
                 <span className="text-xs text-mutedText font-mono">
                   Held overnight · exit at stop loss, target or expiry day 15:15
@@ -1181,7 +1187,7 @@ export default function TradePilotDashboard() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-surfaceBorder">
-                    {paperPositions
+                    {autoPositions
                       .filter((p) => p.carried_forward)
                       .map((pos) => (
                         <tr key={pos.id} className="hover:bg-surfaceHover/50 transition">
@@ -1214,7 +1220,7 @@ export default function TradePilotDashboard() {
                           <td className="py-2.5 px-3">{exitButtons(pos)}</td>
                         </tr>
                       ))}
-                    {paperPositions.filter((p) => p.carried_forward).length === 0 && (
+                    {autoPositions.filter((p) => p.carried_forward).length === 0 && (
                       <tr>
                         <td colSpan={10} className="py-6 text-center text-mutedText text-xs font-mono">
                           No positions carried forward. Today&apos;s buys appear here from the next trading day.
@@ -1359,6 +1365,33 @@ export default function TradePilotDashboard() {
         )}
 
         {/* ======================= TAB 7: PAPER TRADING TERMINAL ======================= */}
+        {/* ======================= MANUAL TRADING (your own trades only) ======================= */}
+        {activeTab === "manual" && (
+          <div className="space-y-4 max-w-7xl mx-auto">
+            <ManualOverview refreshKey={manualRefresh} />
+
+            {/* Manual paper trade: search -> expiry -> strike -> buy */}
+            <ManualTradePanel
+              onBought={() => {
+                fetchPaperPositions().then(setPaperPositions).catch(() => {});
+                fetchPaperAccount().then(setPaperAcct).catch(() => {});
+                setManualRefresh((n) => n + 1);
+              }}
+            />
+
+            {/* Record: open + closed manual trades, with Exit and Chart */}
+            <ManualTradeRecord
+              positions={paperPositions}
+              refreshKey={manualRefresh}
+              onExit={async (pos, portion) => {
+                await handleExitPosition(pos, portion);
+                setManualRefresh((n) => n + 1);
+              }}
+              onChart={(pos) => setPosChart({ id: pos.id, view: "option", isOption: pos.is_option })}
+            />
+          </div>
+        )}
+
         {activeTab === "brokers" && (
           <div className="max-w-6xl mx-auto">
             <BrokersPanel />
@@ -1373,18 +1406,6 @@ export default function TradePilotDashboard() {
 
         {activeTab === "paper" && (
           <div className="space-y-4 max-w-7xl mx-auto">
-            {/* Manual paper trade: search -> expiry -> strike -> buy */}
-            <ManualTradePanel
-              onBought={() => {
-                fetchPaperPositions().then(setPaperPositions).catch(() => {});
-                fetchPaperAccount().then(setPaperAcct).catch(() => {});
-                setManualRefresh((n) => n + 1);
-              }}
-            />
-
-            {/* Separate record of your own (manual) trades */}
-            <ManualTradeRecord positions={paperPositions} refreshKey={manualRefresh} />
-
             {/* Portfolio Summary Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
               {todayCard}
@@ -1629,7 +1650,10 @@ export default function TradePilotDashboard() {
             {/* Open Positions Table */}
             <div className="bg-surface border border-surfaceBorder rounded-lg p-4">
               <div className="flex items-center justify-between pb-3 border-b border-surfaceBorder mb-3">
-                <h3 className="font-bold text-sm text-white">Active Open Positions ({paperPositions.length})</h3>
+                <h3 className="font-bold text-sm text-white">
+                  Active Open Positions ({autoPositions.length})
+                  <span className="text-mutedText font-normal text-xs"> · automatic trades · manual trades are on the Manual Trading tab</span>
+                </h3>
                 <span className="text-xs text-mutedText font-mono">
                   Slippage & statutory costs applied realistically
                 </span>
@@ -1657,7 +1681,7 @@ export default function TradePilotDashboard() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-surfaceBorder">
-                    {paperPositions.map((pos) => (
+                    {autoPositions.map((pos) => (
                       <tr key={pos.id} className="hover:bg-surfaceHover/50 transition">
                         <td className="py-2.5 px-3 font-bold text-white whitespace-nowrap">
                           {pos.symbol}
@@ -1731,7 +1755,7 @@ export default function TradePilotDashboard() {
                         <td className="py-2.5 px-3">{exitButtons(pos)}</td>
                       </tr>
                     ))}
-                    {paperPositions.length === 0 && (
+                    {autoPositions.length === 0 && (
                       <tr>
                         <td colSpan={14} className="py-8 text-center text-mutedText text-xs font-mono">
                           No open positions. Automated signals will execute when confirmed.

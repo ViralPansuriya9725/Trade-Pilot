@@ -126,7 +126,7 @@ class PaperTradingEngine:
         import pytz
         return datetime.now(pytz.timezone("Asia/Kolkata")).date().isoformat()
 
-    def today_pnl(self, today=None) -> Dict[str, Any]:
+    def today_pnl(self, today=None, where=None) -> Dict[str, Any]:
         """Today's P&L: trades closed today (net) + partial bookings today + today's move on open trades.
 
         Open trades bought today count from entry; carried trades from yesterday's close
@@ -145,11 +145,12 @@ class PaperTradingEngine:
                 d = d.replace(tzinfo=timezone.utc)
             return d.astimezone(ist).date() == today
 
-        closed = [t for t in self.closed_trades if closed_today(t)]
+        keep = where or (lambda _t: True)     # e.g. only manual trades
+        closed = [t for t in self.closed_trades if closed_today(t) and keep(t)]
         booked = sum(t["net_pnl"] for t in closed)
         open_mtm = 0.0
         for p in self.positions.values():
-            if p["status"] != "OPEN":
+            if p["status"] != "OPEN" or not keep(p):
                 continue
             booked += (p.get("realized_by_day") or {}).get(iso, 0.0)
             ref = p["entry_price"]
@@ -572,6 +573,46 @@ class PaperTradingEngine:
             "profit_factor": round(gross_win / gross_loss, 2) if gross_loss else None,
         }
 
+    def _auto_summary(self) -> PaperAccountSummary:
+        is_manual = lambda t: (t.get("strategy") or "") == "MANUAL"
+        auto = lambda t: not is_manual(t)
+        open_pos = [p for p in self.positions.values() if p["status"] == "OPEN"]
+        auto_open = [p for p in open_pos if auto(p)]
+        man_open = [p for p in open_pos if is_manual(p)]
+        man_closed = [t for t in self.closed_trades if is_manual(t)]
+        # manual P&L (booked after charges + still open) and the cash manual trades hold
+        manual_pnl = sum(t["net_pnl"] for t in man_closed) + sum(p["unrealized_pnl"] - p.get("total_charges", 0.0)
+                                                                 for p in man_open)
+        manual_blocked = sum(self.capital_blocked(p) for p in man_open)
+        equity = self.get_current_equity() - manual_pnl
+        used = self.capital_in_use() - manual_blocked
+        hist = self.history_summary([t for t in self.closed_trades if auto(t)])
+        gross_loss = abs(sum(t["net_pnl"] for t in self.closed_trades if auto(t) and t["net_pnl"] < 0))
+        return PaperAccountSummary(
+            initial_capital=self.initial_capital,
+            current_equity=round(equity, 2),
+            available_balance=round(self.current_balance + sum(p.get("total_charges", 0.0) for p in man_open)
+                                    - sum(t["net_pnl"] for t in man_closed) - used, 2),
+            used_margin=round(used, 2),
+            total_invested=round(sum(self.invested_amount(p) for p in auto_open), 2),
+            current_value=round(sum(p["current_price"] * p["quantity"] for p in auto_open), 2),
+            capital_per_trade=float(_sizing().amount) if _sizing().mode == "AMOUNT" else 0.0,
+            sizing_mode=_sizing().mode,
+            lots_per_trade=_sizing().lots,
+            carried_count=sum(1 for p in auto_open if self.is_carried_forward(p)),
+            carried_invested=round(sum(self.invested_amount(p) for p in auto_open if self.is_carried_forward(p)), 2),
+            unrealized_pnl=round(sum(p["unrealized_pnl"] for p in auto_open), 2),
+            realized_pnl=round(sum(p["realized_pnl"] for p in self.positions.values() if auto(p)), 2),
+            total_charges_paid=hist["charges"],
+            open_positions_count=len(auto_open),
+            win_rate_pct=hist["win_rate_pct"],
+            profit_factor=hist["profit_factor"] if hist["profit_factor"] is not None else (99.0 if hist["net_pnl"] > 0 and not gross_loss else 1.0),
+            total_trades_count=hist["trades"],
+            is_auto_trading_active=self.risk_manager.is_trading_allowed,
+            is_circuit_tripped=self.risk_manager._circuit_tripped,
+            **self.today_pnl(where=auto),
+        )
+
     def manual_exit(self, position_id: str, portion: str = "ALL") -> Tuple[bool, str]:
         """Exit one position by hand at its last price. portion: ALL or HALF (whole lots)."""
         pos = self.positions.get(position_id)
@@ -659,7 +700,11 @@ class PaperTradingEngine:
         unrealized = sum(p["unrealized_pnl"] for p in self.positions.values() if p["status"] == "OPEN")
         return self.current_balance + unrealized
 
-    def get_summary(self) -> PaperAccountSummary:
+    def get_summary(self, auto_only: bool = False) -> PaperAccountSummary:
+        """Account summary. auto_only: leave out your manual trades (strategy MANUAL) everywhere,
+        as if they were a separate account; capital and free cash are adjusted by their P&L and cash."""
+        if auto_only:
+            return self._auto_summary()
         open_pos = [p for p in self.positions.values() if p["status"] == "OPEN"]
         closed_trades = [a for a in self.audit_log]
 

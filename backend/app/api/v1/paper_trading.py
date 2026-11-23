@@ -27,8 +27,9 @@ paper_engine = PaperTradingEngine(
 
 
 @router.get("/account", response_model=PaperAccountSummary)
-async def get_paper_account():
-    return paper_engine.get_summary()
+async def get_paper_account(source: str = "all"):
+    """source=auto: TradePilot's automatic trades only (manual trades have their own overview)."""
+    return paper_engine.get_summary(auto_only=source.lower() == "auto")
 
 
 @router.get("/positions", response_model=List[PaperPositionSchema])
@@ -373,6 +374,27 @@ async def manual_buy(body: ManualOptionBuy):
                                 tgt if tgt and tgt > 0 else None, body.trail, settings)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/manual/overview")
+async def manual_overview():
+    """Your manual trades only (never mixed with TradePilot's automatic trades)."""
+    manual = [t for t in paper_engine.closed_trades if is_manual(t)]
+    open_pos = [p for p in paper_engine.positions.values() if p["status"] == "OPEN" and is_manual(p)]
+    invested = sum(paper_engine.invested_amount(p) for p in open_pos)
+    worth = sum(p["current_price"] * p["quantity"] for p in open_pos)
+    summary = paper_engine.history_summary(manual)
+    open_pnl = sum(p["unrealized_pnl"] for p in open_pos)
+    return {
+        "today": paper_engine.today_pnl(where=is_manual),
+        "booked_total": summary["net_pnl"],
+        "open_pnl": round(open_pnl, 2),
+        "total_pnl": round(summary["net_pnl"] + open_pnl, 2),
+        "open_count": len(open_pos),
+        "invested_now": round(invested, 2),
+        "worth_now": round(worth, 2),
+        "summary": summary,
+    }
 
 
 @router.get("/high-volume")

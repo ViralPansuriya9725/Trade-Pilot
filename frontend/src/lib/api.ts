@@ -65,8 +65,9 @@ export async function fetchChartCandles(
   return res.json();
 }
 
+/** TradePilot's automatic trades only: manual trades are shown on the Manual Trading tab. */
 export async function fetchPaperAccount(): Promise<PaperAccountSummary> {
-  const res = await fetch(`${API_BASE}/paper/account`, { cache: "no-store" });
+  const res = await fetch(`${API_BASE}/paper/account?source=auto`, { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to fetch paper account");
   return res.json();
 }
@@ -389,6 +390,23 @@ export async function fetchLiveIndices(): Promise<LiveIndex[]> {
   const res = await fetch(`${API_BASE}/market/indices/live`, { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to fetch indices");
   return (await res.json()).indices;
+}
+
+export interface ManualOverviewData {
+  today: { today_pnl: number; today_booked: number; today_open_mtm: number; today_closed_count: number; today_wins: number; today_losses: number };
+  booked_total: number;
+  open_pnl: number;
+  total_pnl: number;
+  open_count: number;
+  invested_now: number;
+  worth_now: number;
+  summary: TradeHistorySummary;
+}
+
+export async function fetchManualOverview(): Promise<ManualOverviewData> {
+  const res = await fetch(`${API_BASE}/paper/manual/overview`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch manual overview");
+  return res.json();
 }
 
 export interface TradeSizing {
