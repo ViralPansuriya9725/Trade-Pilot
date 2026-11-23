@@ -312,7 +312,7 @@ export const brokerLoginUrl = (id: string) => `${API_BASE}/brokers/${id}/login`;
 export interface SearchHit {
   symbol: string;
   name: string;
-  kind: "INDEX" | "STOCK";
+  kind: "INDEX" | "STOCK" | "MCX";
   lot_size?: number;
   ltp: number | null;
   change_pct: number | null;
@@ -330,6 +330,8 @@ export interface OptionLeg {
 
 export interface OptionBoard {
   symbol: string;
+  exchange?: "NSE" | "MCX";
+  unit?: string;
   spot: number | null;
   atm: number | null;
   expiry: string;

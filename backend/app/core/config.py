@@ -83,6 +83,7 @@ class Settings(BaseSettings):
     OPTION_CAPITAL_PER_TRADE: float = 50000.0   # fixed ₹ invested per option buy (0 = size by 1% risk)
     CARRY_FORWARD: bool = True              # hold buys overnight; only expiring options are closed at OPTION_EOD_EXIT
     OPTION_EOD_EXIT: str = "15:15"          # square off all option positions at this IST time
+    MCX_EXPIRY_EXIT: str = "23:00"          # MCX options expiring today are squared off at this IST time
     ENTRY_START: str = "09:15"              # no automatic entries before this IST time
     ENTRY_CUTOFF: str = "15:00"             # no automatic entries (any strategy) after this IST time
 

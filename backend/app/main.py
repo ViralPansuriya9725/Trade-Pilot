@@ -430,16 +430,22 @@ async def _manage_option_positions(provider, now_ist: datetime) -> None:
         lambda p: p.get("is_option") and p.get("expiry") and p["expiry"] < today, "EXPIRED")
     if expired:
         logger.info("Closed %d option position(s) past expiry", expired)
+    nse = lambda p: p.get("exchange") != "MCX"     # MCX trades until 23:30, so it has its own close time
     if now_ist.time() >= _hhmm(settings.OPTION_EOD_EXIT):
         if settings.CARRY_FORWARD:
             # Carry forward: hold overnight; only options expiring today are squared off
             closed = paper_engine.close_positions_where(
-                lambda p: p.get("is_option") and (not p.get("expiry") or p["expiry"] <= today), "EXPIRY_CLOSE")
+                lambda p: nse(p) and p.get("is_option") and (not p.get("expiry") or p["expiry"] <= today), "EXPIRY_CLOSE")
         else:
             closed = paper_engine.close_positions_where(
-                lambda p: p.get("is_option") or p.get("strategy") in BREAKOUT_STRATEGIES, "EOD_CLOSE")
+                lambda p: nse(p) and (p.get("is_option") or p.get("strategy") in BREAKOUT_STRATEGIES), "EOD_CLOSE")
         if closed:
             logger.info("EOD square-off: closed %d position(s)", closed)
+    if now_ist.time() >= _hhmm(settings.MCX_EXPIRY_EXIT):
+        closed = paper_engine.close_positions_where(
+            lambda p: p.get("exchange") == "MCX" and p.get("expiry") and p["expiry"] <= today, "EXPIRY_CLOSE")
+        if closed:
+            logger.info("MCX expiry square-off: closed %d position(s)", closed)
 
 
 async def live_broadcast_worker():

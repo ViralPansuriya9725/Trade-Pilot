@@ -151,7 +151,7 @@ export default function ManualTradePanel({ onBought }: { onBought: (msg: string)
         <h3 className="font-bold text-sm text-white">
           Manual Trade <span className="text-mutedText font-normal">· paper buy of a call or put at the live price</span>
         </h3>
-        <span className="text-mutedText font-mono">Same exits as auto trades: stop loss, target, trailing stop, expiry-day close</span>
+        <span className="text-mutedText font-mono">NSE stocks & indices + MCX commodities · same exits as auto trades: SL, target, trailing stop, expiry-day close</span>
       </div>
 
       {/* search with suggestions */}
@@ -162,7 +162,7 @@ export default function ManualTradePanel({ onBought }: { onBought: (msg: string)
           onChange={(e) => (setQ(e.target.value.toUpperCase()), setOpen(true))}
           onFocus={() => setOpen(true)}
           onKeyDown={onKey}
-          placeholder="Search stock or index (e.g. HDFC, NIFTY)"
+          placeholder="Search stock, index or MCX (e.g. HDFC, NIFTY, GOLD, CRUDEOIL)"
           className="w-full bg-background border border-surfaceBorder rounded pl-8 pr-2 py-1.5 font-mono text-sm text-white focus:outline-none focus:border-bullish/60"
         />
         {open && hits.length > 0 && (
@@ -177,6 +177,7 @@ export default function ManualTradePanel({ onBought }: { onBought: (msg: string)
                 <span>
                   <span className="font-bold text-white font-mono">{h.symbol}</span>
                   {h.kind === "INDEX" && <span className="ml-1.5 px-1 rounded bg-warning/15 text-warning text-[9px] font-bold">INDEX</span>}
+                  {h.kind === "MCX" && <span className="ml-1.5 px-1 rounded bg-[#26c6da]/15 text-[#26c6da] text-[9px] font-bold">MCX</span>}
                   <span className="block text-[10px] text-mutedText truncate max-w-[220px]">{h.name}</span>
                 </span>
                 <span className="font-mono text-right">
@@ -198,8 +199,18 @@ export default function ManualTradePanel({ onBought }: { onBought: (msg: string)
           <div className="lg:col-span-3">
             <div className="flex flex-wrap items-center gap-2 mb-2">
               <span className="font-bold text-white text-sm font-mono">{board.symbol}</span>
-              {board.spot !== null && <span className="font-mono text-white">{inr(board.spot)}</span>}
-              <span className="text-mutedText">· lot {board.lot_size}</span>
+              {board.exchange === "MCX" && <span className="px-1 rounded bg-[#26c6da]/15 text-[#26c6da] text-[9px] font-bold">MCX</span>}
+              {board.spot !== null && (
+                <span className="font-mono text-white" title={board.exchange === "MCX" ? "Price of the futures contract these options are on" : undefined}>
+                  {inr(board.spot)}
+                  {board.exchange === "MCX" && <span className="text-mutedText"> fut</span>}
+                </span>
+              )}
+              <span className="text-mutedText">
+                · lot {board.lot_size}
+                {board.unit ? ` ${board.unit}` : ""}
+              </span>
+              {board.exchange === "MCX" && <span className="text-mutedText">· price per {board.unit || "unit"} · trades 09:00–23:30</span>}
               <span className="ml-auto flex gap-1">
                 <button onClick={() => pickAtm("CE")} className="px-2 py-0.5 rounded bg-bullish/15 text-bullish border border-bullish/40 font-bold hover:bg-bullish hover:text-black">ATM CALL</button>
                 <button onClick={() => pickAtm("PE")} className="px-2 py-0.5 rounded bg-bearish/15 text-bearish border border-bearish/40 font-bold hover:bg-bearish hover:text-white">ATM PUT</button>
@@ -281,7 +292,9 @@ export default function ManualTradePanel({ onBought }: { onBought: (msg: string)
                   <div>
                     <div className="font-bold text-white text-sm font-mono">{optName}</div>
                     <div className="font-mono text-mutedText">
-                      Premium <span className="text-white font-bold">{inr(pick.ltp)}</span> · lot {lotSize}
+                      Premium <span className="text-white font-bold">{inr(pick.ltp)}</span>
+                      {board.unit ? ` per ${board.unit}` : ""} · lot {lotSize}
+                      {board.unit ? ` ${board.unit}` : ""}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
@@ -295,7 +308,7 @@ export default function ManualTradePanel({ onBought }: { onBought: (msg: string)
                       className="w-14 text-center bg-background border border-surfaceBorder rounded py-1 font-mono text-white"
                     />
                     <button onClick={() => setLots((l) => l + 1)} className="w-7 h-7 rounded bg-surfaceHover border border-surfaceBorder text-white">+</button>
-                    <span className="font-mono text-mutedText">= {(lots * lotSize).toLocaleString("en-IN")} qty</span>
+                    <span className="font-mono text-mutedText">= {(lots * lotSize).toLocaleString("en-IN")} {board.unit || "qty"}</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="w-20 text-mutedText">Stop loss</span>

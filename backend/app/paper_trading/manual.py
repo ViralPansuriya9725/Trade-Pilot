@@ -51,13 +51,20 @@ def rank(rows: List[dict], q: str, limit: int) -> List[dict]:
 
 
 async def search(provider, q: str, limit: int = 8) -> List[dict]:
-    hits = rank(await _universe(provider), q, limit)
-    if hits:
-        quotes = await provider.get_quotes([h["symbol"] for h in hits])
-        for h in hits:
+    from app.paper_trading import mcx
+    rows = await _universe(provider) + [{"symbol": s, "name": f"{n} (MCX)", "kind": "MCX"} for s, n in mcx.COMMODITIES.items()]
+    hits = rank(rows, q, limit)
+    nse_hits = [h for h in hits if h["kind"] != "MCX"]
+    if nse_hits:
+        quotes = await provider.get_quotes([h["symbol"] for h in nse_hits])
+        for h in nse_hits:
             qt = quotes.get(h["symbol"])
             h["ltp"] = round(qt.ltp, 2) if qt else None
             h["change_pct"] = round(qt.change_pct, 2) if qt else None
+    if len(nse_hits) < len(hits):
+        priced = {r["symbol"]: r for r in await mcx.search_rows(provider)}
+        hits = [h if h["kind"] != "MCX" else priced.get(h["symbol"]) for h in hits]
+        hits = [h for h in hits if h]
     return hits
 
 
@@ -102,7 +109,10 @@ def compact_chain(raw: List[dict], around: int) -> dict:
 
 
 async def option_board(provider, symbol: str, expiry: Optional[str] = None, around: int = 8) -> dict:
+    from app.paper_trading import mcx
     symbol = symbol.upper()
+    if mcx.is_mcx(symbol):
+        return await mcx.option_board(provider, symbol, expiry, around)
     key = await _underlying_key(provider, symbol)
     if not key:
         raise ValueError(f"{symbol} has no options (not in the F&O list)")
@@ -115,7 +125,7 @@ async def option_board(provider, symbol: str, expiry: Optional[str] = None, arou
         raise ValueError(f"No option expiries found for {symbol} (is Upstox connected?)")
     chosen = expiry if expiry in upcoming else upcoming[0]
     board = compact_chain(await provider.options.get_option_chain(key, chosen), around)
-    return dict(board, symbol=symbol, expiry=chosen, expiries=upcoming[:8],
+    return dict(board, symbol=symbol, exchange="NSE", unit="", expiry=chosen, expiries=upcoming[:8],
                 lot_size=await _lot_size(provider, symbol))
 
 
@@ -123,6 +133,10 @@ async def buy_option(provider, engine, symbol: str, expiry: str, strike: float, 
                      sl_pct: float, target_pct: Optional[float], trail: bool, settings,
                      now: Optional[datetime] = None) -> dict:
     """Paper-buy one option at its live premium. Returns the new position id and fill details."""
+    from app.paper_trading import mcx
+    if mcx.is_mcx(symbol):
+        return await mcx.buy_option(provider, engine, symbol, expiry, strike, option_type, lots, sl_pct, target_pct,
+                                    trail, settings, now=now)
     now = now or datetime.now(IST)
     if not market_open(now):
         raise ValueError("Market is closed: manual paper buys work 09:15-15:30 on trading days")
