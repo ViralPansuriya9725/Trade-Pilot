@@ -304,6 +304,56 @@ async def get_position_chart(position_id: str, view: str = "option", timeframe: 
     }
 
 
+# ---------------- Manual option trades (paper) ----------------
+
+@router.get("/manual/search")
+async def manual_search(q: str, limit: int = 8):
+    """Stocks / indices with options matching what you type, with their live price."""
+    from app.paper_trading.manual import search
+    from app.providers.factory import get_market_data_provider
+    return {"results": await search(get_market_data_provider(), q, max(1, min(limit, 20)))}
+
+
+@router.get("/manual/options/{symbol}")
+async def manual_option_board(symbol: str, expiry: Optional[str] = None, around: int = 8):
+    """Expiries plus call/put premiums for the strikes around the money."""
+    from app.paper_trading.manual import option_board
+    from app.providers.factory import get_market_data_provider
+    try:
+        board = await option_board(get_market_data_provider(), symbol, expiry, max(2, min(around, 20)))
+        board["defaults"] = {"sl_pct": settings.OPTION_SL_PCT, "target_pct": settings.OPTION_TARGET_PCT,
+                             "trail_pct": settings.OPTION_TRAIL_SL_PCT}
+        return board
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+class ManualOptionBuy(BaseModel):
+    symbol: str
+    expiry: str
+    strike: float
+    option_type: str                 # CE or PE
+    lots: int = 1
+    sl_pct: Optional[float] = None   # default: OPTION_SL_PCT
+    target_pct: Optional[float] = None   # default: OPTION_TARGET_PCT; 0 = no target
+    trail: bool = True
+
+
+@router.post("/manual/buy")
+async def manual_buy(body: ManualOptionBuy):
+    """Paper-buy an option at its live premium (no real order)."""
+    from app.paper_trading.manual import buy_option
+    from app.providers.factory import get_market_data_provider
+    tgt = settings.OPTION_TARGET_PCT if body.target_pct is None else body.target_pct
+    try:
+        return await buy_option(get_market_data_provider(), paper_engine, body.symbol, body.expiry, body.strike,
+                                body.option_type, body.lots,
+                                settings.OPTION_SL_PCT if body.sl_pct is None else body.sl_pct,
+                                tgt if tgt and tgt > 0 else None, body.trail, settings)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @router.get("/high-volume")
 async def get_high_volume():
     """F&O stocks trading well above normal volume now: calls side (stock up), puts side (stock down)."""

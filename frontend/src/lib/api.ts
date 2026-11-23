@@ -309,6 +309,70 @@ export const setPriceSource = (source: string) =>
   brokerCall<BrokersStatus>("/price-source", { method: "POST", body: JSON.stringify({ source }) });
 export const brokerLoginUrl = (id: string) => `${API_BASE}/brokers/${id}/login`;
 
+export interface SearchHit {
+  symbol: string;
+  name: string;
+  kind: "INDEX" | "STOCK";
+  lot_size?: number;
+  ltp: number | null;
+  change_pct: number | null;
+}
+
+export interface OptionLeg {
+  ltp: number;
+  change_pct: number | null;
+  oi: number;
+  volume: number;
+  iv: number;
+  delta: number;
+  key: string | null;
+}
+
+export interface OptionBoard {
+  symbol: string;
+  spot: number | null;
+  atm: number | null;
+  expiry: string;
+  expiries: string[];
+  lot_size: number;
+  strikes: { strike: number; ce: OptionLeg; pe: OptionLeg }[];
+  defaults: { sl_pct: number; target_pct: number; trail_pct: number };
+}
+
+export async function searchSymbols(q: string): Promise<SearchHit[]> {
+  const res = await fetch(`${API_BASE}/paper/manual/search?q=${encodeURIComponent(q)}`, { cache: "no-store" });
+  if (!res.ok) return [];
+  return (await res.json()).results;
+}
+
+export async function fetchOptionBoard(symbol: string, expiry?: string): Promise<OptionBoard> {
+  const qs = expiry ? `?expiry=${expiry}` : "";
+  const res = await fetch(`${API_BASE}/paper/manual/options/${encodeURIComponent(symbol)}${qs}`, { cache: "no-store" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Could not load options");
+  return data;
+}
+
+export async function manualOptionBuy(body: {
+  symbol: string;
+  expiry: string;
+  strike: number;
+  option_type: "CE" | "PE";
+  lots: number;
+  sl_pct: number;
+  target_pct: number;
+  trail: boolean;
+}): Promise<{ position_id: string; symbol: string; quantity: number; lots: number; fill_price: number; stop_loss: number; target: number | null }> {
+  const res = await fetch(`${API_BASE}/paper/manual/buy`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Paper buy failed");
+  return data;
+}
+
 export interface TradeSizing {
   mode: "AMOUNT" | "LOTS";
   amount: number;
