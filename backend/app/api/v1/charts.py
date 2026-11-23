@@ -50,3 +50,4 @@ async def get_chart_candles(
         ))
 
     return chart_bars
+

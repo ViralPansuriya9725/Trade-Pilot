@@ -36,11 +36,9 @@ export function isAlertWorthy(n: NewsItem) {
 export default function LiveNews({
   news,
   lastSeen,
-  onOpenChart,
 }: {
   news: NewsResponse | null;
   lastSeen: string | null;
-  onOpenChart: (symbol: string) => void;
 }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [hideRoutine, setHideRoutine] = useState(true);
@@ -146,21 +144,19 @@ export default function LiveNews({
                       </span>
                     )}
                     {n.symbols.map((s) => (
-                      <button
+                      <span
                         key={s}
-                        onClick={() => onOpenChart(s)}
-                        title="Open chart"
                         className={`px-1.5 rounded text-[10px] font-bold font-mono border ${
                           n.held.includes(s)
                             ? "bg-bullish text-black border-bullish"
                             : n.high_volume.includes(s)
                             ? "bg-warning/20 text-warning border-warning/40"
-                            : "bg-surfaceHover text-lightText border-surfaceBorder hover:border-bullish/50"
+                            : "bg-surfaceHover text-lightText border-surfaceBorder"
                         }`}
                       >
                         {s}
                         {n.held.includes(s) ? " · HELD" : n.high_volume.includes(s) ? " · HIGH VOL" : ""}
-                      </button>
+                      </span>
                     ))}
                     <a href={n.link} target="_blank" rel="noopener noreferrer" className={`hover:underline ${n.important ? "text-white font-semibold" : "text-lightText"}`}>
                       {n.title}

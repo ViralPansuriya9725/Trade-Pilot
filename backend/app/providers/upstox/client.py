@@ -34,7 +34,7 @@ from app.schemas.market import (
 from app.strategies.swifttrend.models import CandleBar
 from .authentication import UpstoxAuthenticator
 from .historical_data import UpstoxHistoricalData
-from .instruments import INDEX_KEYS, UpstoxInstruments
+from .instruments import DISPLAY_INDICES, INDEX_KEYS, UpstoxInstruments
 from .market_status import UpstoxMarketStatus
 from .options import UpstoxOptions
 from .websocket import UpstoxWebSocketClient
@@ -80,6 +80,7 @@ class UpstoxProvider(MarketDataProvider):
         # Start even without a token: the feed loop waits and connects as soon as you log in.
         instruments = await self.instruments.sync_instruments()
         await self.ws.subscribe([i.id for i in instruments])
+        await self.ws.subscribe([str(INDEX_KEYS[s]["key"]) for s in DISPLAY_INDICES])   # Overview index charts
         if settings.PDH_UNIVERSE.upper() == "FNO":
             universe = await self.instruments.fno_stocks()
             await self.ws.subscribe([i.id for i in universe], mode="ltpc")   # price-only for the scan

@@ -46,6 +46,8 @@ import {
   fetchPdhFilters,
   fetchHighVolume,
   fetchNews,
+  fetchLiveIndices,
+  LiveIndex,
   fetchBackupStatus,
   runBackupNow,
   BackupStatus,
@@ -62,6 +64,7 @@ import {
   UpstoxStatus,
   fetchTradeHistory,
   ClosedTrade,
+  SourceSummary,
   TradeHistorySummary,
   DailyPnl,
   HistoryAccountPnl,
@@ -79,32 +82,23 @@ import {
   PaperTradeAudit,
 } from "@/types";
 
-import TradingViewChart, { TradeMark } from "@/components/TradingViewChart";
 import LiveNews, { isAlertWorthy } from "@/components/LiveNews";
 import PositionChartModal from "@/components/PositionChartModal";
 import BrokersPanel from "@/components/BrokersPanel";
 import ManualTradePanel from "@/components/ManualTradePanel";
+import ManualTradeRecord from "@/components/ManualTradeRecord";
+import IndexLiveChart from "@/components/IndexLiveChart";
 
 const fmtDay = (d?: string | null) =>
   d ? new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : "—";
 const inr0 = (n?: number | null) => `₹${(n ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 const heldLabel = (days?: number) => (days && days > 0 ? `${days}d` : "Today");
 
-function underlyingOf(p: { symbol: string; underlying?: string | null }) {
-  return (p.underlying || p.symbol.split(" ")[0]).toUpperCase();
-}
-
-function optionSide(symbol: string) {
-  const last = symbol.trim().split(" ").pop() || "";
-  return last === "CE" || last === "PE" ? last : "STOCK";
-}
-
 export default function TradePilotDashboard() {
   // Navigation tabs
   const [activeTab, setActiveTab] = useState<
     | "overview"
     | "options"
-    | "chart"
     | "paper"
     | "news"
     | "brokers"
@@ -117,9 +111,6 @@ export default function TradePilotDashboard() {
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [stItems, setStItems] = useState<SwiftTrendScannerItem[]>([]);
   const [matrixRows, setMatrixRows] = useState<MTFMatrixRow[]>([]);
-  const [selectedSymbol, setSelectedSymbol] = useState<string>("RELIANCE");
-  const [selectedTimeframe, setSelectedTimeframe] = useState<string>("15m");
-  const [chartCandles, setChartCandles] = useState<CandleResponse[]>([]);
   const [optionChain, setOptionChain] = useState<OptionChainResponse | null>(null);
   const [selectedOptionUnderlying, setSelectedOptionUnderlying] = useState<string>("NIFTY");
   const [paperAcct, setPaperAcct] = useState<PaperAccountSummary | null>(null);
@@ -128,7 +119,14 @@ export default function TradePilotDashboard() {
   const [systemHealth, setSystemHealth] = useState<any>(null);
   const [upstox, setUpstox] = useState<UpstoxStatus | null>(null);
   const [historyDays, setHistoryDays] = useState<number>(0);
-  const [history, setHistory] = useState<{ summary: TradeHistorySummary; trades: ClosedTrade[]; daily?: DailyPnl[]; account?: HistoryAccountPnl } | null>(null);
+  const [history, setHistory] = useState<{
+    summary: TradeHistorySummary;
+    trades: ClosedTrade[];
+    daily?: DailyPnl[];
+    account?: HistoryAccountPnl;
+    by_source?: { auto: SourceSummary; manual: SourceSummary };
+  } | null>(null);
+  const [historySource, setHistorySource] = useState<"all" | "auto" | "manual">("all");
 
   // Filters & search
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -263,15 +261,30 @@ export default function TradePilotDashboard() {
     }
   }
 
-  function openNewsChart(sym: string) {
-    setSelectedSymbol(sym);
-    setActiveTab("chart");
-  }
 
   // Back from a broker's login page (?broker=...): open the Brokers tab, which shows the result
   useEffect(() => {
     if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("broker")) setActiveTab("brokers");
   }, []);
+
+  // Overview: NIFTY / BANK NIFTY / SENSEX live charts, prices polled every second while the Overview is open
+  const [indexTf, setIndexTf] = useState("1m");
+  const [liveIdx, setLiveIdx] = useState<Record<string, LiveIndex>>({});
+  useEffect(() => {
+    if (activeTab !== "overview") return;
+    let busy = false;
+    const load = () => {
+      if (busy) return;
+      busy = true;
+      fetchLiveIndices()
+        .then((rows) => setLiveIdx(Object.fromEntries(rows.map((r) => [r.symbol, r]))))
+        .catch(() => {})
+        .finally(() => (busy = false));
+    };
+    load();
+    const t = setInterval(load, 1000);
+    return () => clearInterval(t);
+  }, [activeTab]);
 
   // Daily OneDrive backup (API & Daily Routine tab)
   const [backup, setBackup] = useState<BackupStatus | null>(null);
@@ -291,11 +304,13 @@ export default function TradePilotDashboard() {
     }
   }
 
+  // Bumped after a manual buy so the Manual Trade Record refreshes at once
+  const [manualRefresh, setManualRefresh] = useState(0);
+
   // Equity / option chart window for one open position
   const [posChart, setPosChart] = useState<{ id: string; view: "option" | "stock"; isOption: boolean } | null>(null);
 
-  // Stocks bought today: shown on the Live Interactive Charts tab, and the chart jumps to each new buy
-  const [todayTrades, setTodayTrades] = useState<ClosedTrade[]>([]);
+  // New buys: a short notice at the top when TradePilot (or you) buys something
   const knownPositionIdsRef = useRef<Set<string> | null>(null);
   const [positionsReady, setPositionsReady] = useState(false);   // first real fetch done: don't announce old positions
   useEffect(() => {
@@ -306,7 +321,6 @@ export default function TradePilotDashboard() {
           setPositionsReady(true);
         })
         .catch(() => {});
-      fetchTradeHistory(1).then((h) => setTodayTrades(h.trades)).catch(() => {});
     };
     load();
     const t = setInterval(load, 10000);
@@ -318,59 +332,12 @@ export default function TradePilotDashboard() {
     const open = paperPositions.filter((p) => p.status === "OPEN");
     const known = knownPositionIdsRef.current;
     knownPositionIdsRef.current = new Set(paperPositions.map((p) => p.id));
-    if (!known) return; // first load: don't jump
+    if (!known) return; // first load: don't announce positions that were already open
     const fresh = open.filter((p) => !known.has(p.id));
     if (fresh.length === 0) return;
-    const sym = underlyingOf(fresh[fresh.length - 1]);
-    setSelectedSymbol(sym);
-    setNotice(`Bought ${fresh.map((p) => p.symbol).join(", ")} · added to Live Interactive Charts`);
+    setNotice(`Bought ${fresh.map((p) => p.symbol).join(", ")}`);
     setTimeout(() => setNotice(""), 15000);
   }, [paperPositions, positionsReady]);
-
-  const boughtToday = useMemo(() => {
-    const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-    const isToday = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) === today;
-    const rows: { underlying: string; symbol: string; opened_at: string; closed_at: string | null; open: boolean; pnl: number; side: string }[] = [];
-    paperPositions
-      .filter((p) => p.status === "OPEN")
-      .forEach((p) =>
-        rows.push({ underlying: underlyingOf(p), symbol: p.symbol, opened_at: p.opened_at, closed_at: null, open: true, pnl: p.unrealized_pnl, side: optionSide(p.symbol) })
-      );
-    todayTrades
-      .filter((t) => isToday(t.opened_at) && !rows.some((r) => r.symbol === t.symbol && r.opened_at === t.opened_at))
-      .forEach((t) =>
-        rows.push({ underlying: underlyingOf(t), symbol: t.symbol, opened_at: t.opened_at, closed_at: t.closed_at, open: false, pnl: t.net_pnl, side: optionSide(t.symbol) })
-      );
-    rows.sort((a, b) => b.opened_at.localeCompare(a.opened_at));
-    // one chip per stock: open trade first, P&L summed over the day
-    const byStock = new Map<string, { underlying: string; sides: string[]; open: boolean; pnl: number; last: string; trades: typeof rows }>();
-    rows.forEach((r) => {
-      const g = byStock.get(r.underlying) ?? { underlying: r.underlying, sides: [], open: false, pnl: 0, last: r.opened_at, trades: [] };
-      if (!g.sides.includes(r.side)) g.sides.push(r.side);
-      g.open = g.open || r.open;
-      g.pnl += r.pnl || 0;
-      g.trades.push(r);
-      byStock.set(r.underlying, g);
-    });
-    return Array.from(byStock.values());
-  }, [paperPositions, todayTrades]);
-
-  const chartTradeMarks: TradeMark[] = useMemo(() => {
-    const g = boughtToday.find((b) => b.underlying === selectedSymbol);
-    if (!g) return [];
-    const marks: TradeMark[] = [];
-    g.trades.forEach((t) => {
-      marks.push({ time: Math.floor(new Date(t.opened_at).getTime() / 1000), kind: "BUY", text: `BUY ${t.side}` });
-      if (t.closed_at)
-        marks.push({
-          time: Math.floor(new Date(t.closed_at).getTime() / 1000),
-          kind: "EXIT",
-          text: `EXIT ${t.pnl >= 0 ? "+" : "−"}₹${Math.abs(Math.round(t.pnl)).toLocaleString("en-IN")}`,
-          win: t.pnl >= 0,
-        });
-    });
-    return marks;
-  }, [boughtToday, selectedSymbol]);
 
   // Upstox login state: polled so the Connect button / LIVE badge stay current
   useEffect(() => {
@@ -393,11 +360,11 @@ export default function TradePilotDashboard() {
 
   // Trade history: reload on period change and every 30s
   useEffect(() => {
-    const load = () => fetchTradeHistory(historyDays).then(setHistory).catch(() => {});
+    const load = () => fetchTradeHistory(historyDays, historySource).then(setHistory).catch(() => {});
     load();
     const t = setInterval(load, 30000);
     return () => clearInterval(t);
-  }, [historyDays]);
+  }, [historyDays, historySource]);
 
   // Initial Data Fetch
   useEffect(() => {
@@ -414,13 +381,6 @@ export default function TradePilotDashboard() {
       clearInterval(fullRefresh);
     };
   }, []);
-
-  // Fetch chart when symbol or timeframe changes
-  useEffect(() => {
-    loadChart(selectedSymbol, selectedTimeframe);
-    const t = setInterval(() => loadChart(selectedSymbol, selectedTimeframe), 30000);
-    return () => clearInterval(t);
-  }, [selectedSymbol, selectedTimeframe]);
 
   // Fetch option chain when underlying changes
   useEffect(() => {
@@ -483,13 +443,6 @@ export default function TradePilotDashboard() {
       if (mQuotes) setQuotes(mQuotes);
       const pAcct = await fetchPaperAccount();
       if (pAcct) setPaperAcct(pAcct);
-    } catch (e) {}
-  }
-
-  async function loadChart(sym: string, tf: string) {
-    try {
-      const candles = await fetchChartCandles(sym, tf, 150);
-      setChartCandles(candles);
     } catch (e) {}
   }
 
@@ -1065,7 +1018,6 @@ export default function TradePilotDashboard() {
         {[
           { id: "overview", label: "Overview", icon: Activity },
           { id: "options", label: "Options Scanner & Greeks", icon: Layers },
-          { id: "chart", label: "Live Interactive Charts", icon: BarChart2 },
           { id: "paper", label: "Paper Trading Terminal", icon: Shield },
           { id: "news", label: "Live News", icon: Radio },
           { id: "history", label: "Trade History & P&L", icon: History },
@@ -1175,12 +1127,32 @@ export default function TradePilotDashboard() {
 
             </div>
 
-            {/* Quick Chart */}
-            <TradingViewChart
-              candles={chartCandles}
-              symbol={selectedSymbol}
-              timeframe={selectedTimeframe}
-            />
+            {/* Live index charts: NIFTY, BANK NIFTY, SENSEX */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-mutedText font-mono">Index charts · prices update every second from the live feed</span>
+                <div className="flex items-center gap-1 text-xs font-mono">
+                  {["1m", "3m", "5m", "15m"].map((tf) => (
+                    <button
+                      key={tf}
+                      onClick={() => setIndexTf(tf)}
+                      className={`px-2.5 py-1 rounded ${indexTf === tf ? "bg-bullish text-black font-bold" : "bg-surfaceHover text-mutedText hover:text-white"}`}
+                    >
+                      {tf}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="grid grid-cols-1 xl:grid-cols-3 gap-3">
+                {[
+                  { s: "NIFTY", l: "NIFTY 50" },
+                  { s: "BANKNIFTY", l: "BANK NIFTY" },
+                  { s: "SENSEX", l: "SENSEX" },
+                ].map((x) => (
+                  <IndexLiveChart key={x.s} symbol={x.s} label={x.l} timeframe={indexTf} live={liveIdx[x.s]} />
+                ))}
+              </div>
+            </div>
 
             {/* Carried Forward Positions */}
             <div className="bg-surface border border-warning/40 rounded-lg p-4">
@@ -1386,88 +1358,6 @@ export default function TradePilotDashboard() {
           </div>
         )}
 
-        {/* ======================= TAB 6: LIVE INTERACTIVE CHARTS ======================= */}
-        {activeTab === "chart" && (
-          <div className="space-y-3 max-w-7xl mx-auto">
-            {/* Chart Toolbar */}
-            <div className="bg-surface border border-surfaceBorder p-3 rounded-lg flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center space-x-2">
-                <span className="text-xs text-mutedText font-mono uppercase">Symbol:</span>
-                <select
-                  value={selectedSymbol}
-                  onChange={(e) => setSelectedSymbol(e.target.value)}
-                  className="bg-background border border-surfaceBorder px-3 py-1.5 rounded text-xs text-white font-mono font-bold focus:outline-none focus:border-bullish"
-                >
-                  {boughtToday.length > 0 && (
-                    <optgroup label="Bought today">
-                      {boughtToday.map((b) => (
-                        <option key={`b-${b.underlying}`} value={b.underlying}>
-                          {b.underlying} · {b.sides.join("/")} {b.open ? "(open)" : "(closed)"}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                  {!quotes.some((q) => q.symbol === selectedSymbol) && !boughtToday.some((b) => b.underlying === selectedSymbol) && (
-                    <option value={selectedSymbol}>{selectedSymbol}</option>
-                  )}
-                  <optgroup label="Watchlist">
-                    {quotes.map((q) => (
-                      <option key={q.symbol} value={q.symbol}>
-                        {q.symbol} (₹{q.ltp.toFixed(2)})
-                      </option>
-                    ))}
-                  </optgroup>
-                </select>
-              </div>
-
-              <div className="flex items-center space-x-1.5 text-xs font-mono">
-                {["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d"].map((tf) => (
-                  <button
-                    key={tf}
-                    onClick={() => setSelectedTimeframe(tf)}
-                    className={`px-2.5 py-1 rounded transition ${
-                      selectedTimeframe === tf
-                        ? "bg-bullish text-black font-bold"
-                        : "bg-surfaceHover text-mutedText hover:text-white"
-                    }`}
-                  >
-                    {tf}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Every stock bought today, added automatically; the newest buy opens on the chart by itself */}
-            <div className="bg-surface border border-surfaceBorder p-3 rounded-lg flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
-              <span className="text-mutedText mr-1">Bought today:</span>
-              {boughtToday.length === 0 && <span className="text-mutedText">nothing yet · each stock TradePilot buys appears here and opens on the chart automatically</span>}
-              {boughtToday.map((b) => (
-                <button
-                  key={b.underlying}
-                  onClick={() => setSelectedSymbol(b.underlying)}
-                  className={`px-2 py-1 rounded border transition flex items-center gap-1.5 ${
-                    selectedSymbol === b.underlying ? "bg-surfaceHover border-bullish text-white" : "bg-background border-surfaceBorder text-lightText hover:border-bullish/50"
-                  }`}
-                >
-                  {b.open && <span className="w-1.5 h-1.5 rounded-full bg-bullish animate-pulse" title="Open position" />}
-                  <span className="font-bold">{b.underlying}</span>
-                  <span className="text-mutedText">{b.sides.join("/")}</span>
-                  <span className={b.pnl >= 0 ? "text-bullish" : "text-bearish"}>
-                    {b.pnl >= 0 ? "+" : "−"}₹{Math.abs(Math.round(b.pnl)).toLocaleString("en-IN")}
-                  </span>
-                </button>
-              ))}
-            </div>
-
-            <TradingViewChart
-              candles={chartCandles}
-              symbol={selectedSymbol}
-              timeframe={selectedTimeframe}
-              trades={chartTradeMarks}
-            />
-          </div>
-        )}
-
         {/* ======================= TAB 7: PAPER TRADING TERMINAL ======================= */}
         {activeTab === "brokers" && (
           <div className="max-w-6xl mx-auto">
@@ -1477,7 +1367,7 @@ export default function TradePilotDashboard() {
 
         {activeTab === "news" && (
           <div className="max-w-7xl mx-auto">
-            <LiveNews news={news} lastSeen={newsHighlightFrom} onOpenChart={openNewsChart} />
+            <LiveNews news={news} lastSeen={newsHighlightFrom} />
           </div>
         )}
 
@@ -1488,8 +1378,12 @@ export default function TradePilotDashboard() {
               onBought={() => {
                 fetchPaperPositions().then(setPaperPositions).catch(() => {});
                 fetchPaperAccount().then(setPaperAcct).catch(() => {});
+                setManualRefresh((n) => n + 1);
               }}
             />
+
+            {/* Separate record of your own (manual) trades */}
+            <ManualTradeRecord positions={paperPositions} refreshKey={manualRefresh} />
 
             {/* Portfolio Summary Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
@@ -1864,6 +1758,26 @@ export default function TradePilotDashboard() {
               </div>
               <div className="flex items-center gap-1 text-xs font-mono">
                 {[
+                  { s: "all", label: "All trades" },
+                  { s: "auto", label: "Auto" },
+                  { s: "manual", label: "Manual" },
+                ].map((x) => (
+                  <button
+                    key={x.s}
+                    onClick={() => setHistorySource(x.s as "all" | "auto" | "manual")}
+                    className={`px-2.5 py-1 rounded border transition ${
+                      historySource === x.s
+                        ? x.s === "manual"
+                          ? "bg-warning/15 text-warning border-warning/50"
+                          : "bg-surfaceHover text-white border-white/30"
+                        : "text-mutedText border-surfaceBorder hover:text-white"
+                    }`}
+                  >
+                    {x.label}
+                  </button>
+                ))}
+                <span className="w-3" />
+                {[
                   { d: 1, label: "Today" },
                   { d: 7, label: "7 days" },
                   { d: 30, label: "30 days" },
@@ -1883,6 +1797,40 @@ export default function TradePilotDashboard() {
                 ))}
               </div>
             </div>
+
+            {/* ---- Auto vs manual, side by side for the selected period ---- */}
+            {history?.by_source && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {(
+                  [
+                    { k: "auto", title: "Auto trades (TradePilot)", s: history.by_source.auto, cls: "border-surfaceBorder" },
+                    { k: "manual", title: "Manual trades (you)", s: history.by_source.manual, cls: "border-warning/50" },
+                  ] as const
+                ).map((c) => (
+                  <button
+                    key={c.k}
+                    onClick={() => setHistorySource(historySource === c.k ? "all" : c.k)}
+                    title="Click to show only these trades"
+                    className={`text-left bg-surface border rounded-lg p-3 transition hover:bg-surfaceHover/40 ${historySource === c.k ? "ring-1 ring-warning/60" : ""} ${c.cls}`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className={`text-xs font-mono uppercase ${c.k === "manual" ? "text-warning" : "text-mutedText"}`}>{c.title}</span>
+                      <span className={`text-lg font-bold tabular-nums ${pnlCls(c.s.net_pnl)}`}>{signedInr(c.s.net_pnl)}</span>
+                    </div>
+                    <div className="mt-1 flex flex-wrap gap-x-4 text-xs font-mono text-mutedText">
+                      <span>{c.s.trades} closed</span>
+                      <span>
+                        <span className="text-bullish">{c.s.wins} won</span> / <span className="text-bearish">{c.s.losses} lost</span>
+                      </span>
+                      <span>Win rate {c.s.win_rate_pct.toFixed(1)}%</span>
+                      <span>
+                        Open {c.s.open_count} · <span className={pnlCls(c.s.open_pnl)}>{signedInr(c.s.open_pnl)}</span>
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* ---- P&L at a glance ---- */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -2076,7 +2024,13 @@ export default function TradePilotDashboard() {
                           : "–"}
                       </td>
                       <td className="py-2.5 px-3 font-bold text-white whitespace-nowrap">{t.symbol}</td>
-                      <td className="py-2.5 px-3 text-mutedText">{(t.strategy || "MANUAL").replace(/_/g, " ")}</td>
+                      <td className="py-2.5 px-3 text-mutedText">
+                        {t.strategy === "MANUAL" ? (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-warning/15 text-warning">MANUAL</span>
+                        ) : (
+                          (t.strategy || "—").replace(/_/g, " ")
+                        )}
+                      </td>
                       <td className="py-2.5 px-3 tabular-nums whitespace-nowrap">
                         {t.quantity}
                         {t.lots ? <span className="text-mutedText"> ({t.lots} lot{t.lots > 1 ? "s" : ""})</span> : null}

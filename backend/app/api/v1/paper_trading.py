@@ -86,9 +86,15 @@ async def get_paper_positions():
     return res
 
 
+def is_manual(t: dict) -> bool:
+    """Trades you placed yourself from the Manual Trade panel."""
+    return (t.get("strategy") or "") == "MANUAL"
+
+
 @router.get("/history")
-async def get_trade_history(days: int = 0):
-    """Finished trades (newest first) with P&L, plus totals. days=0: all; 1: today; N: last N days."""
+async def get_trade_history(days: int = 0, source: str = "all"):
+    """Finished trades (newest first) with P&L, plus totals. days=0: all; 1: today; N: last N days.
+    source: all, auto (TradePilot's own trades) or manual (your Manual Trade panel buys)."""
     from datetime import datetime, timedelta
     import pytz
 
@@ -106,6 +112,20 @@ async def get_trade_history(days: int = 0):
         start = (datetime.now(ist) - timedelta(days=days - 1)).date()
         trades = [t for t in trades if closed_day(t) >= start]
     trades.sort(key=lambda t: str(t.get("closed_at") or ""), reverse=True)
+
+    # Manual vs automatic, side by side for the same period (open positions included)
+    open_pos = [p for p in paper_engine.positions.values() if p["status"] == "OPEN"]
+    by_source = {}
+    for name, pick in (("auto", lambda t: not is_manual(t)), ("manual", is_manual)):
+        part = [t for t in trades if pick(t)]
+        opn = [p for p in open_pos if pick(p)]
+        by_source[name] = dict(paper_engine.history_summary(part), open_count=len(opn),
+                               open_pnl=round(sum(p["unrealized_pnl"] for p in opn), 2))
+    source = (source or "all").lower()
+    if source == "manual":
+        trades = [t for t in trades if is_manual(t)]
+    elif source == "auto":
+        trades = [t for t in trades if not is_manual(t)]
 
     # Day-wise P&L (by IST close date), with a running total oldest -> newest
     by_day = {}
@@ -135,7 +155,8 @@ async def get_trade_history(days: int = 0):
         "initial_capital": paper_engine.initial_capital,
         **paper_engine.today_pnl(),
     }
-    return {"summary": paper_engine.history_summary(trades), "trades": trades, "daily": daily, "account": account}
+    return {"summary": paper_engine.history_summary(trades), "trades": trades, "daily": daily, "account": account,
+            "by_source": by_source, "source": source}
 
 
 @router.get("/trades", response_model=List[PaperTradeAuditSchema])

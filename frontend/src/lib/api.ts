@@ -373,6 +373,22 @@ export async function manualOptionBuy(body: {
   return data;
 }
 
+export interface LiveIndex {
+  symbol: string;
+  ltp: number | null;
+  prev_close?: number;
+  change?: number;
+  change_pct?: number;
+  time: number;
+  freshness?: string;
+}
+
+export async function fetchLiveIndices(): Promise<LiveIndex[]> {
+  const res = await fetch(`${API_BASE}/market/indices/live`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch indices");
+  return (await res.json()).indices;
+}
+
 export interface TradeSizing {
   mode: "AMOUNT" | "LOTS";
   amount: number;
@@ -504,10 +520,19 @@ export interface HistoryAccountPnl {
   today_open_mtm: number;
 }
 
+export type SourceSummary = TradeHistorySummary & { open_count: number; open_pnl: number };
+
 export async function fetchTradeHistory(
-  days: number = 0
-): Promise<{ summary: TradeHistorySummary; trades: ClosedTrade[]; daily: DailyPnl[]; account: HistoryAccountPnl }> {
-  const res = await fetch(`${API_BASE}/paper/history?days=${days}`, { cache: "no-store" });
+  days: number = 0,
+  source: "all" | "auto" | "manual" = "all"
+): Promise<{
+  summary: TradeHistorySummary;
+  trades: ClosedTrade[];
+  daily: DailyPnl[];
+  account: HistoryAccountPnl;
+  by_source?: { auto: SourceSummary; manual: SourceSummary };
+}> {
+  const res = await fetch(`${API_BASE}/paper/history?days=${days}&source=${source}`, { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to fetch trade history");
   return res.json();
 }

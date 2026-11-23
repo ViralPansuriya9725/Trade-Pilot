@@ -27,7 +27,11 @@ INDEX_KEYS: Dict[str, Dict[str, object]] = {
     "NIFTY": {"key": "NSE_INDEX|Nifty 50", "name": "Nifty 50 Index", "lot": 75},
     "BANKNIFTY": {"key": "NSE_INDEX|Nifty Bank", "name": "Nifty Bank Index", "lot": 35},
     "FINNIFTY": {"key": "NSE_INDEX|Nifty Fin Service", "name": "Nifty Financial Services", "lot": 65},
+    "SENSEX": {"key": "BSE_INDEX|SENSEX", "name": "BSE Sensex", "lot": 20},
 }
+
+# Indices charted live on the Overview (always streamed, even if not on the watchlist)
+DISPLAY_INDICES = ("NIFTY", "BANKNIFTY", "SENSEX")
 
 DEFAULT_WATCHLIST: List[str] = [
     "NIFTY", "BANKNIFTY",
