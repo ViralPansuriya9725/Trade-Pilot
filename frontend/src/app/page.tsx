@@ -105,7 +105,6 @@ export default function TradePilotDashboard() {
     | "signals"
     | "swifttrend"
     | "matrix"
-    | "scanner"
     | "options"
     | "chart"
     | "paper"
@@ -1094,7 +1093,6 @@ export default function TradePilotDashboard() {
           { id: "signals", label: "Stock Signals (BUY & SELL)", icon: Zap },
           { id: "swifttrend", label: "SwiftTrend Scanner", icon: TrendingUp },
           { id: "matrix", label: "MTF Matrix (9 Timeframes)", icon: Grid },
-          { id: "scanner", label: "Live Market Scanner", icon: BarChart2 },
           { id: "options", label: "Options Scanner & Greeks", icon: Layers },
           { id: "chart", label: "Live Interactive Charts", icon: BarChart2 },
           { id: "paper", label: "Paper Trading Terminal", icon: Shield },
@@ -1804,70 +1802,6 @@ export default function TradePilotDashboard() {
                           }`}
                         >
                           {row.consensus}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {/* ======================= TAB 4: LIVE MARKET SCANNER ======================= */}
-        {activeTab === "scanner" && (
-          <div className="space-y-3 max-w-7xl mx-auto">
-            <div className="bg-surface border border-surfaceBorder rounded-lg overflow-x-auto">
-              <table className="w-full text-left text-xs font-mono">
-                <thead className="bg-surfaceHover/80 text-mutedText border-b border-surfaceBorder uppercase">
-                  <tr>
-                    <th className="py-2.5 px-3">Symbol</th>
-                    <th className="py-2.5 px-3">LTP (₹)</th>
-                    <th className="py-2.5 px-3">Change %</th>
-                    <th className="py-2.5 px-3">Open</th>
-                    <th className="py-2.5 px-3">High</th>
-                    <th className="py-2.5 px-3">Low</th>
-                    <th className="py-2.5 px-3">VWAP</th>
-                    <th className="py-2.5 px-3">Volume</th>
-                    <th className="py-2.5 px-3">Source</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-surfaceBorder">
-                  {quotes.map((q) => (
-                    <tr
-                      key={q.symbol}
-                      className="hover:bg-surfaceHover/50 transition cursor-pointer"
-                      onClick={() => {
-                        setSelectedSymbol(q.symbol);
-                        setActiveTab("chart");
-                      }}
-                    >
-                      <td className="py-2.5 px-3 font-bold text-white">{q.symbol}</td>
-                      <td className="py-2.5 px-3 font-semibold text-lightText tabular-nums">
-                        {q.ltp.toFixed(2)}
-                      </td>
-                      <td
-                        className={`py-2.5 px-3 font-semibold tabular-nums ${
-                          q.change_pct >= 0 ? "text-bullish" : "text-bearish"
-                        }`}
-                      >
-                        {q.change_pct >= 0 ? "+" : ""}
-                        {q.change_pct.toFixed(2)}%
-                      </td>
-                      <td className="py-2.5 px-3 tabular-nums">{q.open.toFixed(2)}</td>
-                      <td className="py-2.5 px-3 tabular-nums">{q.high.toFixed(2)}</td>
-                      <td className="py-2.5 px-3 tabular-nums">{q.low.toFixed(2)}</td>
-                      <td className="py-2.5 px-3 text-warning tabular-nums">{q.vwap.toFixed(2)}</td>
-                      <td className="py-2.5 px-3 text-mutedText tabular-nums">
-                        {q.volume.toLocaleString("en-IN")}
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <span
-                          className={`text-[10px] px-1.5 py-0.5 rounded ${
-                            q.is_demo ? "bg-amber-500/10 text-amber-400" : "bg-bullishLight text-bullish"
-                          }`}
-                        >
-                          {q.data_source}
                         </span>
                       </td>
                     </tr>
