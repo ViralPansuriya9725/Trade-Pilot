@@ -75,6 +75,8 @@ def _decode_one(feed) -> Optional[Dict[str, Any]]:
                 tick["atp"] = ff.atp
             if ff.oi:
                 tick["oi"] = ff.oi
+            if ff.tbq or ff.tsq:
+                tick["tbq"], tick["tsq"] = float(ff.tbq), float(ff.tsq)   # pending buy / sell qty
             if ff.marketLevel.bidAskQuote:
                 best = ff.marketLevel.bidAskQuote[0]
                 if best.bidP:

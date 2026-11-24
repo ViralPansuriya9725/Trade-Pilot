@@ -40,3 +40,26 @@ def test_moneyness():
             dict(underlying="X", type="PE", strike=90), dict(underlying="Y", type="PE", strike=5)]
     add_moneyness(rows, {"X": 100.5})
     assert [r["moneyness"] for r in rows] == ["ATM", "ITM", "OTM", None]
+
+
+def test_apply_tick_updates_live_fields():
+    from app.options.most_active import apply_tick
+    row = build_row(_c("SBIN", "CE", 800, "k"), {"volume": 5000, "last_price": 12, "net_change": 2,
+                                                 "average_price": 11, "oi": 10000})
+    r = apply_tick(row, {"ltp": 15, "cp": 10, "volume": 7500, "atp": 12, "oi": 12500, "tbq": 100, "tsq": 300})
+    assert r["ltp"] == 15 and r["change_pct"] == 50.0
+    assert r["lots"] == 15 and r["turnover"] == 90000 and r["oi_lots"] == 25
+    assert r["buy_pct"] == 25.0 and r["live"]
+    assert row["lots"] == 10                      # original scan row untouched
+    # an older tick with less volume never moves volume backwards
+    assert apply_tick(row, {"ltp": 13, "volume": 100})["lots"] == 10
+
+
+def test_leaders_cover_every_ranking():
+    from app.options.most_active import leaders
+    rows = [dict(key="a", type="CE", lots=9, turnover=1, oi_lots=1),
+            dict(key="b", type="CE", lots=1, turnover=9, oi_lots=1),
+            dict(key="c", type="CE", lots=1, turnover=1, oi_lots=9),
+            dict(key="d", type="CE", lots=0, turnover=0, oi_lots=0),
+            dict(key="e", type="PE", lots=5, turnover=5, oi_lots=5)]
+    assert set(leaders(rows, 1)) == {"a", "b", "c", "e"}

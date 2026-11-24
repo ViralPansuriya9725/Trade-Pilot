@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Flame, RefreshCw } from "lucide-react";
 import { ActiveOption, fetchMostActive, MostActive } from "@/lib/api";
 
@@ -20,6 +20,22 @@ function inr(n: number) {
   if (n >= 1e7) return `₹${(n / 1e7).toFixed(2)} Cr`;
   if (n >= 1e5) return `₹${(n / 1e5).toFixed(2)} L`;
   return `₹${Math.round(n).toLocaleString("en-IN")}`;
+}
+
+/** Flashes green/red for a moment when the value goes up/down (live ticks). */
+function Flash({ value, children, className = "" }: { value: number; children: React.ReactNode; className?: string }) {
+  const prev = useRef(value);
+  const [dir, setDir] = useState<"" | "up" | "down">("");
+  useEffect(() => {
+    if (value !== prev.current) {
+      setDir(value > prev.current ? "up" : "down");
+      prev.current = value;
+      const t = setTimeout(() => setDir(""), 700);
+      return () => clearTimeout(t);
+    }
+  }, [value]);
+  const bg = dir === "up" ? "bg-bullish/25" : dir === "down" ? "bg-bearish/25" : "";
+  return <span className={`px-1 rounded transition-colors duration-300 ${bg} ${className}`}>{children}</span>;
 }
 
 function Side({ title, rows, call, loading }: { title: string; rows: ActiveOption[]; call: boolean; loading: boolean }) {
@@ -45,7 +61,10 @@ function Side({ title, rows, call, loading }: { title: string; rows: ActiveOptio
               <tr key={r.key} className="hover:bg-surfaceHover/40">
                 <td className="py-1.5 px-2 text-mutedText">{i + 1}</td>
                 <td className="py-1.5 px-2">
-                  <div className="text-white font-bold">{r.underlying}</div>
+                  <div className="text-white font-bold flex items-center gap-1">
+                    {r.underlying}
+                    {r.live && <span className="w-1.5 h-1.5 rounded-full bg-bullish animate-pulse" title="Streaming live" />}
+                  </div>
                   <div className="text-[10px] text-mutedText">{r.spot ? `spot ₹${r.spot}` : ""}</div>
                 </td>
                 <td className="py-1.5 px-2 text-right whitespace-nowrap">
@@ -53,7 +72,7 @@ function Side({ title, rows, call, loading }: { title: string; rows: ActiveOptio
                   {r.moneyness && <span className={`ml-1 px-1 py-0.5 rounded text-[9px] font-bold ${MONEY_CLS[r.moneyness]}`}>{r.moneyness}</span>}
                 </td>
                 <td className="py-1.5 px-2 text-right whitespace-nowrap">
-                  ₹{r.ltp}
+                  <Flash value={r.ltp}>₹{r.ltp}</Flash>
                   {r.change_pct != null && (
                     <div className={`text-[10px] ${r.change_pct >= 0 ? "text-bullish" : "text-bearish"}`}>
                       {r.change_pct >= 0 ? "+" : ""}
@@ -61,9 +80,15 @@ function Side({ title, rows, call, loading }: { title: string; rows: ActiveOptio
                     </div>
                   )}
                 </td>
-                <td className="py-1.5 px-2 text-right text-white">{r.lots.toLocaleString("en-IN")}</td>
-                <td className="py-1.5 px-2 text-right">{inr(r.turnover)}</td>
-                <td className="py-1.5 px-2 text-right">{r.oi_lots.toLocaleString("en-IN")}</td>
+                <td className="py-1.5 px-2 text-right text-white">
+                  <Flash value={r.lots}>{r.lots.toLocaleString("en-IN")}</Flash>
+                </td>
+                <td className="py-1.5 px-2 text-right">
+                  <Flash value={r.turnover}>{inr(r.turnover)}</Flash>
+                </td>
+                <td className="py-1.5 px-2 text-right">
+                  <Flash value={r.oi_lots}>{r.oi_lots.toLocaleString("en-IN")}</Flash>
+                </td>
                 <td className="py-1.5 px-2 min-w-[110px]">
                   {r.buy_pct == null ? (
                     <span className="text-mutedText">—</span>
@@ -99,16 +124,22 @@ export default function MostActiveOptions() {
   const [d, setD] = useState<MostActive | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const inFlight = useRef(false);
   const load = (refresh = false) => {
-    setBusy(true);
+    if (inFlight.current && !refresh) return;    // skip a tick while the last request is still running
+    inFlight.current = true;
+    if (refresh) setBusy(true);
     fetchMostActive(sort, 20, refresh)
       .then(setD)
       .catch(() => {})
-      .finally(() => setBusy(false));
+      .finally(() => {
+        inFlight.current = false;
+        setBusy(false);
+      });
   };
   useEffect(() => {
     load();
-    const t = setInterval(() => load(), 60000);
+    const t = setInterval(() => load(), 2000);   // live: leaders stream on the Upstox feed
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sort]);
@@ -123,9 +154,17 @@ export default function MostActiveOptions() {
         <div>
           <h3 className="font-bold text-sm text-white flex items-center gap-2">
             <Flame className="w-4 h-4 text-warning" /> Most Active Stock Options
+            {d?.feed_connected && (d?.streaming ?? 0) > 0 ? (
+              <span className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-bullish/15 text-bullish text-[10px] font-black">
+                <span className="w-1.5 h-1.5 rounded-full bg-bullish animate-pulse" /> LIVE
+              </span>
+            ) : (
+              <span className="px-1.5 py-0.5 rounded bg-surfaceHover text-mutedText text-[10px] font-bold">FEED OFF</span>
+            )}
           </h3>
           <p className="text-mutedText font-mono mt-0.5">
-            Expiry {d?.expiry ?? "—"} · {d?.contracts_traded?.toLocaleString("en-IN") ?? 0} contracts traded · updated {when}
+            Expiry {d?.expiry ?? "—"} · {d?.contracts_traded?.toLocaleString("en-IN") ?? 0} contracts traded · {d?.streaming ?? 0} leaders
+            streaming live · full rescan {when}
             {d?.pcr_volume != null && (
               <>
                 {" "}· put/call volume ratio <span className="text-white font-bold">{d.pcr_volume}</span>
@@ -162,7 +201,8 @@ export default function MostActiveOptions() {
         <Side title="Puts (PE) traded the most" rows={d?.puts ?? []} call={false} loading={!d} />
       </div>
       <p className="text-[11px] text-mutedText font-mono">
-        All F&amp;O stocks, nearest expiry, from Upstox (rescanned every minute). Lots traded = contracts traded today. Buyers / sellers = pending buy vs sell
+        All F&amp;O stocks, nearest expiry. Every minute all contracts are rescanned to find the leaders; the leaders stream live on the Upstox feed
+        and the tables update every 2 seconds (cells flash green/red as they change). Lots traded = contracts traded today. Buyers / sellers = pending buy vs sell
         quantity in the order book right now: more green means more buyers waiting.
       </p>
     </div>

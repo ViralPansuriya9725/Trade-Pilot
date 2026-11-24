@@ -632,6 +632,7 @@ export interface ActiveOption {
   buy_pct: number | null;
   spot: number | null;
   moneyness: "ITM" | "ATM" | "OTM" | null;
+  live?: boolean;
 }
 
 export interface MostActive {
@@ -645,6 +646,8 @@ export interface MostActive {
   calls: ActiveOption[];
   puts: ActiveOption[];
   error: string | null;
+  streaming?: number;
+  feed_connected?: boolean;
 }
 
 export async function fetchMostActive(sort: string, limit = 20, refresh = false): Promise<MostActive> {
