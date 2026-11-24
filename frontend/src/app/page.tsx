@@ -88,7 +88,7 @@ import LiveNews, { isAlertWorthy } from "@/components/LiveNews";
 import MostActiveOptions from "@/components/MostActiveOptions";
 import PositionChartModal from "@/components/PositionChartModal";
 import BrokersPanel from "@/components/BrokersPanel";
-import ManualTradePanel from "@/components/ManualTradePanel";
+import ManualTradePanel, { TradePreset } from "@/components/ManualTradePanel";
 import ManualTradeRecord from "@/components/ManualTradeRecord";
 import ManualOverview from "@/components/ManualOverview";
 import IndexLiveChart from "@/components/IndexLiveChart";
@@ -111,6 +111,8 @@ export default function TradePilotDashboard() {
     | "history"
     | "settings"
   >("overview");
+  // contract to open pre-filled in Manual Trading (Most Active Options' Buy button)
+  const [tradePreset, setTradePreset] = useState<TradePreset | null>(null);
 
   // State
   const [status, setStatus] = useState<MarketStatus | null>(null);
@@ -1410,6 +1412,8 @@ export default function TradePilotDashboard() {
 
             {/* Manual paper trade: search -> expiry -> strike -> buy */}
             <ManualTradePanel
+              preset={tradePreset}
+              onPresetUsed={() => setTradePreset(null)}
               onBought={() => {
                 fetchPaperPositions().then(setPaperPositions).catch(() => {});
                 fetchPaperAccount().then(setPaperAcct).catch(() => {});
@@ -1438,7 +1442,12 @@ export default function TradePilotDashboard() {
 
         {activeTab === "active" && (
           <div className="max-w-7xl mx-auto">
-            <MostActiveOptions />
+            <MostActiveOptions
+              onBuy={(c) => {
+                setTradePreset({ ...c, nonce: Date.now() });
+                setActiveTab("manual");
+              }}
+            />
           </div>
         )}
 

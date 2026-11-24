@@ -351,8 +351,11 @@ export async function searchSymbols(q: string): Promise<SearchHit[]> {
   return (await res.json()).results;
 }
 
-export async function fetchOptionBoard(symbol: string, expiry?: string): Promise<OptionBoard> {
-  const qs = expiry ? `?expiry=${expiry}` : "";
+export async function fetchOptionBoard(symbol: string, expiry?: string, around?: number): Promise<OptionBoard> {
+  const params = new URLSearchParams();
+  if (expiry) params.set("expiry", expiry);
+  if (around) params.set("around", String(around));
+  const qs = params.toString() ? `?${params}` : "";
   const res = await fetch(`${API_BASE}/paper/manual/options/${encodeURIComponent(symbol)}${qs}`, { cache: "no-store" });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.detail || "Could not load options");

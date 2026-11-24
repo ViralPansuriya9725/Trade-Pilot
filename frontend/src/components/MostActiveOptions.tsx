@@ -38,7 +38,9 @@ function Flash({ value, children, className = "" }: { value: number; children: R
   return <span className={`px-1 rounded transition-colors duration-300 ${bg} ${className}`}>{children}</span>;
 }
 
-function Side({ title, rows, call, loading }: { title: string; rows: ActiveOption[]; call: boolean; loading: boolean }) {
+type BuyFn = (r: ActiveOption) => void;
+
+function Side({ title, rows, call, loading, onBuy }: { title: string; rows: ActiveOption[]; call: boolean; loading: boolean; onBuy?: BuyFn }) {
   return (
     <div className="bg-surface border border-surfaceBorder rounded-lg overflow-hidden">
       <div className={`px-3 py-2 font-bold text-sm border-b border-surfaceBorder ${call ? "text-bullish" : "text-bearish"}`}>{title}</div>
@@ -54,6 +56,7 @@ function Side({ title, rows, call, loading }: { title: string; rows: ActiveOptio
               <th className="py-1.5 px-2 text-right">Turnover</th>
               <th className="py-1.5 px-2 text-right">OI lots</th>
               <th className="py-1.5 px-2" title="Pending buy qty vs sell qty in the order book">Buyers / sellers</th>
+              {onBuy && <th className="py-1.5 px-2" />}
             </tr>
           </thead>
           <tbody className="divide-y divide-surfaceBorder/60">
@@ -104,11 +107,26 @@ function Side({ title, rows, call, loading }: { title: string; rows: ActiveOptio
                     </div>
                   )}
                 </td>
+                {onBuy && (
+                  <td className="py-1.5 px-2">
+                    <button
+                      onClick={() => onBuy(r)}
+                      title={`Open ${r.underlying} ${r.strike} ${r.type} in Manual Trading (paper)`}
+                      className={`px-2.5 py-1 rounded font-bold border ${
+                        call
+                          ? "bg-bullish/15 text-bullish border-bullish/40 hover:bg-bullish hover:text-black"
+                          : "bg-bearish/15 text-bearish border-bearish/40 hover:bg-bearish hover:text-white"
+                      }`}
+                    >
+                      Buy
+                    </button>
+                  </td>
+                )}
               </tr>
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={8} className="py-6 text-center text-mutedText">{loading ? "Scanning every stock option… (about 15 seconds)" : "No traded contracts yet."}</td>
+                <td colSpan={onBuy ? 9 : 8} className="py-6 text-center text-mutedText">{loading ? "Scanning every stock option… (about 15 seconds)" : "No traded contracts yet."}</td>
               </tr>
             )}
           </tbody>
@@ -119,7 +137,11 @@ function Side({ title, rows, call, loading }: { title: string; rows: ActiveOptio
 }
 
 /** Stock calls and puts traded the most today (nearest expiry), with strikes. */
-export default function MostActiveOptions() {
+export default function MostActiveOptions({
+  onBuy,
+}: {
+  onBuy?: (c: { symbol: string; expiry: string; strike: number; side: "CE" | "PE" }) => void;
+}) {
   const [sort, setSort] = useState<string>("volume");
   const [d, setD] = useState<MostActive | null>(null);
   const [busy, setBusy] = useState(false);
@@ -143,6 +165,9 @@ export default function MostActiveOptions() {
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sort]);
+
+  const buy: BuyFn | undefined =
+    onBuy && d?.expiry ? (r) => onBuy({ symbol: r.underlying, expiry: d.expiry as string, strike: r.strike, side: r.type }) : undefined;
 
   const when = d?.scanned_at
     ? new Date(d.scanned_at).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", second: "2-digit" })
@@ -197,12 +222,13 @@ export default function MostActiveOptions() {
       </div>
       {d?.error && <div className="text-warning font-mono text-xs">Scan problem: {d.error}</div>}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-        <Side title="Calls (CE) traded the most" rows={d?.calls ?? []} call loading={!d} />
-        <Side title="Puts (PE) traded the most" rows={d?.puts ?? []} call={false} loading={!d} />
+        <Side title="Calls (CE) traded the most" rows={d?.calls ?? []} call loading={!d} onBuy={buy} />
+        <Side title="Puts (PE) traded the most" rows={d?.puts ?? []} call={false} loading={!d} onBuy={buy} />
       </div>
       <p className="text-[11px] text-mutedText font-mono">
         All F&amp;O stocks, nearest expiry. Every minute all contracts are rescanned to find the leaders; the leaders stream live on the Upstox feed
-        and the tables update every 2 seconds (cells flash green/red as they change). Lots traded = contracts traded today. Buyers / sellers = pending buy vs sell
+        and the tables update every 2 seconds (cells flash green/red as they change). Buy opens the contract in Manual Trading with
+        stock, expiry and strike filled in: you choose lots, SL and target there (paper unless Live Trading is on). Lots traded = contracts traded today. Buyers / sellers = pending buy vs sell
         quantity in the order book right now: more green means more buyers waiting.
       </p>
     </div>

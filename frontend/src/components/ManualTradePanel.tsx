@@ -17,7 +17,18 @@ function chg(p: number | null) {
 
 const inr = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
-export default function ManualTradePanel({ onBought }: { onBought: (msg: string) => void }) {
+/** A contract to open pre-filled (from Most Active Options' Buy button). `nonce` re-applies the same one. */
+export type TradePreset = { symbol: string; expiry: string; strike: number; side: "CE" | "PE"; nonce: number };
+
+export default function ManualTradePanel({
+  onBought,
+  preset,
+  onPresetUsed,
+}: {
+  onBought: (msg: string) => void;
+  preset?: TradePreset | null;
+  onPresetUsed?: () => void;
+}) {
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [open, setOpen] = useState(false);
@@ -36,6 +47,29 @@ export default function ManualTradePanel({ onBought }: { onBought: (msg: string)
   const boxRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLDivElement>(null);
   const centredRef = useRef("");
+  const pendingRef = useRef<TradePreset | null>(null);   // preset waiting for its board to load
+  const centerPickRef = useRef(false);                    // scroll to the preset's strike once picked
+  const [wide, setWide] = useState(false);                // show 20 strikes each side for a preset
+
+  // open a contract chosen elsewhere (Most Active Options): stock, expiry, strike and side
+  useEffect(() => {
+    if (!preset) return;
+    pendingRef.current = preset;
+    setSymbol(preset.symbol);
+    setQ(preset.symbol);
+    setOpen(false);
+    setExpiry(preset.expiry);
+    setBoard(null);
+    setBoardErr("");
+    setPick(null);
+    setMsg(null);
+    setLots(1);
+    setWide(true);
+    centredRef.current = "";
+    centerPickRef.current = true;
+    onPresetUsed?.();      // applied once: coming back to this tab later starts fresh
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preset]);
 
   // suggestions as you type
   useEffect(() => {
@@ -60,10 +94,20 @@ export default function ManualTradePanel({ onBought }: { onBought: (msg: string)
     if (!symbol) return;
     let alive = true;
     const load = () =>
-      fetchOptionBoard(symbol, expiry)
+      fetchOptionBoard(symbol, expiry, wide ? 20 : undefined)
         .then((b) => {
           if (!alive) return;
           setBoard(b);
+          const want = pendingRef.current;
+          if (want && want.symbol === b.symbol) {
+            pendingRef.current = null;
+            const row = b.strikes.find((s) => s.strike === want.strike);
+            const leg = row ? (want.side === "CE" ? row.ce : row.pe) : null;
+            if (b.expiry !== want.expiry)
+              setMsg({ ok: false, text: `Expiry ${want.expiry} isn't tradable now; showing ${b.expiry}. Pick the strike again.` });
+            else if (row && leg && leg.ltp) setPick({ strike: row.strike, side: want.side, ltp: leg.ltp });
+            else setMsg({ ok: false, text: `${want.strike} ${want.side} is outside the strikes shown; pick it from the list.` });
+          }
           setBoardErr("");
           setSlPct((v) => (v === null ? b.defaults.sl_pct : v));
           setTgtPct((v) => (v === null ? b.defaults.target_pct : v));
@@ -82,19 +126,29 @@ export default function ManualTradePanel({ onBought }: { onBought: (msg: string)
       alive = false;
       clearInterval(t);
     };
-  }, [symbol, expiry]);
+  }, [symbol, expiry, wide]);
 
-  // scroll the strike list so the at-the-money row is in the middle (once per stock + expiry)
+  // scroll the strike list so the at-the-money row is in the middle (once per stock + expiry),
+  // or, for a contract opened from Most Active Options, the picked row
   useEffect(() => {
     if (!board || !tableRef.current) return;
+    const middle = (row: HTMLElement) =>
+      (tableRef.current!.scrollTop = row.offsetTop - tableRef.current!.clientHeight / 2 + row.clientHeight / 2);
+    if (centerPickRef.current && pick) {
+      const row = tableRef.current.querySelector<HTMLElement>("[data-picked='1']");
+      if (row) middle(row);
+      centerPickRef.current = false;
+      centredRef.current = `${board.symbol}|${board.expiry}`;
+      return;
+    }
     const id = `${board.symbol}|${board.expiry}`;
     if (centredRef.current === id) return;
     const row = tableRef.current.querySelector<HTMLElement>("[data-atm='1']");
     if (row) {
-      tableRef.current.scrollTop = row.offsetTop - tableRef.current.clientHeight / 2 + row.clientHeight / 2;
+      middle(row);
       centredRef.current = id;
     }
-  }, [board]);
+  }, [board, pick]);
 
   const choose = (h: SearchHit) => {
     setSymbol(h.symbol);
@@ -105,6 +159,8 @@ export default function ManualTradePanel({ onBought }: { onBought: (msg: string)
     setPick(null);
     setMsg(null);
     setLots(1);
+    setWide(false);
+    pendingRef.current = null;
   };
 
   const onKey = (e: React.KeyboardEvent) => {
@@ -264,7 +320,7 @@ export default function ManualTradePanel({ onBought }: { onBought: (msg: string)
                       );
                     };
                     return (
-                      <tr key={s.strike} data-atm={atm ? "1" : "0"} className={`border-t border-surfaceBorder/60 ${atm ? "bg-warning/10" : ""}`}>
+                      <tr key={s.strike} data-atm={atm ? "1" : "0"} data-picked={pick?.strike === s.strike ? "1" : "0"} className={`border-t border-surfaceBorder/60 ${atm ? "bg-warning/10" : ""}`}>
                         <td className={`py-1 text-[10px] text-mutedText ${itmCall ? "bg-bullish/5" : ""}`}>{s.ce.oi.toLocaleString("en-IN")}</td>
                         {cell("CE")}
                         <td className="py-1 font-bold text-white">
