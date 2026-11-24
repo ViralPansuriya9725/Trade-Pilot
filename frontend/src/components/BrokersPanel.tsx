@@ -24,9 +24,12 @@ const SOURCE_LABEL: Record<string, string> = {
   fyers: "Fyers",
   dhan: "Dhan",
   angel: "Angel One",
+  upstox2: "Upstox (2nd account)",
 };
 
 const SETUP_HELP: Record<string, string> = {
+  upstox2:
+    "Log in to account.upstox.com with your 2nd Upstox client ID, go to Apps and create a new API app (each app belongs to one account). Set its Redirect URL to the one shown below, then paste that app's API key and secret here.",
   zerodha: "Create an app at developers.kite.trade (Kite Connect, paid plan for live data). Set its Redirect URL to the one shown below.",
   fyers: "Create an app at myapi.fyers.in (free). Set its Redirect URL to the one shown below.",
   dhan: "In web.dhan.co → My Profile → DhanHQ Trading APIs, generate an access token. Enter your client ID here, then paste the token each time it expires.",
@@ -249,7 +252,7 @@ export default function BrokersPanel() {
           <div>
             <h3 className="font-bold text-sm text-white">Brokers</h3>
             <p className="text-mutedText font-mono mt-0.5">
-              Connect your broker accounts for live prices. Real orders go only through Live Trading above (Zerodha), and only while it is ON.
+              Connect your broker accounts for live prices. Real orders go only through Live Trading above (Zerodha, Upstox or Upstox 2nd account), and only while it is ON.
             </p>
           </div>
           <label className="flex items-center gap-2 font-mono">

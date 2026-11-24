@@ -30,7 +30,7 @@ from app.brokers.hub import broker_hub
 from app.brokers.upstox_orders import upstox_orders
 from app.brokers.zerodha import KiteOrders
 
-BROKERS = ("zerodha", "upstox")
+BROKERS = ("zerodha", "upstox", "upstox2")
 
 IST = pytz.timezone("Asia/Kolkata")
 logger = logging.getLogger("tradepilot")
@@ -87,7 +87,7 @@ class LiveTrader:
             self.store.set_setting("live_auto", bool(auto))
         if enabled is not None:
             if enabled and not self.executor().connected:
-                name = "Zerodha" if self.settings()["broker"] == "zerodha" else "Upstox"
+                name = {"zerodha": "Zerodha", "upstox": "Upstox", "upstox2": "Upstox (2nd account)"}[self.settings()["broker"]]
                 raise ValueError(f"Log in to {name} on the Brokers tab before switching Live Trading on")
             self.store.set_setting("live_enabled", bool(enabled))
             self._log({"event": "LIVE_ON" if enabled else "LIVE_OFF"})
@@ -100,8 +100,8 @@ class LiveTrader:
     def executor(self, broker: Optional[str] = None):
         """The order sender for the chosen broker (or the one a position was bought with)."""
         broker = broker or self.settings()["broker"]
-        if broker == "upstox":
-            return upstox_orders()
+        if broker in ("upstox", "upstox2"):
+            return upstox_orders(broker)
         c = self.connector
         if not hasattr(c, "_orders"):
             c._orders = KiteOrders(c)

@@ -198,3 +198,15 @@ def test_broker_choice_and_lock_while_live(setup):
         lt.update(broker="zerodha")
     with pytest.raises(ValueError):
         lt.update(enabled=False, broker="angel")
+
+
+def test_upstox2_is_a_live_broker_with_its_own_login(setup):
+    from app.brokers.upstox_orders import upstox_orders
+    eng, lt, fake = setup
+    lt.update(broker="upstox2")
+    assert lt.settings()["broker"] == "upstox2"
+    o = upstox_orders("upstox2")
+    assert o.name == "upstox2" and o.connected is False            # 2nd account not logged in yet
+    broker_hub.store.save_session("upstox2", "T2", datetime.now(IST) + timedelta(hours=1))
+    assert upstox_orders("upstox2").connected is True
+    broker_hub.store.clear_session("upstox2")

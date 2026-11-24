@@ -153,7 +153,7 @@ class LiveSettings(BaseModel):
     max_order_value: Optional[float] = None
     manual: Optional[bool] = None
     auto: Optional[bool] = None
-    broker: Optional[str] = None            # zerodha or upstox
+    broker: Optional[str] = None            # zerodha, upstox or upstox2
 
 
 @router.get("/live")
@@ -165,6 +165,8 @@ async def get_live():
     return {"settings": live_trader.settings(), "zerodha_connected": z.connected,
             "zerodha_user": (z.session() or {}).get("user_name"),
             "upstox_connected": bool(settings.get_upstox_token()), "upstox_user": (up or {}).get("user_name"),
+            "upstox2_connected": broker_hub.get("upstox2").connected,
+            "upstox2_user": (broker_hub.get("upstox2").session() or {}).get("user_name"),
             "orders": live_trader.recent(100)}
 
 

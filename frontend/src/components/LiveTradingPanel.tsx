@@ -46,9 +46,11 @@ export default function LiveTradingPanel() {
 
   const on = !!d?.settings.enabled;
   const broker = d?.settings.broker ?? "zerodha";
-  const brokerName = broker === "upstox" ? "Upstox" : "Zerodha";
-  const brokerOk = broker === "upstox" ? !!d?.upstox_connected : !!d?.zerodha_connected;
-  const brokerUser = broker === "upstox" ? d?.upstox_user : d?.zerodha_user;
+  const NAMES = { zerodha: "Zerodha", upstox: "Upstox", upstox2: "Upstox (2nd account)" } as const;
+  const isOk = (b: keyof typeof NAMES) => (b === "upstox" ? !!d?.upstox_connected : b === "upstox2" ? !!d?.upstox2_connected : !!d?.zerodha_connected);
+  const brokerName = NAMES[broker];
+  const brokerOk = isOk(broker);
+  const brokerUser = broker === "upstox" ? d?.upstox_user : broker === "upstox2" ? d?.upstox2_user : d?.zerodha_user;
   const toggle = () => {
     if (!d) return;
     if (!on) {
@@ -90,18 +92,18 @@ export default function LiveTradingPanel() {
       <div className="mt-3 flex flex-wrap items-center gap-4 font-mono">
         <div className="flex items-center gap-1">
           <span className="text-mutedText mr-1">Broker</span>
-          {(["zerodha", "upstox"] as const).map((b) => (
+          {(["zerodha", "upstox", "upstox2"] as const).map((b) => (
             <button
               key={b}
               disabled={busy || on}
               title={on ? "Switch live off to change the broker" : undefined}
-              onClick={() => apply({ broker: b }, `Live trading broker: ${b === "upstox" ? "Upstox" : "Zerodha"}`)}
+              onClick={() => apply({ broker: b }, `Live trading broker: ${NAMES[b]}`)}
               className={`px-2.5 py-1 rounded border disabled:cursor-not-allowed ${
                 broker === b ? "bg-bearish/15 text-bearish border-bearish/50 font-bold" : "border-surfaceBorder text-mutedText hover:text-white disabled:opacity-40"
               }`}
             >
-              {b === "upstox" ? "Upstox" : "Zerodha"}
-              <span className={`ml-1 text-[9px] ${(b === "upstox" ? d?.upstox_connected : d?.zerodha_connected) ? "text-bullish" : "text-mutedText"}`}>●</span>
+              {b === "upstox2" ? "Upstox 2" : NAMES[b]}
+              <span className={`ml-1 text-[9px] ${isOk(b) ? "text-bullish" : "text-mutedText"}`}>●</span>
             </button>
           ))}
         </div>
@@ -138,7 +140,7 @@ export default function LiveTradingPanel() {
         <span>
           Orders are LIMIT orders 2% beyond the live price (NRML, so they can be carried overnight). A buy over the max per order stays paper only.
           Sells are never blocked and always go to the broker the position was bought on. Under SEBI&apos;s API rules {brokerName} may only accept
-          orders from a static IP you have registered in your {broker === "upstox" ? "Upstox developer app" : "Kite Connect app"}; if orders are
+          orders from a static IP you have registered in your {broker === "zerodha" ? "Kite Connect app" : "Upstox developer app"}; if orders are
           rejected for that, register this Mac&apos;s IP there. Check every live order in the {brokerName} app as well.
         </span>
       </div>

@@ -17,10 +17,9 @@ STATUS = {"complete": "COMPLETE", "rejected": "REJECTED", "cancelled": "CANCELLE
 
 
 class UpstoxOrders:
-    name = "upstox"
-
-    def __init__(self, token_getter):
+    def __init__(self, token_getter, name: str = "upstox"):
         self._token = token_getter
+        self.name = name                      # "upstox" (main account) or "upstox2" (2nd account)
 
     @property
     def connected(self) -> bool:
@@ -87,6 +86,9 @@ class UpstoxOrders:
         self._check(resp)
 
 
-def upstox_orders() -> UpstoxOrders:
+def upstox_orders(account: str = "upstox") -> UpstoxOrders:
+    if account == "upstox2":
+        from app.brokers.hub import broker_hub
+        return UpstoxOrders(lambda: (broker_hub.store.session("upstox2") or {}).get("access_token"), name="upstox2")
     from app.core.config import settings
     return UpstoxOrders(settings.get_upstox_token)

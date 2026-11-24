@@ -168,3 +168,23 @@ def test_price_source_choice(tmp_path):
     assert h.quote_broker(upstox_live=True) is None
     with pytest.raises(ValueError):
         h.set_source("nope")
+
+
+def test_upstox_second_account_login(tmp_path, monkeypatch):
+    import app.brokers.upstox2 as up2
+    h = hub(tmp_path)
+    u = h.get("upstox2")
+    h.store.save_app("upstox2", {"api_key": "K2", "api_secret": "S2"})
+    assert "client_id=K2" in u.login_url() and "upstox2%2Fcallback" in u.login_url()
+
+    def handler(req):
+        assert req.url.path.endswith("/login/authorization/token")
+        form = dict(x.split("=") for x in req.content.decode().split("&"))
+        assert form["client_id"] == "K2" and form["client_secret"] == "S2" and form["code"] == "C"
+        return httpx.Response(200, json={"access_token": "T2", "user_name": "Second", "user_id": "XY9"})
+    mock(monkeypatch, up2, handler)
+    run(u.complete_login({"code": "C"}))
+    s = u.session()
+    assert s["access_token"] == "T2" and s["user_id"] == "XY9"
+    exp = datetime.fromisoformat(s["expires_at"])
+    assert (exp.hour, exp.minute) == (3, 30)

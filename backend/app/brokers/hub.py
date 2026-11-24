@@ -18,9 +18,10 @@ from app.brokers.base import IST, BrokerConnector, BrokerQuote
 from app.brokers.dhan import DhanConnector
 from app.brokers.fyers import FyersConnector
 from app.brokers.store import BrokerStore
+from app.brokers.upstox2 import Upstox2Connector
 from app.brokers.zerodha import ZerodhaConnector
 
-ORDER = ("zerodha", "fyers", "dhan", "angel")
+ORDER = ("zerodha", "fyers", "dhan", "angel", "upstox2")
 SOURCES = ("auto", "upstox") + ORDER
 QUOTE_MAX_AGE = 3.0          # seconds a broker quote is reused before asking again
 
@@ -30,7 +31,7 @@ class BrokerHub:
         self.store = store or BrokerStore()
         self.brokers: Dict[str, BrokerConnector] = {
             c.id: c(self.store, redirect_base)
-            for c in (ZerodhaConnector, FyersConnector, DhanConnector, AngelConnector)
+            for c in (Upstox2Connector, ZerodhaConnector, FyersConnector, DhanConnector, AngelConnector)
         }
         self._cache: Dict[str, Dict[str, tuple]] = {}     # broker -> symbol -> (monotonic, BrokerQuote)
         self.last_source: Optional[str] = None
