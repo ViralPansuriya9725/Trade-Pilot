@@ -1,0 +1,175 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import { AlertTriangle } from "lucide-react";
+import { fetchLive, LiveState, setLive } from "@/lib/api";
+
+const STATUS_CLS: Record<string, string> = {
+  FILLED: "bg-bullish/15 text-bullish",
+  PARTIAL: "bg-warning/15 text-warning",
+  SENDING: "bg-surfaceHover text-lightText",
+  BLOCKED: "bg-surfaceHover text-mutedText",
+  NOT_FILLED: "bg-warning/15 text-warning",
+  REJECTED: "bg-bearish/15 text-bearish",
+  FAILED: "bg-bearish/15 text-bearish",
+};
+
+function when(iso: string) {
+  return new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+/** Real-money trading on Zerodha: on/off switch, limits and the order log. */
+export default function LiveTradingPanel() {
+  const [d, setD] = useState<LiveState | null>(null);
+  const [maxVal, setMaxVal] = useState("");
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = () => fetchLive().then((x) => (setD(x), setMaxVal((v) => v || String(x.settings.max_order_value)))).catch(() => {});
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 5000);
+    return () => clearInterval(t);
+  }, []);
+
+  const apply = async (body: Parameters<typeof setLive>[0], ok?: string) => {
+    setBusy(true);
+    try {
+      setD(await setLive(body));
+      if (ok) setMsg(ok);
+    } catch (e: any) {
+      setMsg(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const on = !!d?.settings.enabled;
+  const toggle = () => {
+    if (!d) return;
+    if (!on) {
+      const scope = [d.settings.manual && "your manual trades", d.settings.auto && "TradePilot's automatic strategies"].filter(Boolean).join(" and ");
+      if (
+        !confirm(
+          `Switch LIVE TRADING ON?\n\nFrom now on, ${scope || "no trades (both boxes are off)"} will place REAL orders with REAL money on your Zerodha account.\n\nMax per order: ₹${d.settings.max_order_value.toLocaleString("en-IN")}. Exits (stop loss, target, Exit buttons) will SELL for real.`
+        )
+      )
+        return;
+      apply({ enabled: true }, "LIVE TRADING is ON: new buys go to Zerodha with real money.");
+    } else {
+      apply({ enabled: false }, "Live trading OFF: new trades are paper only. Exits of positions already bought for real still sell on Zerodha.");
+    }
+  };
+
+  return (
+    <div className={`rounded-lg p-4 text-xs border-2 ${on ? "border-bearish bg-bearish/5" : "border-surfaceBorder bg-surface"}`}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="font-bold text-sm text-white flex items-center gap-2">
+            {on && <span className="px-2 py-0.5 rounded bg-bearish text-white text-[11px] font-black animate-pulse">LIVE</span>}
+            Live Trading · Zerodha <span className="text-mutedText font-normal">· real orders with real money</span>
+          </h3>
+          <p className="text-mutedText font-mono mt-0.5">
+            {on ? "ON: TradePilot's buys and exits are copied to Zerodha as real orders." : "OFF: everything is paper only."}{" "}
+            Zerodha {d?.zerodha_connected ? `logged in${d.zerodha_user ? ` as ${d.zerodha_user}` : ""}` : "not logged in (log in below first)"}.
+          </p>
+        </div>
+        <button
+          disabled={busy || !d || (!on && !d.zerodha_connected)}
+          onClick={toggle}
+          className={`px-4 py-2 rounded font-black text-sm disabled:opacity-40 ${on ? "bg-surfaceHover text-white border border-surfaceBorder" : "bg-bearish text-white"}`}
+        >
+          {on ? "SWITCH LIVE OFF" : "SWITCH LIVE ON"}
+        </button>
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-4 font-mono">
+        <label className="flex items-center gap-2">
+          <span className="text-mutedText">Max ₹ per order</span>
+          <input
+            type="number"
+            min={1000}
+            step={1000}
+            value={maxVal}
+            onChange={(e) => setMaxVal(e.target.value)}
+            className="w-28 bg-background border border-surfaceBorder rounded px-2 py-1 text-white"
+          />
+          <button
+            disabled={busy || !maxVal || Number(maxVal) === d?.settings.max_order_value}
+            onClick={() => apply({ max_order_value: Number(maxVal) }, `Max per order set to ₹${Number(maxVal).toLocaleString("en-IN")}`)}
+            className="px-2 py-1 rounded border border-surfaceBorder text-mutedText hover:text-white disabled:opacity-40"
+          >
+            Save
+          </button>
+        </label>
+        <label className="flex items-center gap-1.5 cursor-pointer">
+          <input type="checkbox" checked={!!d?.settings.manual} onChange={(e) => apply({ manual: e.target.checked })} />
+          <span>Manual trades</span>
+        </label>
+        <label className="flex items-center gap-1.5 cursor-pointer">
+          <input type="checkbox" checked={!!d?.settings.auto} onChange={(e) => apply({ auto: e.target.checked })} />
+          <span>Automatic strategies (PDH/PDL, HV_ORB)</span>
+        </label>
+      </div>
+
+      <div className="mt-3 flex items-start gap-2 text-[11px] text-warning">
+        <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+        <span>
+          Orders are LIMIT orders 2% beyond the live price (NRML, so they can be carried overnight). A buy over the max per order stays paper only.
+          Sells are never blocked. Under SEBI&apos;s API rules Zerodha may only accept orders from a static IP you have registered in your Kite
+          Connect app; if orders are rejected for that, register this Mac&apos;s IP there. Check every live order in Kite as well.
+        </span>
+      </div>
+      {msg && <div className="mt-2 font-mono text-warning">{msg}</div>}
+
+      <div className="mt-3 border-t border-surfaceBorder pt-3">
+        <div className="font-bold text-white mb-2">Live orders</div>
+        <div className="max-h-64 overflow-y-auto">
+          <table className="w-full text-left font-mono">
+            <thead className="text-mutedText text-[10px] uppercase">
+              <tr>
+                <th className="py-1 px-2">Time</th>
+                <th className="py-1 px-2">Side</th>
+                <th className="py-1 px-2">Contract</th>
+                <th className="py-1 px-2">Qty</th>
+                <th className="py-1 px-2">Price</th>
+                <th className="py-1 px-2">Status</th>
+                <th className="py-1 px-2">Note</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-surfaceBorder/60">
+              {(d?.orders ?? []).filter((o) => o.event === "BUY" || o.event === "SELL" || o.event.startsWith("LIVE_")).map((o, i) =>
+                o.event.startsWith("LIVE_") ? (
+                  <tr key={i} className="text-mutedText">
+                    <td className="py-1 px-2 whitespace-nowrap">{when(o.at)}</td>
+                    <td colSpan={6} className="py-1 px-2">Live trading switched {o.event === "LIVE_ON" ? "ON" : "OFF"}</td>
+                  </tr>
+                ) : (
+                  <tr key={i}>
+                    <td className="py-1 px-2 whitespace-nowrap text-mutedText">{when(o.at)}</td>
+                    <td className={`py-1 px-2 font-bold ${o.event === "BUY" ? "text-bullish" : "text-bearish"}`}>{o.event}</td>
+                    <td className="py-1 px-2 text-white whitespace-nowrap">{o.tradingsymbol || o.symbol}</td>
+                    <td className="py-1 px-2">{o.qty}</td>
+                    <td className="py-1 px-2">{o.avg_price ? `₹${o.avg_price}` : o.limit_price ? `limit ₹${o.limit_price}` : "—"}</td>
+                    <td className="py-1 px-2">
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${STATUS_CLS[o.status || ""] || "bg-surfaceHover text-mutedText"}`}>{o.status}</span>
+                    </td>
+                    <td className="py-1 px-2 text-mutedText">
+                      {o.reason ? `${o.reason.replace(/_/g, " ")} · ` : ""}
+                      {o.note}
+                    </td>
+                  </tr>
+                )
+              )}
+              {(d?.orders ?? []).length === 0 && (
+                <tr>
+                  <td colSpan={7} className="py-4 text-center text-mutedText">No live orders yet.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}

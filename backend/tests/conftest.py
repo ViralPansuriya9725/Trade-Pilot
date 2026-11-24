@@ -19,6 +19,9 @@ def _no_real_account_files(monkeypatch):
     from app.brokers.hub import broker_hub
     monkeypatch.setattr(broker_hub.store, "apps_path", None)
     monkeypatch.setattr(broker_hub.store, "sessions_path", None)
+    from app.brokers.live import live_trader
+    monkeypatch.setattr(live_trader, "log_path", None)
+    monkeypatch.setattr(live_trader, "notify", None)
     from app.paper_trading.sizing import sizing
     monkeypatch.setattr(sizing, "path", None)
     monkeypatch.setattr(sizing, "mode", "AMOUNT")

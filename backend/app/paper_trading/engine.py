@@ -58,6 +58,8 @@ class PaperTradingEngine:
 
         self.positions: Dict[str, Dict] = {}  # keyed by position_id
         self.on_close = None  # optional callback(pos, exit_reason) after a position fully closes
+        self.on_open = None   # optional callback(pos) after a new position opens (live order mirroring)
+        self.on_exit = None   # optional callback(pos, qty, reason) for every exit, partial or full
         self.trade_history: List[Dict] = []
         self.audit_log: List[Dict] = []
         self.trade_counter = 0
@@ -322,7 +324,16 @@ class PaperTradingEngine:
 
         self.risk_manager.register_position_opened(symbol)
         self.save_open_positions()
+        self._fire(self.on_open, self.positions[position_id])
         return True, "Simulated order filled successfully.", position_id
+
+    @staticmethod
+    def _fire(cb, *args) -> None:
+        if cb:
+            try:
+                cb(*args)
+            except Exception:
+                logging.getLogger(__name__).exception("position callback failed")
 
     def update_price_tick(self, symbol: str, current_price: float, high: float, low: float) -> None:
         """
@@ -445,6 +456,7 @@ class PaperTradingEngine:
         is_long = pos["side"] == "LONG"
         exit_side = "SELL" if is_long else "BUY"
 
+        self._fire(self.on_exit, pos, qty_to_book, reason)
         charges = self.calculate_charges(exit_side, exit_price, qty_to_book, is_option=pos.get("is_option", False))
         gross_pnl = (exit_price - pos["entry_price"]) * qty_to_book if is_long else (pos["entry_price"] - exit_price) * qty_to_book
         net_pnl = gross_pnl - charges["total_charges"]
@@ -480,6 +492,7 @@ class PaperTradingEngine:
         qty = pos["quantity"]
         is_long = pos["side"] == "LONG"
         exit_side = "SELL" if is_long else "BUY"
+        self._fire(self.on_exit, pos, qty, exit_reason)
 
         charges = self.calculate_charges(exit_side, exit_price, qty, is_option=pos.get("is_option", False))
         gross_pnl = (exit_price - pos["entry_price"]) * qty if is_long else (pos["entry_price"] - exit_price) * qty

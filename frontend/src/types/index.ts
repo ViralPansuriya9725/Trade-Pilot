@@ -198,6 +198,8 @@ export interface PaperPosition {
   trailing_active?: boolean;
   peak_price?: number | null;
   entry_no?: number;
+  live_status?: string | null;
+  live_filled?: number;
 }
 
 export interface PaperTradeAudit {

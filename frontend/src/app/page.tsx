@@ -47,6 +47,7 @@ import {
   fetchHighVolume,
   fetchNews,
   fetchLiveIndices,
+  fetchLive,
   LiveIndex,
   fetchBackupStatus,
   runBackupNow,
@@ -305,6 +306,15 @@ export default function TradePilotDashboard() {
       setBackupMsg(e.message);
     }
   }
+
+  // LIVE TRADING (real orders on Zerodha): shown as a red badge in the header while ON
+  const [liveOn, setLiveOn] = useState(false);
+  useEffect(() => {
+    const load = () => fetchLive().then((x) => setLiveOn(x.settings.enabled)).catch(() => {});
+    load();
+    const t = setInterval(load, 10000);
+    return () => clearInterval(t);
+  }, []);
 
   // TradePilot's own (automatic) open positions; manual ones live on the Manual Trading tab
   const autoPositions = paperPositions.filter((p) => p.strategy !== "MANUAL");
@@ -962,6 +972,15 @@ export default function TradePilotDashboard() {
           </button>
 
           {levelsModal}
+          {liveOn && (
+            <button
+              onClick={() => setActiveTab("brokers")}
+              title="Live trading is ON: buys and exits are sent to Zerodha with real money"
+              className="px-2.5 py-1 rounded text-xs font-black bg-bearish text-white animate-pulse"
+            >
+              ● LIVE · ZERODHA
+            </button>
+          )}
           {paperAcct && (
             <span
               className={`text-xs font-mono font-bold px-2.5 py-1 rounded border tabular-nums ${
@@ -1193,6 +1212,14 @@ export default function TradePilotDashboard() {
                         <tr key={pos.id} className="hover:bg-surfaceHover/50 transition">
                           <td className="py-2.5 px-3 font-bold text-white whitespace-nowrap">
                           {pos.symbol}
+                          {pos.live_status && (
+                            <span
+                              className={`ml-1.5 px-1 rounded text-[9px] font-bold ${pos.live_status === "FILLED" || pos.live_status === "PARTIAL" ? "bg-bearish text-white" : "bg-surfaceHover text-mutedText"}`}
+                              title={`Live trading: ${pos.live_status}${pos.live_filled ? ` · ${pos.live_filled} held on Zerodha` : ""}`}
+                            >
+                              {pos.live_status === "FILLED" || pos.live_status === "PARTIAL" ? `LIVE ${pos.live_filled}` : `LIVE ${pos.live_status}`}
+                            </span>
+                          )}
                           {(pos.entry_no ?? 1) > 1 && (
                             <span className="ml-1.5 px-1 rounded text-[9px] font-bold bg-warning/15 text-warning" title="Bought again after a stop loss, on a fresh break of yesterday's high">
                               RE-ENTRY #{pos.entry_no}
@@ -1685,6 +1712,14 @@ export default function TradePilotDashboard() {
                       <tr key={pos.id} className="hover:bg-surfaceHover/50 transition">
                         <td className="py-2.5 px-3 font-bold text-white whitespace-nowrap">
                           {pos.symbol}
+                          {pos.live_status && (
+                            <span
+                              className={`ml-1.5 px-1 rounded text-[9px] font-bold ${pos.live_status === "FILLED" || pos.live_status === "PARTIAL" ? "bg-bearish text-white" : "bg-surfaceHover text-mutedText"}`}
+                              title={`Live trading: ${pos.live_status}${pos.live_filled ? ` · ${pos.live_filled} held on Zerodha` : ""}`}
+                            >
+                              {pos.live_status === "FILLED" || pos.live_status === "PARTIAL" ? `LIVE ${pos.live_filled}` : `LIVE ${pos.live_status}`}
+                            </span>
+                          )}
                           {(pos.entry_no ?? 1) > 1 && (
                             <span className="ml-1.5 px-1 rounded text-[9px] font-bold bg-warning/15 text-warning" title="Bought again after a stop loss, on a fresh break of yesterday's high">
                               RE-ENTRY #{pos.entry_no}

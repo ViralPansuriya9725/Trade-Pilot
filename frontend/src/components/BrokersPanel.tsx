@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, ExternalLink, XCircle } from "lucide-react";
+import LiveTradingPanel from "@/components/LiveTradingPanel";
 import {
   BrokerInfo,
   BrokersStatus,
@@ -242,12 +243,13 @@ export default function BrokersPanel() {
 
   return (
     <div className="space-y-4">
+      <LiveTradingPanel />
       <div className="bg-surface border border-surfaceBorder rounded-lg p-4 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="font-bold text-sm text-white">Brokers</h3>
             <p className="text-mutedText font-mono mt-0.5">
-              Connect your broker accounts for live prices. Paper trading only: TradePilot never places real orders.
+              Connect your broker accounts for live prices. Real orders go only through Live Trading above (Zerodha), and only while it is ON.
             </p>
           </div>
           <label className="flex items-center gap-2 font-mono">

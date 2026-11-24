@@ -413,6 +413,45 @@ export async function fetchManualOverview(): Promise<ManualOverviewData> {
   return res.json();
 }
 
+export interface LiveOrder {
+  event: string;
+  at: string;
+  symbol?: string;
+  strategy?: string;
+  qty?: number;
+  status?: string;
+  note?: string;
+  reason?: string;
+  avg_price?: number;
+  limit_price?: number;
+  value?: number;
+  tradingsymbol?: string;
+}
+
+export interface LiveState {
+  settings: { enabled: boolean; broker: string; max_order_value: number; manual: boolean; auto: boolean };
+  zerodha_connected: boolean;
+  zerodha_user: string | null;
+  orders: LiveOrder[];
+}
+
+export async function fetchLive(): Promise<LiveState> {
+  const res = await fetch(`${API_BASE}/brokers/live`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch live trading status");
+  return res.json();
+}
+
+export async function setLive(body: { enabled?: boolean; max_order_value?: number; manual?: boolean; auto?: boolean }): Promise<LiveState> {
+  const res = await fetch(`${API_BASE}/brokers/live`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Could not change live trading");
+  return data;
+}
+
 export interface TradeSizing {
   mode: "AMOUNT" | "LOTS";
   amount: number;

@@ -1,0 +1,165 @@
+"""Live trading is tested only against a fake Zerodha: no real order is ever sent."""
+import asyncio
+from datetime import datetime, timedelta
+
+import pytest
+
+from app.brokers.base import IST
+from app.brokers.hub import broker_hub
+from app.brokers.live import LiveTrader, round_tick
+from app.paper_trading.engine import PaperTradingEngine
+
+
+class FakeOrders:
+    def __init__(self, fills=None):
+        self.placed, self.cancelled = [], []
+        self.fills = fills or {}          # order number -> (status, filled)
+
+    async def find_option(self, underlying, expiry, strike, kind, exchange):
+        return {"tradingsymbol": f"{underlying}{expiry}{int(strike)}{kind}", "exchange": exchange, "tick": 0.05, "lot": 1}
+
+    async def place(self, ts, exchange, side, qty, price):
+        self.placed.append((ts, exchange, side, qty, price))
+        return str(len(self.placed))
+
+    async def status(self, oid):
+        status, filled = self.fills.get(oid, ("COMPLETE", self.placed[int(oid) - 1][3]))
+        return {"status": status, "filled": filled, "avg_price": 10.0, "message": ""}
+
+    async def cancel(self, oid):
+        self.cancelled.append(oid)
+        self.fills[oid] = ("CANCELLED", self.fills.get(oid, ("", 0))[1])
+
+
+@pytest.fixture
+def setup(monkeypatch):
+    broker_hub.store.save_session("zerodha", "AT", datetime.now(IST) + timedelta(hours=2))
+    for k in ("live_enabled", "live_max_order_value", "live_manual", "live_auto"):
+        broker_hub.store._apps.get("_settings", {}).pop(k, None)
+    eng = PaperTradingEngine(initial_capital=1_000_000, history_path=None)
+    eng.open_path = None
+    lt = LiveTrader(store=broker_hub.store, log_path=None)
+    fake = FakeOrders()
+    lt.orders = lambda: fake
+
+    async def no_sleep(_):
+        return None
+    lt._sleep = no_sleep
+    lt.attach(eng)
+    yield eng, lt, fake
+    broker_hub.store.clear_session("zerodha")
+
+
+def buy(eng, sym="HDFCBANK 25NOV 850 CE", price=20.0, lots=2, lot=550, strategy="MANUAL", **extra):
+    ok, msg, pid = eng.execute_signal_entry(symbol=sym, side="BUY", price=price, stop_loss=price * 0.8,
+                                            target_1=price * 2, target_2=price * 2, target_3=price * 2,
+                                            lot_size=lot, is_option=True, strategy=strategy, fixed_lots=lots)
+    assert ok, msg
+    eng.set_position_fields(pid, expiry="2026-11-25", underlying=sym.split()[0], **extra)
+    return pid
+
+
+async def settle():
+    for _ in range(5):
+        pending = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+        if not pending:
+            return
+        await asyncio.gather(*pending)
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def test_round_tick():
+    assert round_tick(20.411, 0.05, up=True) == 20.45 and round_tick(20.411, 0.05, up=False) == 20.4
+
+
+def test_off_by_default_sends_nothing(setup):
+    eng, lt, fake = setup
+
+    async def go():
+        buy(eng)
+        await settle()
+    run(go())
+    assert fake.placed == [] and lt.settings()["enabled"] is False
+
+
+def test_buy_then_exit_mirrors_real_orders(setup):
+    eng, lt, fake = setup
+    lt.update(enabled=True, max_order_value=50000)
+
+    async def go():
+        pid = buy(eng)                                     # 2 x 550 = 1100 qty @ ~20 = ~22k
+        await settle()
+        pos = eng.positions[pid]
+        assert pos["live"]["status"] == "FILLED" and pos["live"]["filled"] == 1100
+        ts, ex, side, qty, price = fake.placed[0]
+        assert (ts, ex, side, qty) == ("HDFCBANK2026-11-25850CE", "NFO", "BUY", 1100)
+        assert price == round_tick(pos["entry_price"] * 1.02, 0.05, up=True)
+        eng.update_price_tick(pos["symbol"], 25.0, 25.0, 25.0)
+        eng.manual_exit(pid)
+        await settle()
+    run(go())
+    side, qty, price = fake.placed[1][2], fake.placed[1][3], fake.placed[1][4]
+    assert side == "SELL" and qty == 1100 and price == round_tick(25.0 * 0.98, 0.05, up=False)
+    assert [r["status"] for r in lt.recent() if r["event"] in ("BUY", "SELL")][:2] == ["FILLED", "FILLED"]
+
+
+def test_over_max_stays_paper_only(setup):
+    eng, lt, fake = setup
+    lt.update(enabled=True, max_order_value=10000)
+
+    async def go():
+        pid = buy(eng)                                     # ~22k > 10k
+        await settle()
+        assert eng.positions[pid]["live"]["status"] == "BLOCKED"
+        eng.manual_exit(pid)
+        await settle()
+    run(go())
+    assert fake.placed == []                               # no buy, and nothing to sell
+
+
+def test_auto_trades_follow_their_own_switch(setup):
+    eng, lt, fake = setup
+    lt.update(enabled=True, auto=False)
+
+    async def go():
+        buy(eng, strategy="HV_ORB")
+        buy(eng, sym="SBIN 25NOV 800 CE")
+        await settle()
+    run(go())
+    assert [p[0] for p in fake.placed] == ["SBIN2026-11-25800CE"]
+
+
+def test_mcx_orders_are_in_lots(setup):
+    eng, lt, fake = setup
+    lt.update(enabled=True, max_order_value=100000)
+
+    async def go():
+        buy(eng, sym="CRUDEOIL 16DEC 7650 CE", price=300.0, lots=2, lot=100, exchange="MCX")
+        await settle()
+    run(go())
+    assert fake.placed[0][1:4] == ("MCX", "BUY", 2)          # 2 lots, not 200 barrels
+
+
+def test_unfilled_sell_is_retried(setup):
+    eng, lt, fake = setup
+    lt.update(enabled=True)
+
+    async def go():
+        pid = buy(eng)
+        await settle()
+        fake.fills["2"] = ("OPEN", 0)                       # first sell doesn't fill -> cancelled, retried
+        eng.manual_exit(pid)
+        await settle()
+    run(go())
+    assert [p[2] for p in fake.placed] == ["BUY", "SELL", "SELL"] and fake.cancelled == ["2"]
+    assert [r for r in lt.recent() if r["event"] == "SELL"][0]["status"] == "FILLED"
+
+
+def test_cannot_switch_on_without_zerodha_login(setup):
+    eng, lt, fake = setup
+    broker_hub.store.clear_session("zerodha")
+    with pytest.raises(ValueError, match="Log in to Zerodha"):
+        lt.update(enabled=True)

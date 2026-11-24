@@ -614,6 +614,12 @@ def _on_position_closed(pos: dict, reason: str) -> None:
 
 paper_engine.on_close = _on_position_closed
 
+# LIVE TRADING: mirror paper buys/exits to Zerodha when switched on (Brokers tab). Off until you turn it on.
+from app.brokers.live import live_trader
+from app.news.feed import _desktop_notify
+live_trader.notify = _desktop_notify
+live_trader.attach(paper_engine)
+
 
 def _seed_fired_from_todays_trades(now_ist: datetime) -> int:
     """Rebuild today's per-stock breakout state from today's trades, so a restart neither

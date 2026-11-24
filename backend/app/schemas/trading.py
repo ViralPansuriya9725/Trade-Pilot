@@ -85,6 +85,8 @@ class PaperPositionSchema(BaseModel):
     trailing_active: bool = False         # stop has started trailing
     peak_price: Optional[float] = None
     entry_no: int = 1                     # 2, 3... = re-entry after a stop loss today
+    live_status: Optional[str] = None      # LIVE TRADING: FILLED / PARTIAL / BLOCKED / FAILED ... (None = paper only)
+    live_filled: int = 0                   # quantity actually bought on Zerodha
 
 
 class PaperTradeAuditSchema(BaseModel):

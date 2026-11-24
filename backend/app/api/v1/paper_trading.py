@@ -81,6 +81,8 @@ async def get_paper_positions():
                 trailing_active=bool(p.get("trailing_active")),
                 peak_price=round(p["peak_price"], 2) if p.get("peak_price") else None,
                 entry_no=int(p.get("entry_no") or 1),
+                live_status=(p.get("live") or {}).get("status"),
+                live_filled=int((p.get("live") or {}).get("filled", 0)) - int((p.get("live") or {}).get("sold", 0)),
             ))
     # carried-forward (oldest) first
     res.sort(key=lambda r: (not r.carried_forward, r.opened_on or ""))

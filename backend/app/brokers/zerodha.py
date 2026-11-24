@@ -73,3 +73,69 @@ class ZerodhaConnector(BrokerConnector):
                                    float(ohlc.get("low") or 0), prev, int(q.get("volume") or 0),
                                    float(q.get("average_price") or 0), pct(ltp, prev))
         return out
+
+
+# ---------------------------------------------------------------- real orders (Live Trading)
+import csv as _csv
+import io as _io
+import time as _time
+from typing import Optional as _Opt
+
+INSTRUMENT_TTL = 12 * 3600
+
+
+class KiteOrders:
+    """Order side of Kite Connect, used only when Live Trading is switched on."""
+
+    def __init__(self, connector: "ZerodhaConnector"):
+        self.c = connector
+        self._inst: Dict[str, dict] = {}          # exchange -> {"at": t, "map": {(name, expiry, strike, type): row}}
+
+    async def _load(self, exchange: str) -> dict:
+        cached = self._inst.get(exchange)
+        if cached and _time.monotonic() - cached["at"] < INSTRUMENT_TTL:
+            return cached["map"]
+        async with httpx.AsyncClient(timeout=60) as cl:
+            resp = await cl.get(f"{API}/instruments/{exchange}", headers=self.c._headers())
+        if resp.status_code in (401, 403):
+            from app.brokers.base import SessionExpired
+            raise SessionExpired(f"HTTP {resp.status_code}")
+        resp.raise_for_status()
+        m = {}
+        for r in _csv.DictReader(_io.StringIO(resp.text)):
+            if r.get("instrument_type") not in ("CE", "PE") or not r.get("expiry"):
+                continue
+            key = (r["name"].strip().upper(), r["expiry"], round(float(r["strike"]), 2), r["instrument_type"])
+            m[key] = {"tradingsymbol": r["tradingsymbol"], "exchange": r.get("exchange") or exchange,
+                      "tick": float(r.get("tick_size") or 0.05), "lot": int(float(r.get("lot_size") or 1))}
+        self._inst[exchange] = {"at": _time.monotonic(), "map": m}
+        return m
+
+    async def find_option(self, underlying: str, expiry: str, strike: float, opt_type: str, exchange: str) -> _Opt[dict]:
+        m = await self._load(exchange)
+        return m.get((underlying.upper(), expiry, round(float(strike), 2), opt_type.upper()))
+
+    async def place(self, tradingsymbol: str, exchange: str, side: str, quantity: int, price: float) -> str:
+        form = {"tradingsymbol": tradingsymbol, "exchange": exchange, "transaction_type": side, "order_type": "LIMIT",
+                "quantity": str(quantity), "price": f"{price:.2f}", "product": "NRML", "validity": "DAY",
+                "tag": "TradePilot"}
+        async with httpx.AsyncClient(timeout=15) as cl:
+            resp = await cl.post(f"{API}/orders/regular", headers=self.c._headers(), data=form)
+        data = self.c.check(resp)
+        oid = (data.get("data") or {}).get("order_id")
+        if not oid:
+            raise BrokerError(data.get("message") or "Zerodha returned no order id")
+        return str(oid)
+
+    async def status(self, order_id: str) -> dict:
+        async with httpx.AsyncClient(timeout=10) as cl:
+            resp = await cl.get(f"{API}/orders/{order_id}", headers=self.c._headers())
+        hist = self.c.check(resp).get("data") or []
+        last = hist[-1] if hist else {}
+        return {"status": (last.get("status") or "UNKNOWN").upper(), "filled": int(last.get("filled_quantity") or 0),
+                "avg_price": float(last.get("average_price") or 0), "message": last.get("status_message") or ""}
+
+    async def cancel(self, order_id: str) -> None:
+        async with httpx.AsyncClient(timeout=10) as cl:
+            resp = await cl.delete(f"{API}/orders/regular/{order_id}", headers=self.c._headers())
+        self.c.check(resp)

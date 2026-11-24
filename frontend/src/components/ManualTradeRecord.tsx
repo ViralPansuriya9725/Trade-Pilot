@@ -111,7 +111,14 @@ export default function ManualTradeRecord({
                   <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-bullish/15 text-bullish">OPEN</span>
                 </td>
                 <td className="py-2 px-2 text-mutedText whitespace-nowrap">{when(p.opened_at)}</td>
-                <td className="py-2 px-2 font-bold text-white whitespace-nowrap">{p.symbol}</td>
+                <td className="py-2 px-2 font-bold text-white whitespace-nowrap">
+                  {p.symbol}
+                  {p.live_status && (
+                    <span className={`ml-1.5 px-1 rounded text-[9px] font-bold ${p.live_status === "FILLED" || p.live_status === "PARTIAL" ? "bg-bearish text-white" : "bg-surfaceHover text-mutedText"}`}>
+                      {p.live_status === "FILLED" || p.live_status === "PARTIAL" ? `LIVE ${p.live_filled}` : `LIVE ${p.live_status}`}
+                    </span>
+                  )}
+                </td>
                 <td className="py-2 px-2">{p.quantity}</td>
                 <td className="py-2 px-2">{p.entry_price.toFixed(2)}</td>
                 <td className="py-2 px-2 text-white">{p.current_price.toFixed(2)}</td>
