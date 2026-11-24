@@ -50,6 +50,7 @@ class UpstoxInstruments:
         self._watchlist_cache: List[InstrumentSchema] = []
         self._fno_cache: List[InstrumentSchema] = []
         self._fno_loaded_at: float = 0.0
+        self._stock_options: List[dict] = []
 
     async def _load_master(self) -> None:
         if self._meta and time.monotonic() - self._loaded_at < MASTER_TTL_SECONDS:
@@ -67,6 +68,7 @@ class UpstoxInstruments:
 
         meta: Dict[str, dict] = {}
         lots: Dict[str, int] = {}
+        stock_options: List[dict] = []
         for item in raw_list:
             seg = item.get("segment")
             if seg == "NSE_EQ" and item.get("instrument_type") == "EQ":
@@ -77,12 +79,19 @@ class UpstoxInstruments:
                 underlying = item.get("underlying_symbol")
                 if underlying and item.get("lot_size"):
                     lots[underlying] = int(item["lot_size"])
+            elif (seg == "NSE_FO" and item.get("instrument_type") in ("CE", "PE")
+                  and item.get("underlying_type") == "EQUITY" and item.get("instrument_key")):
+                stock_options.append({"key": item["instrument_key"], "underlying": item.get("underlying_symbol"),
+                                      "type": item["instrument_type"], "strike": float(item.get("strike_price") or 0),
+                                      "expiry_ms": int(item.get("expiry") or 0), "lot_size": int(item.get("lot_size") or 1),
+                                      "symbol": item.get("trading_symbol")})
 
         for sym, item in meta.items():
             self._symbol_map[sym] = item["instrument_key"]
             self._key_to_symbol[item["instrument_key"]] = sym
         self._meta = meta
         self._lots = lots
+        self._stock_options = stock_options     # every stock CE/PE contract (for the most-active scan)
         self._loaded_at = time.monotonic()
         logger.info("Upstox instrument master loaded: %d NSE equities", len(self._symbol_map))
 
@@ -115,6 +124,11 @@ class UpstoxInstruments:
         if instruments:
             self._watchlist_cache = instruments
         return instruments
+
+    async def stock_options(self) -> List[dict]:
+        """All stock option contracts in the master: key, underlying, type, strike, expiry_ms, lot_size, symbol."""
+        await self._load_master()
+        return self._stock_options
 
     async def fno_stocks(self) -> List[InstrumentSchema]:
         """Every NSE stock that has F&O contracts (stock futures exist), with its lot size."""

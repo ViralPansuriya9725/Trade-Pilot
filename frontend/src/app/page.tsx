@@ -26,6 +26,7 @@ import {
   Radio,
   Zap,
   Briefcase,
+  Flame,
 } from "lucide-react";
 
 import {
@@ -84,6 +85,7 @@ import {
 } from "@/types";
 
 import LiveNews, { isAlertWorthy } from "@/components/LiveNews";
+import MostActiveOptions from "@/components/MostActiveOptions";
 import PositionChartModal from "@/components/PositionChartModal";
 import BrokersPanel from "@/components/BrokersPanel";
 import ManualTradePanel from "@/components/ManualTradePanel";
@@ -101,6 +103,7 @@ export default function TradePilotDashboard() {
   const [activeTab, setActiveTab] = useState<
     | "overview"
     | "options"
+    | "active"
     | "paper"
     | "manual"
     | "news"
@@ -1049,6 +1052,7 @@ export default function TradePilotDashboard() {
         {[
           { id: "overview", label: "Overview", icon: Activity },
           { id: "options", label: "Options Scanner & Greeks", icon: Layers },
+          { id: "active", label: "Most Active Options", icon: Flame },
           { id: "paper", label: "Paper Trading Terminal", icon: Shield },
           { id: "manual", label: "Manual Trading", icon: DollarSign },
           { id: "news", label: "Live News", icon: Radio },
@@ -1429,6 +1433,12 @@ export default function TradePilotDashboard() {
         {activeTab === "brokers" && (
           <div className="max-w-6xl mx-auto">
             <BrokersPanel />
+          </div>
+        )}
+
+        {activeTab === "active" && (
+          <div className="max-w-7xl mx-auto">
+            <MostActiveOptions />
           </div>
         )}
 

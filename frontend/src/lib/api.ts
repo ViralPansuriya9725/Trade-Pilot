@@ -613,3 +613,44 @@ export async function fetchTradeHistory(
   if (!res.ok) throw new Error("Failed to fetch trade history");
   return res.json();
 }
+
+// ---- Most-active stock options (calls / puts traded the most, nearest expiry)
+export interface ActiveOption {
+  underlying: string;
+  type: "CE" | "PE";
+  strike: number;
+  symbol: string;
+  key: string;
+  ltp: number;
+  change_pct: number | null;
+  volume: number;
+  lots: number;
+  lot_size: number;
+  turnover: number;
+  oi: number;
+  oi_lots: number;
+  buy_pct: number | null;
+  spot: number | null;
+  moneyness: "ITM" | "ATM" | "OTM" | null;
+}
+
+export interface MostActive {
+  sort: "volume" | "turnover" | "oi";
+  expiry: string | null;
+  scanned_at: string | null;
+  contracts_traded: number;
+  calls_lots: number;
+  puts_lots: number;
+  pcr_volume: number | null;
+  calls: ActiveOption[];
+  puts: ActiveOption[];
+  error: string | null;
+}
+
+export async function fetchMostActive(sort: string, limit = 20, refresh = false): Promise<MostActive> {
+  const res = await fetch(`${API_BASE}/options/most-active?sort=${sort}&limit=${limit}${refresh ? "&refresh=true" : ""}`, {
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error("Failed to fetch most-active options");
+  return res.json();
+}

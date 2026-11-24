@@ -1,0 +1,170 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import { Flame, RefreshCw } from "lucide-react";
+import { ActiveOption, fetchMostActive, MostActive } from "@/lib/api";
+
+const SORTS = [
+  { id: "volume", label: "Volume (lots)" },
+  { id: "turnover", label: "Turnover ₹" },
+  { id: "oi", label: "Open interest" },
+] as const;
+
+const MONEY_CLS: Record<string, string> = {
+  ITM: "bg-primary/15 text-primary",
+  ATM: "bg-warning/15 text-warning",
+  OTM: "bg-surfaceHover text-mutedText",
+};
+
+function inr(n: number) {
+  if (n >= 1e7) return `₹${(n / 1e7).toFixed(2)} Cr`;
+  if (n >= 1e5) return `₹${(n / 1e5).toFixed(2)} L`;
+  return `₹${Math.round(n).toLocaleString("en-IN")}`;
+}
+
+function Side({ title, rows, call, loading }: { title: string; rows: ActiveOption[]; call: boolean; loading: boolean }) {
+  return (
+    <div className="bg-surface border border-surfaceBorder rounded-lg overflow-hidden">
+      <div className={`px-3 py-2 font-bold text-sm border-b border-surfaceBorder ${call ? "text-bullish" : "text-bearish"}`}>{title}</div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-left font-mono text-xs">
+          <thead className="text-mutedText text-[10px] uppercase">
+            <tr>
+              <th className="py-1.5 px-2">#</th>
+              <th className="py-1.5 px-2">Stock</th>
+              <th className="py-1.5 px-2 text-right">Strike</th>
+              <th className="py-1.5 px-2 text-right">Premium</th>
+              <th className="py-1.5 px-2 text-right">Lots traded</th>
+              <th className="py-1.5 px-2 text-right">Turnover</th>
+              <th className="py-1.5 px-2 text-right">OI lots</th>
+              <th className="py-1.5 px-2" title="Pending buy qty vs sell qty in the order book">Buyers / sellers</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-surfaceBorder/60">
+            {rows.map((r, i) => (
+              <tr key={r.key} className="hover:bg-surfaceHover/40">
+                <td className="py-1.5 px-2 text-mutedText">{i + 1}</td>
+                <td className="py-1.5 px-2">
+                  <div className="text-white font-bold">{r.underlying}</div>
+                  <div className="text-[10px] text-mutedText">{r.spot ? `spot ₹${r.spot}` : ""}</div>
+                </td>
+                <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                  <span className="text-white font-bold">{r.strike}</span> <span className={call ? "text-bullish" : "text-bearish"}>{r.type}</span>
+                  {r.moneyness && <span className={`ml-1 px-1 py-0.5 rounded text-[9px] font-bold ${MONEY_CLS[r.moneyness]}`}>{r.moneyness}</span>}
+                </td>
+                <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                  ₹{r.ltp}
+                  {r.change_pct != null && (
+                    <div className={`text-[10px] ${r.change_pct >= 0 ? "text-bullish" : "text-bearish"}`}>
+                      {r.change_pct >= 0 ? "+" : ""}
+                      {r.change_pct}%
+                    </div>
+                  )}
+                </td>
+                <td className="py-1.5 px-2 text-right text-white">{r.lots.toLocaleString("en-IN")}</td>
+                <td className="py-1.5 px-2 text-right">{inr(r.turnover)}</td>
+                <td className="py-1.5 px-2 text-right">{r.oi_lots.toLocaleString("en-IN")}</td>
+                <td className="py-1.5 px-2 min-w-[110px]">
+                  {r.buy_pct == null ? (
+                    <span className="text-mutedText">—</span>
+                  ) : (
+                    <div>
+                      <div className="flex h-1.5 rounded overflow-hidden bg-bearish/60">
+                        <div className="bg-bullish" style={{ width: `${r.buy_pct}%` }} />
+                      </div>
+                      <div className="flex justify-between text-[10px] mt-0.5">
+                        <span className="text-bullish">{r.buy_pct}%</span>
+                        <span className="text-bearish">{(100 - r.buy_pct).toFixed(1)}%</span>
+                      </div>
+                    </div>
+                  )}
+                </td>
+              </tr>
+            ))}
+            {rows.length === 0 && (
+              <tr>
+                <td colSpan={8} className="py-6 text-center text-mutedText">{loading ? "Scanning every stock option… (about 15 seconds)" : "No traded contracts yet."}</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+/** Stock calls and puts traded the most today (nearest expiry), with strikes. */
+export default function MostActiveOptions() {
+  const [sort, setSort] = useState<string>("volume");
+  const [d, setD] = useState<MostActive | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = (refresh = false) => {
+    setBusy(true);
+    fetchMostActive(sort, 20, refresh)
+      .then(setD)
+      .catch(() => {})
+      .finally(() => setBusy(false));
+  };
+  useEffect(() => {
+    load();
+    const t = setInterval(() => load(), 60000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sort]);
+
+  const when = d?.scanned_at
+    ? new Date(d.scanned_at).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    : "—";
+
+  return (
+    <div className="space-y-3">
+      <div className="bg-surface border border-surfaceBorder rounded-lg p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div>
+          <h3 className="font-bold text-sm text-white flex items-center gap-2">
+            <Flame className="w-4 h-4 text-warning" /> Most Active Stock Options
+          </h3>
+          <p className="text-mutedText font-mono mt-0.5">
+            Expiry {d?.expiry ?? "—"} · {d?.contracts_traded?.toLocaleString("en-IN") ?? 0} contracts traded · updated {when}
+            {d?.pcr_volume != null && (
+              <>
+                {" "}· put/call volume ratio <span className="text-white font-bold">{d.pcr_volume}</span>
+              </>
+            )}
+          </p>
+        </div>
+        <div className="flex items-center gap-1 font-mono">
+          <span className="text-mutedText mr-1">Rank by</span>
+          {SORTS.map((s) => (
+            <button
+              key={s.id}
+              onClick={() => setSort(s.id)}
+              className={`px-2.5 py-1 rounded border ${
+                sort === s.id ? "bg-primary/15 text-primary border-primary/50 font-bold" : "border-surfaceBorder text-mutedText hover:text-white"
+              }`}
+            >
+              {s.label}
+            </button>
+          ))}
+          <button
+            onClick={() => load(true)}
+            disabled={busy}
+            title="Scan again now"
+            className="ml-2 p-1.5 rounded border border-surfaceBorder text-mutedText hover:text-white disabled:opacity-40"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${busy ? "animate-spin" : ""}`} />
+          </button>
+        </div>
+      </div>
+      {d?.error && <div className="text-warning font-mono text-xs">Scan problem: {d.error}</div>}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+        <Side title="Calls (CE) traded the most" rows={d?.calls ?? []} call loading={!d} />
+        <Side title="Puts (PE) traded the most" rows={d?.puts ?? []} call={false} loading={!d} />
+      </div>
+      <p className="text-[11px] text-mutedText font-mono">
+        All F&amp;O stocks, nearest expiry, from Upstox (rescanned every minute). Lots traded = contracts traded today. Buyers / sellers = pending buy vs sell
+        quantity in the order book right now: more green means more buyers waiting.
+      </p>
+    </div>
+  );
+}
