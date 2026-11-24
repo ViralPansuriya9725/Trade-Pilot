@@ -11,12 +11,19 @@ from app.paper_trading.engine import PaperTradingEngine
 
 
 class FakeOrders:
-    def __init__(self, fills=None):
-        self.placed, self.cancelled = [], []
-        self.fills = fills or {}          # order number -> (status, filled)
+    """Stands in for Zerodha (Kite) or Upstox: records orders, never sends anything."""
 
-    async def find_option(self, underlying, expiry, strike, kind, exchange):
-        return {"tradingsymbol": f"{underlying}{expiry}{int(strike)}{kind}", "exchange": exchange, "tick": 0.05, "lot": 1}
+    def __init__(self, name="zerodha", mcx_per_lot=1):
+        self.name, self.connected, self.mcx_per_lot = name, True, mcx_per_lot
+        self.placed, self.cancelled = [], []
+        self.fills = {}                   # order number -> (status, filled)
+
+    async def find(self, pos):
+        from app.paper_trading.position_chart import parse_option_symbol
+        und, strike, kind = parse_option_symbol(pos["symbol"])
+        mcx = pos.get("exchange") == "MCX"
+        return {"symbol": f"{und}{pos['expiry']}{int(strike)}{kind}", "exchange": "MCX" if mcx else "NFO",
+                "tick": 0.05, "per_lot": self.mcx_per_lot if mcx else None}
 
     async def place(self, ts, exchange, side, qty, price):
         self.placed.append((ts, exchange, side, qty, price))
@@ -34,13 +41,13 @@ class FakeOrders:
 @pytest.fixture
 def setup(monkeypatch):
     broker_hub.store.save_session("zerodha", "AT", datetime.now(IST) + timedelta(hours=2))
-    for k in ("live_enabled", "live_max_order_value", "live_manual", "live_auto"):
+    for k in ("live_enabled", "live_max_order_value", "live_manual", "live_auto", "live_broker"):
         broker_hub.store._apps.get("_settings", {}).pop(k, None)
     eng = PaperTradingEngine(initial_capital=1_000_000, history_path=None)
     eng.open_path = None
     lt = LiveTrader(store=broker_hub.store, log_path=None)
     fake = FakeOrders()
-    lt.orders = lambda: fake
+    lt.executor = lambda broker=None: fake
 
     async def no_sleep(_):
         return None
@@ -160,6 +167,34 @@ def test_unfilled_sell_is_retried(setup):
 
 def test_cannot_switch_on_without_zerodha_login(setup):
     eng, lt, fake = setup
-    broker_hub.store.clear_session("zerodha")
+    fake.connected = False                               # broker not logged in
     with pytest.raises(ValueError, match="Log in to Zerodha"):
         lt.update(enabled=True)
+
+
+def test_upstox_mcx_quantity_uses_its_lot_unit(setup):
+    eng, lt, _ = setup
+    up = FakeOrders(name="upstox", mcx_per_lot=100)      # Upstox CRUDEOIL lot_size 100
+    lt.executor = lambda broker=None: up
+    lt.update(enabled=True, max_order_value=100000)
+
+    async def go():
+        pid = buy(eng, sym="CRUDEOIL 16DEC 7650 CE", price=300.0, lots=2, lot=100, exchange="MCX")
+        await settle()
+        assert eng.positions[pid]["live"]["filled"] == 200 and eng.positions[pid]["live"]["broker"] == "upstox"
+        eng.manual_exit(pid)
+        await settle()
+    run(go())
+    assert [(p[2], p[3]) for p in up.placed] == [("BUY", 200), ("SELL", 200)]
+
+
+def test_broker_choice_and_lock_while_live(setup):
+    eng, lt, fake = setup
+    assert lt.settings()["broker"] == "zerodha"
+    lt.update(broker="upstox")
+    assert lt.settings()["broker"] == "upstox"
+    lt.update(enabled=True)
+    with pytest.raises(ValueError, match="Switch Live Trading off"):
+        lt.update(broker="zerodha")
+    with pytest.raises(ValueError):
+        lt.update(enabled=False, broker="angel")

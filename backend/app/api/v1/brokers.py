@@ -153,14 +153,19 @@ class LiveSettings(BaseModel):
     max_order_value: Optional[float] = None
     manual: Optional[bool] = None
     auto: Optional[bool] = None
+    broker: Optional[str] = None            # zerodha or upstox
 
 
 @router.get("/live")
 async def get_live():
     from app.brokers.live import live_trader
+    from app.providers.upstox import session_store
     z = broker_hub.get("zerodha")
+    up = session_store.load_valid()
     return {"settings": live_trader.settings(), "zerodha_connected": z.connected,
-            "zerodha_user": (z.session() or {}).get("user_name"), "orders": live_trader.recent(100)}
+            "zerodha_user": (z.session() or {}).get("user_name"),
+            "upstox_connected": bool(settings.get_upstox_token()), "upstox_user": (up or {}).get("user_name"),
+            "orders": live_trader.recent(100)}
 
 
 @router.post("/live")
@@ -168,7 +173,7 @@ async def set_live(body: LiveSettings):
     """Switch real-money trading on/off and set its limits."""
     from app.brokers.live import live_trader
     try:
-        live_trader.update(body.enabled, body.max_order_value, body.manual, body.auto)
+        live_trader.update(body.enabled, body.max_order_value, body.manual, body.auto, body.broker)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return await get_live()

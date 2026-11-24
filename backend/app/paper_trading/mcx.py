@@ -66,7 +66,10 @@ class McxMaster:
             exp = _expiry(int(r["expiry"]))
             row = {"key": r["instrument_key"], "type": r.get("instrument_type"), "strike": float(r.get("strike_price") or 0),
                    "expiry_at": exp, "expiry": exp.date().isoformat(), "units": int(float(r.get("qty_multiplier") or r.get("lot_size") or 1)),
-                   "unit": r.get("price_quote_unit") or "", "underlying_key": r.get("underlying_key"), "symbol": sym}
+                   "unit": r.get("price_quote_unit") or "", "underlying_key": r.get("underlying_key"), "symbol": sym,
+                   "lot_size": int(float(r.get("lot_size") or 1)),
+                   # Upstox lists MCX tick sizes in paise (10.0 = Rs 0.10)
+                   "tick": (float(r.get("tick_size") or 5) / 100.0) if float(r.get("tick_size") or 5) >= 1 else float(r.get("tick_size"))}
             by_key[row["key"]] = row
             if row["type"] == "FUT":
                 futures.setdefault(sym, []).append(row)

@@ -86,10 +86,29 @@ INSTRUMENT_TTL = 12 * 3600
 
 class KiteOrders:
     """Order side of Kite Connect, used only when Live Trading is switched on."""
+    name = "zerodha"
 
     def __init__(self, connector: "ZerodhaConnector"):
         self.c = connector
         self._inst: Dict[str, dict] = {}          # exchange -> {"at": t, "map": {(name, expiry, strike, type): row}}
+
+    @property
+    def connected(self) -> bool:
+        return self.c.connected
+
+    async def find(self, pos: dict) -> dict:
+        """Kite contract for a TradePilot option position. MCX orders are in lots (per_lot = 1)."""
+        from app.paper_trading.position_chart import parse_option_symbol
+        opt = parse_option_symbol(pos["symbol"])
+        if not pos.get("is_option") or not opt or not pos.get("expiry"):
+            raise BrokerError("only option positions can be traded live")
+        underlying, strike, kind = opt
+        exchange = "MCX" if pos.get("exchange") == "MCX" else "NFO"
+        inst = await self.find_option(pos.get("underlying") or underlying, pos["expiry"][:10], strike, kind, exchange)
+        if not inst:
+            raise BrokerError(f"{pos['symbol']} not found in Zerodha's {exchange} contracts")
+        return {"symbol": inst["tradingsymbol"], "exchange": inst["exchange"], "tick": inst["tick"],
+                "per_lot": 1 if exchange == "MCX" else None}
 
     async def _load(self, exchange: str) -> dict:
         cached = self._inst.get(exchange)

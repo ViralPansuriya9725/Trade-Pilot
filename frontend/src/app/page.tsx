@@ -309,8 +309,15 @@ export default function TradePilotDashboard() {
 
   // LIVE TRADING (real orders on Zerodha): shown as a red badge in the header while ON
   const [liveOn, setLiveOn] = useState(false);
+  const [liveBroker, setLiveBroker] = useState("ZERODHA");
   useEffect(() => {
-    const load = () => fetchLive().then((x) => setLiveOn(x.settings.enabled)).catch(() => {});
+    const load = () =>
+      fetchLive()
+        .then((x) => {
+          setLiveOn(x.settings.enabled);
+          setLiveBroker(x.settings.broker.toUpperCase());
+        })
+        .catch(() => {});
     load();
     const t = setInterval(load, 10000);
     return () => clearInterval(t);
@@ -975,10 +982,10 @@ export default function TradePilotDashboard() {
           {liveOn && (
             <button
               onClick={() => setActiveTab("brokers")}
-              title="Live trading is ON: buys and exits are sent to Zerodha with real money"
+              title={`Live trading is ON: buys and exits are sent to ${liveBroker} with real money`}
               className="px-2.5 py-1 rounded text-xs font-black bg-bearish text-white animate-pulse"
             >
-              ● LIVE · ZERODHA
+              ● LIVE · {liveBroker}
             </button>
           )}
           {paperAcct && (

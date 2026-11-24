@@ -45,19 +45,23 @@ export default function LiveTradingPanel() {
   };
 
   const on = !!d?.settings.enabled;
+  const broker = d?.settings.broker ?? "zerodha";
+  const brokerName = broker === "upstox" ? "Upstox" : "Zerodha";
+  const brokerOk = broker === "upstox" ? !!d?.upstox_connected : !!d?.zerodha_connected;
+  const brokerUser = broker === "upstox" ? d?.upstox_user : d?.zerodha_user;
   const toggle = () => {
     if (!d) return;
     if (!on) {
       const scope = [d.settings.manual && "your manual trades", d.settings.auto && "TradePilot's automatic strategies"].filter(Boolean).join(" and ");
       if (
         !confirm(
-          `Switch LIVE TRADING ON?\n\nFrom now on, ${scope || "no trades (both boxes are off)"} will place REAL orders with REAL money on your Zerodha account.\n\nMax per order: ₹${d.settings.max_order_value.toLocaleString("en-IN")}. Exits (stop loss, target, Exit buttons) will SELL for real.`
+          `Switch LIVE TRADING ON?\n\nFrom now on, ${scope || "no trades (both boxes are off)"} will place REAL orders with REAL money on your ${brokerName} account.\n\nMax per order: ₹${d.settings.max_order_value.toLocaleString("en-IN")}. Exits (stop loss, target, Exit buttons) will SELL for real.`
         )
       )
         return;
-      apply({ enabled: true }, "LIVE TRADING is ON: new buys go to Zerodha with real money.");
+      apply({ enabled: true }, `LIVE TRADING is ON: new buys go to ${brokerName} with real money.`);
     } else {
-      apply({ enabled: false }, "Live trading OFF: new trades are paper only. Exits of positions already bought for real still sell on Zerodha.");
+      apply({ enabled: false }, `Live trading OFF: new trades are paper only. Exits of positions already bought for real still sell on ${brokerName}.`);
     }
   };
 
@@ -67,15 +71,15 @@ export default function LiveTradingPanel() {
         <div>
           <h3 className="font-bold text-sm text-white flex items-center gap-2">
             {on && <span className="px-2 py-0.5 rounded bg-bearish text-white text-[11px] font-black animate-pulse">LIVE</span>}
-            Live Trading · Zerodha <span className="text-mutedText font-normal">· real orders with real money</span>
+            Live Trading · {brokerName} <span className="text-mutedText font-normal">· real orders with real money</span>
           </h3>
           <p className="text-mutedText font-mono mt-0.5">
-            {on ? "ON: TradePilot's buys and exits are copied to Zerodha as real orders." : "OFF: everything is paper only."}{" "}
-            Zerodha {d?.zerodha_connected ? `logged in${d.zerodha_user ? ` as ${d.zerodha_user}` : ""}` : "not logged in (log in below first)"}.
+            {on ? `ON: TradePilot's buys and exits are copied to ${brokerName} as real orders.` : "OFF: everything is paper only."}{" "}
+            {brokerName} {brokerOk ? `logged in${brokerUser ? ` as ${brokerUser}` : ""}` : "not logged in (log in below first)"}.
           </p>
         </div>
         <button
-          disabled={busy || !d || (!on && !d.zerodha_connected)}
+          disabled={busy || !d || (!on && !brokerOk)}
           onClick={toggle}
           className={`px-4 py-2 rounded font-black text-sm disabled:opacity-40 ${on ? "bg-surfaceHover text-white border border-surfaceBorder" : "bg-bearish text-white"}`}
         >
@@ -84,6 +88,23 @@ export default function LiveTradingPanel() {
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-4 font-mono">
+        <div className="flex items-center gap-1">
+          <span className="text-mutedText mr-1">Broker</span>
+          {(["zerodha", "upstox"] as const).map((b) => (
+            <button
+              key={b}
+              disabled={busy || on}
+              title={on ? "Switch live off to change the broker" : undefined}
+              onClick={() => apply({ broker: b }, `Live trading broker: ${b === "upstox" ? "Upstox" : "Zerodha"}`)}
+              className={`px-2.5 py-1 rounded border disabled:cursor-not-allowed ${
+                broker === b ? "bg-bearish/15 text-bearish border-bearish/50 font-bold" : "border-surfaceBorder text-mutedText hover:text-white disabled:opacity-40"
+              }`}
+            >
+              {b === "upstox" ? "Upstox" : "Zerodha"}
+              <span className={`ml-1 text-[9px] ${(b === "upstox" ? d?.upstox_connected : d?.zerodha_connected) ? "text-bullish" : "text-mutedText"}`}>●</span>
+            </button>
+          ))}
+        </div>
         <label className="flex items-center gap-2">
           <span className="text-mutedText">Max ₹ per order</span>
           <input
@@ -116,8 +137,9 @@ export default function LiveTradingPanel() {
         <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
         <span>
           Orders are LIMIT orders 2% beyond the live price (NRML, so they can be carried overnight). A buy over the max per order stays paper only.
-          Sells are never blocked. Under SEBI&apos;s API rules Zerodha may only accept orders from a static IP you have registered in your Kite
-          Connect app; if orders are rejected for that, register this Mac&apos;s IP there. Check every live order in Kite as well.
+          Sells are never blocked and always go to the broker the position was bought on. Under SEBI&apos;s API rules {brokerName} may only accept
+          orders from a static IP you have registered in your {broker === "upstox" ? "Upstox developer app" : "Kite Connect app"}; if orders are
+          rejected for that, register this Mac&apos;s IP there. Check every live order in the {brokerName} app as well.
         </span>
       </div>
       {msg && <div className="mt-2 font-mono text-warning">{msg}</div>}
