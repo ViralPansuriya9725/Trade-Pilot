@@ -39,6 +39,31 @@ class BrokerHub:
     def get(self, broker_id: str) -> Optional[BrokerConnector]:
         return self.brokers.get(broker_id)
 
+    # ---- your own names for brokers ("Dad's Upstox"), saved with the broker settings
+    DEFAULT_NAMES = {"upstox": "Upstox"}
+
+    def display_name(self, broker_id: str) -> str:
+        custom = (self.store.setting("broker_names", {}) or {}).get(broker_id)
+        if custom:
+            return custom
+        b = self.brokers.get(broker_id)
+        return b.name if b else self.DEFAULT_NAMES.get(broker_id, broker_id)
+
+    def rename(self, broker_id: str, name: str) -> str:
+        if broker_id not in self.brokers and broker_id not in self.DEFAULT_NAMES:
+            raise ValueError(f"unknown broker {broker_id}")
+        name = " ".join((name or "").split())[:40]
+        names = dict(self.store.setting("broker_names", {}) or {})
+        if name:
+            names[broker_id] = name
+        else:
+            names.pop(broker_id, None)          # empty name: back to the default
+        self.store.set_setting("broker_names", names)
+        return self.display_name(broker_id)
+
+    def names(self) -> Dict[str, str]:
+        return {bid: self.display_name(bid) for bid in ("upstox", *self.brokers)}
+
     # ---- price source
     @property
     def source_setting(self) -> str:
@@ -79,7 +104,8 @@ class BrokerHub:
         return {
             "price_source": self.source_setting,
             "active_source": active.id if active else "upstox",
-            "brokers": [b.status() for b in self.brokers.values()],
+            "brokers": [dict(b.status(), name=self.display_name(b.id), default_name=b.name)
+                        for b in self.brokers.values()],
         }
 
 

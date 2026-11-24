@@ -46,7 +46,11 @@ export default function LiveTradingPanel() {
 
   const on = !!d?.settings.enabled;
   const broker = d?.settings.broker ?? "zerodha";
-  const NAMES = { zerodha: "Zerodha", upstox: "Upstox", upstox2: "Upstox (2nd account)" } as const;
+  const NAMES = {
+    zerodha: d?.names?.zerodha ?? "Zerodha",
+    upstox: d?.names?.upstox ?? "Upstox",
+    upstox2: d?.names?.upstox2 ?? "Upstox (2nd account)",
+  };
   const isOk = (b: keyof typeof NAMES) => (b === "upstox" ? !!d?.upstox_connected : b === "upstox2" ? !!d?.upstox2_connected : !!d?.zerodha_connected);
   const brokerName = NAMES[broker];
   const brokerOk = isOk(broker);
@@ -102,7 +106,7 @@ export default function LiveTradingPanel() {
                 broker === b ? "bg-bearish/15 text-bearish border-bearish/50 font-bold" : "border-surfaceBorder text-mutedText hover:text-white disabled:opacity-40"
               }`}
             >
-              {b === "upstox2" ? "Upstox 2" : NAMES[b]}
+              {b === "upstox2" && NAMES.upstox2 === "Upstox (2nd account)" ? "Upstox 2" : NAMES[b]}
               <span className={`ml-1 text-[9px] ${isOk(b) ? "text-bullish" : "text-mutedText"}`}>●</span>
             </button>
           ))}

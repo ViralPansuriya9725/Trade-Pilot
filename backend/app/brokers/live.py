@@ -87,7 +87,7 @@ class LiveTrader:
             self.store.set_setting("live_auto", bool(auto))
         if enabled is not None:
             if enabled and not self.executor().connected:
-                name = {"zerodha": "Zerodha", "upstox": "Upstox", "upstox2": "Upstox (2nd account)"}[self.settings()["broker"]]
+                name = broker_hub.display_name(self.settings()["broker"])
                 raise ValueError(f"Log in to {name} on the Brokers tab before switching Live Trading on")
             self.store.set_setting("live_enabled", bool(enabled))
             self._log({"event": "LIVE_ON" if enabled else "LIVE_OFF"})

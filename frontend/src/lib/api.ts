@@ -265,6 +265,7 @@ export interface BrokerAppField {
 export interface BrokerInfo {
   id: string;
   name: string;
+  default_name?: string;
   login_kind: "oauth" | "token" | "credentials";
   configured: boolean;
   connected: boolean;
@@ -283,7 +284,7 @@ export interface BrokersStatus {
   sources: string[];
   last_used: string | null;
   brokers: BrokerInfo[];
-  upstox: { id: string; name: string; connected: boolean; feed_connected: boolean; user_name: string | null; expires_at: string | null; login_path: string };
+  upstox: { id: string; name: string; default_name?: string; connected: boolean; feed_connected: boolean; user_name: string | null; expires_at: string | null; login_path: string };
 }
 
 async function brokerCall<T>(path: string, init?: RequestInit): Promise<T> {
@@ -309,6 +310,8 @@ export const testBrokerQuotes = (id: string) =>
 export const setPriceSource = (source: string) =>
   brokerCall<BrokersStatus>("/price-source", { method: "POST", body: JSON.stringify({ source }) });
 export const brokerLoginUrl = (id: string) => `${API_BASE}/brokers/${id}/login`;
+export const renameBroker = (id: string, name: string) =>
+  brokerCall<{ id: string; name: string }>(`/${id}/name`, { method: "POST", body: JSON.stringify({ name }) });
 
 export interface SearchHit {
   symbol: string;
@@ -436,6 +439,7 @@ export interface LiveState {
   upstox_user: string | null;
   upstox2_connected: boolean;
   upstox2_user: string | null;
+  names?: Record<string, string>;
   orders: LiveOrder[];
 }
 

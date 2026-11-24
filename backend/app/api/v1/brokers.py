@@ -36,12 +36,26 @@ async def list_brokers():
     from app.providers.upstox import session_store
     s = session_store.load_valid()
     out = broker_hub.status(_upstox_live())
-    out["upstox"] = {"id": "upstox", "name": "Upstox", "connected": bool(settings.get_upstox_token()),
+    out["upstox"] = {"id": "upstox", "name": broker_hub.display_name("upstox"), "default_name": "Upstox",
+                     "connected": bool(settings.get_upstox_token()),
                      "feed_connected": _upstox_live(), "user_name": (s or {}).get("user_name"),
                      "expires_at": (s or {}).get("expires_at"), "login_path": "/api/v1/system/upstox/login"}
     out["sources"] = list(SOURCES)
     out["last_used"] = broker_hub.last_source
     return out
+
+
+class RenameBody(BaseModel):
+    name: str = ""          # empty: back to the default name
+
+
+@router.post("/{broker_id}/name")
+async def rename_broker(broker_id: str, body: RenameBody):
+    """Give a broker your own name (shown on the Brokers tab, in Live Trading and the header)."""
+    try:
+        return {"id": broker_id, "name": broker_hub.rename(broker_id, body.name)}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 class AppDetails(BaseModel):
@@ -167,6 +181,7 @@ async def get_live():
             "upstox_connected": bool(settings.get_upstox_token()), "upstox_user": (up or {}).get("user_name"),
             "upstox2_connected": broker_hub.get("upstox2").connected,
             "upstox2_user": (broker_hub.get("upstox2").session() or {}).get("user_name"),
+            "names": broker_hub.names(),
             "orders": live_trader.recent(100)}
 
 

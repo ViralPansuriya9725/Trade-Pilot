@@ -11,6 +11,7 @@ import {
   brokerLogout,
   fetchBrokers,
   removeBroker,
+  renameBroker,
   saveBrokerApp,
   setPriceSource,
   testBrokerQuotes,
@@ -41,6 +42,58 @@ function until(iso: string | null) {
   return new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
+/** Broker name with a pencil to give it your own name (empty = back to the default). */
+function EditableName({ id, name, defaultName, onDone, notify }: { id: string; name: string; defaultName?: string; onDone: () => void; notify: (m: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [val, setVal] = useState(name);
+  const save = async (v: string) => {
+    try {
+      const r = await renameBroker(id, v);
+      notify(`Renamed to ${r.name}`);
+      setEditing(false);
+      onDone();
+    } catch (e: any) {
+      notify(e.message);
+    }
+  };
+  if (!editing)
+    return (
+      <span className="inline-flex items-center gap-1.5">
+        {name}
+        <button onClick={() => (setVal(name), setEditing(true))} title="Rename" className="text-mutedText hover:text-white text-xs font-normal">
+          ✎
+        </button>
+        {defaultName && name !== defaultName && <span className="text-[10px] text-mutedText font-normal">({defaultName})</span>}
+      </span>
+    );
+  return (
+    <span className="inline-flex items-center gap-1">
+      <input
+        autoFocus
+        value={val}
+        maxLength={40}
+        onChange={(e) => setVal(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") save(val);
+          if (e.key === "Escape") setEditing(false);
+        }}
+        className="bg-background border border-surfaceBorder rounded px-2 py-0.5 text-xs text-white w-44"
+      />
+      <button onClick={() => save(val)} className="px-1.5 py-0.5 rounded bg-bullish/15 text-bullish border border-bullish/40 text-[10px] font-bold">
+        Save
+      </button>
+      {defaultName && (
+        <button onClick={() => save("")} className="px-1.5 py-0.5 rounded border border-surfaceBorder text-mutedText text-[10px]" title={`Back to ${defaultName}`}>
+          Reset
+        </button>
+      )}
+      <button onClick={() => setEditing(false)} className="text-mutedText text-[10px]">
+        Cancel
+      </button>
+    </span>
+  );
+}
+
 function BrokerCard({ b, onChange, notify }: { b: BrokerInfo; onChange: () => void; notify: (m: string) => void }) {
   const [fields, setFields] = useState<Record<string, string>>({});
   const [token, setToken] = useState("");
@@ -68,7 +121,7 @@ function BrokerCard({ b, onChange, notify }: { b: BrokerInfo; onChange: () => vo
       <div className="flex items-center justify-between gap-2">
         <h4 className="font-bold text-sm text-white flex items-center gap-2">
           {b.connected ? <CheckCircle2 className="w-4 h-4 text-bullish" /> : <XCircle className="w-4 h-4 text-mutedText" />}
-          {b.name}
+          <EditableName id={b.id} name={b.name} defaultName={b.default_name} onDone={onChange} notify={notify} />
         </h4>
         <span className={`font-mono text-[11px] ${b.connected ? "text-bullish" : "text-mutedText"}`}>
           {b.connected ? `Connected${b.user_name ? ` · ${b.user_name}` : ""} · until ${until(b.expires_at)}` : b.configured ? "Not logged in" : "Not set up"}
@@ -143,7 +196,7 @@ function BrokerCard({ b, onChange, notify }: { b: BrokerInfo; onChange: () => vo
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {b.login_kind === "oauth" && (
             <a href={brokerLoginUrl(b.id)} className="px-3 py-1.5 rounded bg-bullish text-black font-bold hover:opacity-90">
-              Log in with {b.name.split(" ")[0]}
+              Log in with {(b.default_name || b.name).split(" ")[0]}
             </a>
           )}
           {b.login_kind === "token" && (
@@ -264,14 +317,19 @@ export default function BrokersPanel() {
             >
               {(data?.sources ?? ["auto"]).map((s) => (
                 <option key={s} value={s}>
-                  {SOURCE_LABEL[s] ?? s}
+                  {s === "auto" ? SOURCE_LABEL.auto : s === "upstox" ? data?.upstox.name ?? "Upstox" : data?.brokers.find((b) => b.id === s)?.name ?? SOURCE_LABEL[s] ?? s}
                 </option>
               ))}
             </select>
           </label>
         </div>
         <div className="mt-2 font-mono text-mutedText">
-          Using now: <span className="text-bullish font-bold">{SOURCE_LABEL[data?.active_source ?? "upstox"] ?? data?.active_source}</span>
+          Using now:{" "}
+          <span className="text-bullish font-bold">
+            {data?.active_source === "upstox" || !data?.active_source
+              ? data?.upstox.name ?? "Upstox"
+              : data?.brokers.find((b) => b.id === data.active_source)?.name ?? data.active_source}
+          </span>
           {" · "}charts, option chains and option prices always come from Upstox.
         </div>
         {msg && <div className="mt-2 text-warning font-mono">{msg}</div>}
@@ -282,7 +340,8 @@ export default function BrokersPanel() {
           <div className="flex items-center justify-between gap-2">
             <h4 className="font-bold text-sm text-white flex items-center gap-2">
               {data.upstox.connected ? <CheckCircle2 className="w-4 h-4 text-bullish" /> : <XCircle className="w-4 h-4 text-mutedText" />}
-              Upstox <span className="text-mutedText font-normal">· main data (prices, charts, options)</span>
+              <EditableName id="upstox" name={data.upstox.name} defaultName={data.upstox.default_name} onDone={load} notify={notify} />
+              <span className="text-mutedText font-normal">· main data (prices, charts, options)</span>
             </h4>
             <span className={`font-mono text-[11px] ${data.upstox.connected ? "text-bullish" : "text-mutedText"}`}>
               {data.upstox.connected

@@ -315,7 +315,7 @@ export default function TradePilotDashboard() {
       fetchLive()
         .then((x) => {
           setLiveOn(x.settings.enabled);
-          setLiveBroker(x.settings.broker === "upstox2" ? "UPSTOX 2" : x.settings.broker.toUpperCase());
+          setLiveBroker((x.names?.[x.settings.broker] ?? x.settings.broker).toUpperCase());
         })
         .catch(() => {});
     load();

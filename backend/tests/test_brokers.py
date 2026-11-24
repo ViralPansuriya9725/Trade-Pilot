@@ -199,3 +199,15 @@ def test_upstox_second_account_login_error_shows_upstox_reason(tmp_path, monkeyp
         {"errorCode": "UDAPI100016", "message": "Invalid Credentials"}]}))
     with pytest.raises(BrokerError, match="Invalid Credentials.*UDAPI100016"):
         run(h.get("upstox2").complete_login({"code": "C"}))
+
+
+def test_rename_broker_and_reset(tmp_path):
+    h = hub(tmp_path)
+    assert h.display_name("upstox2") == "Upstox (2nd account)" and h.display_name("upstox") == "Upstox"
+    assert h.rename("upstox2", "  Dad's   Upstox ") == "Dad's Upstox"
+    assert h.rename("upstox", "Main") == "Main"
+    assert [b["name"] for b in h.status(False)["brokers"] if b["id"] == "upstox2"] == ["Dad's Upstox"]
+    assert BrokerStore(tmp_path / "apps.json", tmp_path / "sessions.json").setting("broker_names")["upstox2"] == "Dad's Upstox"
+    assert h.rename("upstox2", "") == "Upstox (2nd account)"            # empty -> default again
+    with pytest.raises(ValueError):
+        h.rename("nope", "x")
