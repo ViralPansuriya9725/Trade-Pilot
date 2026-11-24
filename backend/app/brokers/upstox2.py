@@ -22,6 +22,18 @@ TOKEN = "https://api.upstox.com/v2/login/authorization/token"
 API = "https://api.upstox.com/v2"
 
 
+def _upstox_error(resp: httpx.Response) -> str:
+    """'UDAPI100016 Invalid Credentials' style message from an Upstox error reply."""
+    try:
+        errs = resp.json().get("errors") or []
+    except ValueError:
+        errs = []
+    if errs and isinstance(errs[0], dict):
+        e = errs[0]
+        return f"Upstox {resp.status_code}: {e.get('message') or ''} ({e.get('errorCode') or e.get('error_code') or ''})".strip()
+    return f"Upstox HTTP {resp.status_code}"
+
+
 class Upstox2Connector(BrokerConnector):
     id = "upstox2"
     name = "Upstox (2nd account)"
@@ -54,6 +66,8 @@ class Upstox2Connector(BrokerConnector):
                                                 "Content-Type": "application/x-www-form-urlencoded"},
                                 data={"code": code, "client_id": a["api_key"], "client_secret": a["api_secret"],
                                       "redirect_uri": self.redirect_uri, "grant_type": "authorization_code"})
+        if resp.status_code >= 400:
+            raise BrokerError(_upstox_error(resp))      # Upstox's own reason (e.g. wrong secret, redirect URL, IP)
         data = self.check(resp)
         token = data.get("access_token")
         if not token:

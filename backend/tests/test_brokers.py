@@ -188,3 +188,14 @@ def test_upstox_second_account_login(tmp_path, monkeypatch):
     assert s["access_token"] == "T2" and s["user_id"] == "XY9"
     exp = datetime.fromisoformat(s["expires_at"])
     assert (exp.hour, exp.minute) == (3, 30)
+
+
+def test_upstox_second_account_login_error_shows_upstox_reason(tmp_path, monkeypatch):
+    import app.brokers.upstox2 as up2
+    from app.brokers.base import BrokerError
+    h = hub(tmp_path)
+    h.store.save_app("upstox2", {"api_key": "K2", "api_secret": "S2"})
+    mock(monkeypatch, up2, lambda req: httpx.Response(401, json={"status": "error", "errors": [
+        {"errorCode": "UDAPI100016", "message": "Invalid Credentials"}]}))
+    with pytest.raises(BrokerError, match="Invalid Credentials.*UDAPI100016"):
+        run(h.get("upstox2").complete_login({"code": "C"}))
