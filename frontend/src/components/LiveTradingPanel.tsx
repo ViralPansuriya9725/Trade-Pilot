@@ -18,6 +18,13 @@ function when(iso: string) {
   return new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
+/** Dashboard panels that can send real orders, each picked on its own. */
+const PANELS = [
+  { key: "auto", label: "Paper Trading Terminal", desc: "Automatic strategies: PDH/PDL breakouts, High Volume (HV_ORB)" },
+  { key: "mcx", label: "MCX Chandelier", desc: "Gold / Silver / Crude on the Chandelier Exit signal (its own account)" },
+  { key: "manual", label: "Manual Trading", desc: "Your own buys from the Manual Trading tab" },
+] as const;
+
 /** Real-money trading on Zerodha: on/off switch, limits and the order log. */
 export default function LiveTradingPanel() {
   const [d, setD] = useState<LiveState | null>(null);
@@ -58,10 +65,10 @@ export default function LiveTradingPanel() {
   const toggle = () => {
     if (!d) return;
     if (!on) {
-      const scope = [d.settings.manual && "your manual trades", d.settings.auto && "TradePilot's automatic strategies"].filter(Boolean).join(" and ");
+      const scope = PANELS.filter((p) => d.settings[p.key]).map((p) => p.label).join(", ");
       if (
         !confirm(
-          `Switch LIVE TRADING ON?\n\nFrom now on, ${scope || "no trades (both boxes are off)"} will place REAL orders with REAL money on your ${brokerName} account.\n\nMax per order: ₹${d.settings.max_order_value.toLocaleString("en-IN")}. Exits (stop loss, target, Exit buttons) will SELL for real.`
+          `Switch LIVE TRADING ON?\n\nFrom now on, ${scope ? `trades from: ${scope}` : "no trades (no panel is picked)"} will place REAL orders with REAL money on your ${brokerName} account.\n\nMax per order: ₹${d.settings.max_order_value.toLocaleString("en-IN")}. Exits (stop loss, target, Exit buttons) will SELL for real.`
         )
       )
         return;
@@ -129,14 +136,43 @@ export default function LiveTradingPanel() {
             Save
           </button>
         </label>
-        <label className="flex items-center gap-1.5 cursor-pointer">
-          <input type="checkbox" checked={!!d?.settings.manual} onChange={(e) => apply({ manual: e.target.checked })} />
-          <span>Manual trades</span>
-        </label>
-        <label className="flex items-center gap-1.5 cursor-pointer">
-          <input type="checkbox" checked={!!d?.settings.auto} onChange={(e) => apply({ auto: e.target.checked })} />
-          <span>Automatic strategies (PDH/PDL, HV_ORB)</span>
-        </label>
+      </div>
+
+      {/* Which panels send real orders when Live Trading is ON */}
+      <div className="mt-3">
+        <div className="text-mutedText font-mono mb-1.5">
+          Real-money panels <span className="text-[10px]">· pick which panels place real orders when Live Trading is ON; the rest stay paper</span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+          {PANELS.map((p) => {
+            const picked = !!d?.settings[p.key];
+            return (
+              <button
+                key={p.key}
+                disabled={busy || !d}
+                onClick={() => {
+                  if (!picked && on && !confirm(`Live Trading is ON. Send ${p.label} trades to ${brokerName} with REAL money from now on?`)) return;
+                  apply({ [p.key]: !picked }, `${p.label}: ${!picked ? "REAL orders" : "paper only"}${on ? "" : " (when Live Trading is ON)"}`);
+                }}
+                className={`text-left rounded border p-2.5 transition disabled:opacity-40 ${
+                  picked ? (on ? "border-bearish bg-bearish/10" : "border-warning bg-warning/10") : "border-surfaceBorder bg-surfaceHover hover:border-mutedText"
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-white text-xs">{p.label}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-black ${
+                      picked ? (on ? "bg-bearish text-onAccent" : "bg-warning/20 text-warning") : "bg-surfaceBorder text-mutedText"
+                    }`}
+                  >
+                    {picked ? (on ? "LIVE" : "LIVE WHEN ON") : "PAPER"}
+                  </span>
+                </div>
+                <div className="text-[10px] text-mutedText mt-0.5">{p.desc}</div>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div className="mt-3 flex items-start gap-2 text-[11px] text-warning">

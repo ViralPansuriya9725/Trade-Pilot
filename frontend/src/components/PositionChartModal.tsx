@@ -27,12 +27,15 @@ export default function PositionChartModal({
   initialView,
   isOption,
   onClose,
+  account = "main",
 }: {
   positionId: string;
   initialView: "option" | "stock";
   isOption: boolean;
   onClose: () => void;
+  account?: "main" | "mcx";      // which paper account the position is in (MCX Chandelier has its own)
 }) {
+  const underlyingName = account === "mcx" ? "Future" : "Equity";
   const [view, setView] = useState<"option" | "stock">(isOption ? initialView : "stock");
   const [timeframe, setTimeframe] = useState("5m");
   const [data, setData] = useState<PositionChart | null>(null);
@@ -54,7 +57,7 @@ export default function PositionChartModal({
     setError("");
     fittedRef.current = false;
     const load = () =>
-      fetchPositionChart(positionId, view, timeframe)
+      fetchPositionChart(positionId, view, timeframe, account)
         .then((d) => alive && (setData(d), setError("")))
         .catch((e) => alive && setError(e.message));
     load();
@@ -145,7 +148,7 @@ export default function PositionChartModal({
           <div>
             <h3 className="font-bold text-white text-sm">{data?.title ?? "Loading…"}</h3>
             <p className="text-[11px] text-mutedText font-mono">
-              {view === "option" ? "Option premium chart" : `Stock chart · position ${data?.symbol ?? ""}`} · updates every 10 s
+              {view === "option" ? "Option premium chart" : `${underlyingName} chart · position ${data?.symbol ?? ""}`} · updates every 10 s
             </p>
           </div>
           <div className="flex items-center gap-1.5 text-xs font-mono">
@@ -153,7 +156,7 @@ export default function PositionChartModal({
               onClick={() => setView("stock")}
               className={`px-2.5 py-1 rounded border ${view === "stock" ? "bg-bullish text-black font-bold border-bullish" : "bg-surfaceHover border-surfaceBorder text-mutedText hover:text-white"}`}
             >
-              Equity chart
+              {underlyingName} chart
             </button>
             <button
               onClick={() => isOption && setView("option")}

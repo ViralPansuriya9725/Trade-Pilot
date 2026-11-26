@@ -72,9 +72,11 @@ class LiveTrader:
             "max_order_value": float(self.store.setting("live_max_order_value", DEFAULT_MAX_ORDER_VALUE)),
             "manual": bool(self.store.setting("live_manual", True)),
             "auto": bool(self.store.setting("live_auto", True)),
+            # MCX Chandelier has its own paper account; it goes live only when picked here (off by default)
+            "mcx": bool(self.store.setting("live_mcx", False)),
         }
 
-    def update(self, enabled=None, max_order_value=None, manual=None, auto=None, broker=None) -> dict:
+    def update(self, enabled=None, max_order_value=None, manual=None, auto=None, broker=None, mcx=None) -> dict:
         if broker is not None:
             if broker not in BROKERS:
                 raise ValueError(f"live broker must be one of {', '.join(BROKERS)}")
@@ -89,6 +91,8 @@ class LiveTrader:
             self.store.set_setting("live_manual", bool(manual))
         if auto is not None:
             self.store.set_setting("live_auto", bool(auto))
+        if mcx is not None:
+            self.store.set_setting("live_mcx", bool(mcx))
         if enabled is not None:
             if enabled and not self.executor().connected:
                 name = broker_hub.display_name(self.settings()["broker"])
@@ -128,10 +132,16 @@ class LiveTrader:
                 return p
         return None
 
+    @staticmethod
+    def panel(pos: dict) -> str:
+        """Which dashboard panel a trade belongs to: manual (Manual Trading), mcx (MCX Chandelier)
+        or auto (the Paper Trading Terminal's automatic strategies)."""
+        strategy = pos.get("strategy") or ""
+        return "manual" if strategy == "MANUAL" else "mcx" if strategy == "MCX_CE" else "auto"
+
     def wanted(self, pos: dict) -> bool:
         s = self.settings()
-        manual = (pos.get("strategy") or "") == "MANUAL"
-        return s["enabled"] and (s["manual"] if manual else s["auto"])
+        return s["enabled"] and s[self.panel(pos)]
 
     def on_open(self, pos: dict) -> None:
         if not self.wanted(pos):

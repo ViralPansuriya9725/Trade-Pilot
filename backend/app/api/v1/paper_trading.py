@@ -28,8 +28,12 @@ paper_engine = PaperTradingEngine(
 # MCX Chandelier Exit trades live in their own paper account: own capital, own open positions
 # and own trade history (data/mcx_chandelier/), never mixed with the main auto trades.
 MCX_CE_HISTORY_FILE = DEFAULT_HISTORY_FILE.parent / "mcx_chandelier" / "trade_history.jsonl"
+from app.strategies.mcx_chandelier import McxSettings, mcx_chandelier as _mcx_ce
+
+mcx_ce_settings = McxSettings(MCX_CE_HISTORY_FILE.parent / "settings.json", settings)
+_mcx_ce.cfg = mcx_ce_settings
 mcx_ce_engine = PaperTradingEngine(
-    initial_capital=settings.MCX_CE_CAPITAL,
+    initial_capital=mcx_ce_settings.capital,
     history_path=MCX_CE_HISTORY_FILE,
 )
 
@@ -291,16 +295,18 @@ async def get_pdh_filters():
 
 
 @router.get("/positions/{position_id}/chart")
-async def get_position_chart(position_id: str, view: str = "option", timeframe: str = "5m", limit: int = 200):
+async def get_position_chart(position_id: str, view: str = "option", timeframe: str = "5m", limit: int = 200,
+                             account: str = "main"):
     """Candles for an open position (the option itself, or its stock) with buy / SL / target levels and % from entry."""
     from app.paper_trading.position_chart import (option_levels, parse_option_symbol, spot_at, stock_levels,
                                                   _as_dt)
     from app.providers.factory import get_market_data_provider
     from app.strategies.hv_orb import IST
-    pos = paper_engine.positions.get(position_id)
+    engine = mcx_ce_engine if account == "mcx" else paper_engine
+    pos = engine.positions.get(position_id)
     if not pos or pos.get("status") != "OPEN":
         raise HTTPException(status_code=404, detail="Position not open")
-    pos = dict(pos, has_target=pos["target_1"] < paper_engine.NO_TARGET)
+    pos = dict(pos, has_target=pos["target_1"] < engine.NO_TARGET)
     provider = get_market_data_provider()
     opt = parse_option_symbol(pos["symbol"])
     underlying = (pos.get("underlying") or (opt[0] if opt else pos["symbol"].split(" ")[0])).upper()
@@ -313,6 +319,18 @@ async def get_position_chart(position_id: str, view: str = "option", timeframe: 
         candles = await hist.get_candles(key, timeframe=timeframe, limit=limit) if hist and key else []
         levels = option_levels(pos)
         title = pos["symbol"]
+    elif pos.get("exchange") == "MCX" or str(pos.get("instrument_key") or "").startswith("MCX"):
+        # MCX option: its underlying is a futures contract, charted and priced by its own key
+        from app.paper_trading.mcx import fetch_quotes, mcx_master
+        view = "stock"
+        await mcx_master.ensure()
+        fut_key = (mcx_master.by_key.get(pos.get("instrument_key")) or {}).get("underlying_key")
+        hist = getattr(provider, "historical", None)
+        candles = await hist.get_candles(fut_key, timeframe=timeframe, limit=limit) if hist and fut_key else []
+        q = await fetch_quotes(provider.auth.get_token(), [fut_key]) if fut_key else {}
+        spot_ltp = (q.get(fut_key) or {}).get("ltp") or (float(candles[-1].close) if candles else None)
+        levels = stock_levels(pos, pos.get("entry_spot"), spot_ltp)
+        title = f"{underlying} future"
     else:
         view = "stock"
         candles = await provider.get_historical_candles(underlying, timeframe=timeframe, limit=limit)
@@ -331,7 +349,7 @@ async def get_position_chart(position_id: str, view: str = "option", timeframe: 
     return {
         "view": view, "title": title, "symbol": pos["symbol"], "underlying": underlying, "timeframe": timeframe,
         "entry_time": int(opened.timestamp()) if opened else None, "candles": bars, "levels": levels,
-        "note": ("Option stop loss / target converted to stock prices with the option's delta at entry (approximate)."
+        "note": ("Option stop loss / target converted to underlying prices with the option's delta at entry (approximate)."
                  if view == "stock" and pos.get("is_option") else ""),
     }
 
@@ -459,7 +477,31 @@ async def get_mcx_chandelier():
     out["account"] = _mcx_ce_account()
     out["positions"] = [_mcx_ce_position(p) for p in mcx_ce_engine.positions.values() if p["status"] == "OPEN"]
     out["history"] = list(reversed(mcx_ce_engine.closed_trades))[:300]
+    from app.brokers.live import live_trader
+    ls = live_trader.settings()
+    out["live"] = {"enabled": ls["enabled"], "picked": ls["mcx"], "real": ls["enabled"] and ls["mcx"]}
     return out
+
+
+class McxCeSettingsUpdate(BaseModel):
+    mode: Optional[str] = None          # LOTS or AMOUNT
+    lots: Optional[int] = None
+    amount: Optional[float] = None
+    capital: Optional[float] = None
+    sl_pct: Optional[float] = None
+    target_pct: Optional[float] = None  # 0 = no target
+
+
+@router.post("/mcx-chandelier/settings")
+async def set_mcx_chandelier_settings(body: McxCeSettingsUpdate):
+    """Trade size, capital, stop loss and target for the MCX Chandelier account (new trades only;
+    a new capital moves the account's cash by the difference)."""
+    try:
+        data = mcx_ce_settings.update(mcx_ce_engine, **body.model_dump() if hasattr(body, "model_dump") else body.dict())
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"status": "SUCCESS", "message": f"Saved: {mcx_ce_settings.describe()}, capital ₹{mcx_ce_settings.capital:,.0f}.",
+            **data}
 
 
 @router.post("/mcx-chandelier/positions/{position_id}/exit")

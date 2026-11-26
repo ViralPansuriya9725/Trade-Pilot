@@ -215,6 +215,26 @@ export interface McxCePosition {
   live?: string | null;
 }
 
+export interface McxCeSettings {
+  mode: "LOTS" | "AMOUNT";
+  lots: number;
+  amount: number;
+  capital: number;
+  sl_pct: number;
+  target_pct: number;
+}
+
+export async function setMcxChandelierSettings(body: Partial<McxCeSettings>): Promise<McxCeSettings & { message: string }> {
+  const res = await fetch(`${API_BASE}/paper/mcx-chandelier/settings`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Could not save settings");
+  return data;
+}
+
 export interface McxChandelier {
   account: {
     capital: number;
@@ -230,6 +250,8 @@ export interface McxChandelier {
   };
   positions: McxCePosition[];
   history: McxCeTrade[];
+  settings: McxCeSettings;
+  live?: { enabled: boolean; picked: boolean; real: boolean };
   enabled: boolean;
   timeframe: string;
   atr_length: number;
@@ -307,8 +329,13 @@ export interface PositionChart {
   note: string;
 }
 
-export async function fetchPositionChart(id: string, view: "option" | "stock", timeframe: string): Promise<PositionChart> {
-  const res = await fetch(`${API_BASE}/paper/positions/${encodeURIComponent(id)}/chart?view=${view}&timeframe=${timeframe}`, {
+export async function fetchPositionChart(
+  id: string,
+  view: "option" | "stock",
+  timeframe: string,
+  account: "main" | "mcx" = "main"
+): Promise<PositionChart> {
+  const res = await fetch(`${API_BASE}/paper/positions/${encodeURIComponent(id)}/chart?view=${view}&timeframe=${timeframe}&account=${account}`, {
     cache: "no-store",
   });
   const data = await res.json().catch(() => ({}));
@@ -519,7 +546,7 @@ export interface LiveOrder {
 }
 
 export interface LiveState {
-  settings: { enabled: boolean; broker: "zerodha" | "upstox" | "upstox2"; max_order_value: number; manual: boolean; auto: boolean };
+  settings: { enabled: boolean; broker: "zerodha" | "upstox" | "upstox2"; max_order_value: number; manual: boolean; auto: boolean; mcx: boolean };
   zerodha_connected: boolean;
   zerodha_user: string | null;
   upstox_connected: boolean;
@@ -544,6 +571,7 @@ export async function setLive(body: {
   max_order_value?: number;
   manual?: boolean;
   auto?: boolean;
+  mcx?: boolean;
   broker?: "zerodha" | "upstox" | "upstox2";
 }): Promise<LiveState> {
   const res = await fetch(`${API_BASE}/brokers/live`, {

@@ -190,7 +190,9 @@ async def option_board(provider, symbol: str, expiry: Optional[str] = None, arou
 
 async def buy_option(provider, engine, symbol: str, expiry: str, strike: float, option_type: str, lots: int,
                      sl_pct: float, target_pct: Optional[float], trail: bool, settings,
-                     now: Optional[datetime] = None, strategy: str = "MANUAL") -> dict:
+                     now: Optional[datetime] = None, strategy: str = "MANUAL",
+                     capital_per_trade: Optional[float] = None) -> dict:
+    """Paper-buy an MCX option: `lots` lots, or (capital_per_trade) as many whole lots as fit in that amount."""
     now = now or datetime.now(IST)
     if not market_open(now):
         raise ValueError("MCX is closed: paper buys work 09:00-23:30 on weekdays")
@@ -201,7 +203,7 @@ async def buy_option(provider, engine, symbol: str, expiry: str, strike: float, 
     symbol, option_type = symbol.upper(), option_type.upper()
     if option_type not in ("CE", "PE"):
         raise ValueError("option type must be CE or PE")
-    if lots < 1:
+    if not capital_per_trade and lots < 1:
         raise ValueError("at least 1 lot")
     if not 0 < sl_pct < 100:
         raise ValueError("stop loss % must be between 0 and 100")
@@ -219,7 +221,8 @@ async def buy_option(provider, engine, symbol: str, expiry: str, strike: float, 
     ok, msg, pos_id = engine.execute_signal_entry(
         symbol=name, side="BUY", price=premium, stop_loss=sl, target_1=target, target_2=target, target_3=target,
         lot_size=row["units"], is_option=True, strategy=strategy, instrument_key=row["key"],
-        book_full_at_target=True, fixed_lots=lots)
+        book_full_at_target=True,
+        **({"capital_per_trade": capital_per_trade} if capital_per_trade else {"fixed_lots": lots}))
     if not ok:
         raise ValueError(msg)
     await provider.ws.subscribe([row["key"]], mode="full")
@@ -231,6 +234,7 @@ async def buy_option(provider, engine, symbol: str, expiry: str, strike: float, 
                      peak_price=engine.positions[pos_id]["entry_price"])
     engine.set_position_fields(pos_id, **extra)
     pos = engine.positions[pos_id]
-    return {"position_id": pos_id, "symbol": name, "quantity": pos["quantity"], "lots": lots,
+    return {"position_id": pos_id, "symbol": name, "quantity": pos["quantity"],
+            "lots": pos["quantity"] // max(1, int(row["units"])),
             "fill_price": round(pos["entry_price"], 2), "stop_loss": sl,
             "target": None if not target_pct else target, "message": msg}

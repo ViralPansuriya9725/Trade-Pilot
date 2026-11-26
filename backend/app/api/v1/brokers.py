@@ -167,6 +167,7 @@ class LiveSettings(BaseModel):
     max_order_value: Optional[float] = None
     manual: Optional[bool] = None
     auto: Optional[bool] = None
+    mcx: Optional[bool] = None              # MCX Chandelier panel
     broker: Optional[str] = None            # zerodha, upstox or upstox2
 
 
@@ -192,7 +193,7 @@ async def set_live(body: LiveSettings):
     """Switch real-money trading on/off and set its limits."""
     from app.brokers.live import live_trader
     try:
-        live_trader.update(body.enabled, body.max_order_value, body.manual, body.auto, body.broker)
+        live_trader.update(body.enabled, body.max_order_value, body.manual, body.auto, body.broker, body.mcx)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return await get_live()

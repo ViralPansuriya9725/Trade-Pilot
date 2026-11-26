@@ -1,7 +1,10 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { exitMcxChandelier, fetchMcxChandelier, McxChandelier } from "@/lib/api";
+import { CandlestickChart, LineChart } from "lucide-react";
+import { exitMcxChandelier, fetchMcxChandelier, McxChandelier, setMcxChandelierSettings } from "@/lib/api";
+import PositionChartModal from "@/components/PositionChartModal";
+import McxSettingsPanel from "@/components/McxSettingsPanel";
 
 const NAMES: Record<string, string> = {
   GOLD: "Gold", GOLDM: "Gold Mini", SILVER: "Silver", SILVERM: "Silver Mini", CRUDEOIL: "Crude Oil", CRUDEOILM: "Crude Oil Mini",
@@ -33,6 +36,7 @@ export default function McxChandelierPanel() {
   const [d, setD] = useState<McxChandelier | null>(null);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  const [posChart, setPosChart] = useState<{ id: string; view: "option" | "stock" } | null>(null);
 
   const load = () => fetchMcxChandelier().then(setD).catch(() => {});
   useEffect(() => {
@@ -72,6 +76,9 @@ export default function McxChandelierPanel() {
               sub={s ? `${s.trades} trades (${s.wins}W / ${s.losses}L)${s.profit_factor ? ` · PF ${s.profit_factor}` : ""}` : undefined} />
       </div>
 
+      {/* Trade size, capital, stop loss, target: like the Paper Trading Terminal's Trade Size panel */}
+      {d && <McxSettingsPanel current={d.settings} onSaved={load} save={setMcxChandelierSettings} />}
+
       {/* Strategy + each commodity's current state */}
       <div className="bg-surface border border-surfaceBorder rounded-lg p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
@@ -82,6 +89,13 @@ export default function McxChandelierPanel() {
             </span>
           </h3>
           <span className="text-[11px] font-mono text-mutedText">
+            {d?.live?.real ? (
+              <span className="px-2 py-0.5 mr-1.5 rounded bg-bearish text-onAccent font-black animate-pulse">LIVE · REAL MONEY</span>
+            ) : (
+              <span className="px-2 py-0.5 mr-1.5 rounded bg-surfaceHover border border-surfaceBorder" title="Pick it under Brokers → Live Trading → Real-money panels">
+                PAPER{d?.live?.picked ? " (live when Live Trading is ON)" : ""}
+              </span>
+            )}
             {!d ? "Loading…" : !d.enabled ? "OFF" : d.market_open ? "MCX open" : "MCX closed"} · separate account, not in the main auto trades
           </span>
         </div>
@@ -90,8 +104,13 @@ export default function McxChandelierPanel() {
             <span className="px-2 py-0.5 rounded bg-bullish/10 text-bullish border border-bullish/30">Buy → ATM call</span>
             <span className="px-2 py-0.5 rounded bg-bearish/10 text-bearish border border-bearish/30">Sell → ATM put</span>
             <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">Opposite signal exits</span>
-            <span className="px-2 py-0.5 rounded bg-bearish/10 text-bearish border border-bearish/30">Stop loss −{d.sl_pct}% premium</span>
-            <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">{d.lots} lot · squared off {d.eod_exit}</span>
+            <span className="px-2 py-0.5 rounded bg-bearish/10 text-bearish border border-bearish/30">Stop loss −{d.settings.sl_pct}% premium</span>
+            {d.settings.target_pct > 0 && (
+              <span className="px-2 py-0.5 rounded bg-bullish/10 text-bullish border border-bullish/30">Target +{d.settings.target_pct}%</span>
+            )}
+            <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">
+              {d.settings.mode === "LOTS" ? `${d.settings.lots} lot${d.settings.lots > 1 ? "s" : ""}` : `₹${d.settings.amount.toLocaleString("en-IN")}`} per trade · squared off {d.eod_exit}
+            </span>
           </div>
         )}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -151,6 +170,7 @@ export default function McxChandelierPanel() {
             <thead className="text-mutedText text-[10px] uppercase">
               <tr>
                 <th className="py-1 px-2">Contract</th>
+                <th className="py-1 px-2">Charts</th>
                 <th className="py-1 px-2">Opened</th>
                 <th className="py-1 px-2 text-right">Lots</th>
                 <th className="py-1 px-2 text-right">Entry</th>
@@ -167,6 +187,22 @@ export default function McxChandelierPanel() {
                   <td className="py-1.5 px-2 text-white whitespace-nowrap">
                     {p.symbol}
                     {p.live && <span className="ml-1.5 px-1 rounded text-[9px] font-bold bg-bearish text-onAccent">LIVE {p.live}</span>}
+                  </td>
+                  <td className="py-1.5 px-2 whitespace-nowrap">
+                    <button
+                      onClick={() => setPosChart({ id: p.id, view: "option" })}
+                      title="Option premium chart with buy / stop levels"
+                      className="p-1 rounded border border-surfaceBorder text-mutedText hover:text-white mr-1"
+                    >
+                      <CandlestickChart className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={() => setPosChart({ id: p.id, view: "stock" })}
+                      title="Futures chart with the buy point and approximate stop"
+                      className="p-1 rounded border border-surfaceBorder text-mutedText hover:text-white"
+                    >
+                      <LineChart className="w-3.5 h-3.5" />
+                    </button>
                   </td>
                   <td className="py-1.5 px-2 text-mutedText whitespace-nowrap">{when(p.opened_at)}</td>
                   <td className="py-1.5 px-2 text-right">{p.lots}</td>
@@ -188,7 +224,7 @@ export default function McxChandelierPanel() {
               ))}
               {(d?.positions.length ?? 0) === 0 && (
                 <tr>
-                  <td colSpan={9} className="py-4 text-center text-mutedText">No open MCX Chandelier trades.</td>
+                  <td colSpan={10} className="py-4 text-center text-mutedText">No open MCX Chandelier trades.</td>
                 </tr>
               )}
             </tbody>
@@ -249,6 +285,17 @@ export default function McxChandelierPanel() {
           </table>
         </div>
       </div>
+
+      {posChart && (
+        <PositionChartModal
+          key={posChart.id + posChart.view}
+          positionId={posChart.id}
+          initialView={posChart.view}
+          isOption
+          account="mcx"
+          onClose={() => setPosChart(null)}
+        />
+      )}
 
       <p className="text-[10px] text-mutedText">
         Chandelier Exit (everget, GPL-3.0) on each commodity&apos;s near-month future, closed bars only. Its own ₹10 lakh paper account and
