@@ -777,3 +777,16 @@ class PaperTradingEngine:
             is_circuit_tripped=self.risk_manager._circuit_tripped,
             **self.today_pnl(),
         )
+
+
+def opened_before(pos: dict, today_iso: str) -> bool:
+    """True when the position was opened on an IST day before `today_iso` (YYYY-MM-DD)."""
+    import pytz
+    opened = pos.get("opened_at")
+    if isinstance(opened, str):
+        opened = datetime.fromisoformat(opened.replace("Z", "+00:00"))
+    if not opened:
+        return False
+    if opened.tzinfo is None:
+        opened = opened.replace(tzinfo=timezone.utc)
+    return opened.astimezone(pytz.timezone("Asia/Kolkata")).date().isoformat() < today_iso

@@ -194,6 +194,10 @@ async def buy_option(provider, engine, symbol: str, expiry: str, strike: float, 
     now = now or datetime.now(IST)
     if not market_open(now):
         raise ValueError("MCX is closed: manual paper buys work 09:00-23:30 on weekdays")
+    if not getattr(settings, "CARRY_FORWARD", True):
+        h, m = (int(x) for x in settings.MCX_EOD_EXIT.split(":"))
+        if now.astimezone(IST).time() >= dtime(h, m):
+            raise ValueError(f"Intraday only: no new MCX buys after {settings.MCX_EOD_EXIT} (trades square off then)")
     symbol, option_type = symbol.upper(), option_type.upper()
     if option_type not in ("CE", "PE"):
         raise ValueError("option type must be CE or PE")

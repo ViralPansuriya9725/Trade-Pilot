@@ -82,8 +82,11 @@ class Settings(BaseSettings):
     OPTION_TRAIL_START_PCT: float = 10.0    # trailing stop starts once the premium is up this % (0 = off)
     OPTION_TRAIL_SL_PCT: float = 10.0       # trailing stop sits this % below the highest premium (0 = off)
     OPTION_CAPITAL_PER_TRADE: float = 50000.0   # fixed ₹ invested per option buy (0 = size by 1% risk)
-    CARRY_FORWARD: bool = True              # hold buys overnight; only expiring options are closed at OPTION_EOD_EXIT
-    OPTION_EOD_EXIT: str = "15:15"          # square off all option positions at this IST time
+    CARRY_FORWARD: bool = False             # False = intraday only: every trade squares off the same day
+                                            # (True = hold overnight; only expiring options close at OPTION_EOD_EXIT)
+    OPTION_EOD_EXIT: str = "15:15"          # NSE: square off (and stop manual buys) at this IST time
+    MCX_EOD_EXIT: str = "22:50"             # MCX, intraday only: square off all MCX trades at this IST time
+                                            # (before brokers' own MCX intraday square-off, ~23:00)
     MCX_EXPIRY_EXIT: str = "23:00"          # MCX options expiring today are squared off at this IST time
     ENTRY_START: str = "09:15"              # no automatic entries before this IST time
     ENTRY_CUTOFF: str = "15:00"             # no automatic entries (any strategy) after this IST time

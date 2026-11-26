@@ -207,7 +207,7 @@ export default function ManualTradePanel({
         <h3 className="font-bold text-sm text-white">
           Manual Trade <span className="text-mutedText font-normal">· paper buy of a call or put at the live price</span>
         </h3>
-        <span className="text-mutedText font-mono">NSE stocks & indices + MCX commodities · same exits as auto trades: SL, target, trailing stop, expiry-day close</span>
+        <span className="text-mutedText font-mono">NSE stocks & indices + MCX commodities · intraday only: SL, target, trailing stop, squared off 15:15 (MCX 22:50)</span>
       </div>
 
       {/* search with suggestions */}

@@ -60,8 +60,9 @@ class UpstoxOrders:
             return {"symbol": key, "exchange": "MCX", "tick": tick, "per_lot": int(row.get("lot_size") or 1)}
         return {"symbol": key, "exchange": "NFO", "tick": 0.05, "per_lot": None}
 
-    async def place(self, symbol: str, exchange: str, side: str, quantity: int, price: float) -> str:
-        body = {"quantity": int(quantity), "product": "D", "validity": "DAY", "price": round(price, 2),
+    async def place(self, symbol: str, exchange: str, side: str, quantity: int, price: float,
+                    intraday: bool = False) -> str:
+        body = {"quantity": int(quantity), "product": "I" if intraday else "D", "validity": "DAY", "price": round(price, 2),
                 "tag": "TradePilot", "instrument_token": symbol, "order_type": "LIMIT",
                 "transaction_type": side, "disclosed_quantity": 0, "trigger_price": 0, "is_amo": False}
         async with httpx.AsyncClient(timeout=15) as c:

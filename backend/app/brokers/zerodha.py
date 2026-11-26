@@ -134,9 +134,11 @@ class KiteOrders:
         m = await self._load(exchange)
         return m.get((underlying.upper(), expiry, round(float(strike), 2), opt_type.upper()))
 
-    async def place(self, tradingsymbol: str, exchange: str, side: str, quantity: int, price: float) -> str:
+    async def place(self, tradingsymbol: str, exchange: str, side: str, quantity: int, price: float,
+                    intraday: bool = False) -> str:
         form = {"tradingsymbol": tradingsymbol, "exchange": exchange, "transaction_type": side, "order_type": "LIMIT",
-                "quantity": str(quantity), "price": f"{price:.2f}", "product": "NRML", "validity": "DAY",
+                "quantity": str(quantity), "price": f"{price:.2f}", "product": "MIS" if intraday else "NRML",
+                "validity": "DAY",
                 "tag": "TradePilot"}
         async with httpx.AsyncClient(timeout=15) as cl:
             resp = await cl.post(f"{API}/orders/regular", headers=self.c._headers(), data=form)

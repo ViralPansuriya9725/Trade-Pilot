@@ -25,8 +25,9 @@ class FakeOrders:
         return {"symbol": f"{und}{pos['expiry']}{int(strike)}{kind}", "exchange": "MCX" if mcx else "NFO",
                 "tick": 0.05, "per_lot": self.mcx_per_lot if mcx else None}
 
-    async def place(self, ts, exchange, side, qty, price):
+    async def place(self, ts, exchange, side, qty, price, intraday=False):
         self.placed.append((ts, exchange, side, qty, price))
+        self.products = getattr(self, "products", []) + [intraday]
         return str(len(self.placed))
 
     async def status(self, oid):

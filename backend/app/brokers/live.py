@@ -10,7 +10,9 @@ buys, stop loss, target, trailing stop, expiry close, Exit buttons). When Live T
     quantity actually held. Sells are never blocked, even if Live Trading was switched off since.
 
 Orders are LIMIT orders a little beyond the current price (buy +2%, sell -2%, rounded to the
-tick), so they fill like market orders but can't fill at a wild price. Unfilled after 30 s:
+tick), so they fill like market orders but can't fill at a wild price. Product: intraday (Kite
+MIS / Upstox I) when CARRY_FORWARD is off (the default: everything squares off the same day),
+otherwise NRML / D; a sell always uses the product its buy used. Unfilled after 30 s:
 cancelled; a sell is then retried twice at the newer price.
 Every order is logged to data/live_orders.jsonl and announced with a Mac notification.
 """
@@ -26,6 +28,7 @@ from typing import Callable, Dict, List, Optional
 import pytz
 
 from app.brokers.base import BrokerError
+from app.core.config import settings
 from app.brokers.hub import broker_hub
 from app.brokers.upstox_orders import upstox_orders
 from app.brokers.zerodha import KiteOrders
@@ -179,9 +182,10 @@ class LiveTrader:
             inst = await ex.find(pos)
             qty = self._order_qty(pos, units, inst["per_lot"])
             price = round_tick(float(pos["current_price"] or pos["entry_price"]) * (1 + BUY_BUFFER), inst["tick"], up=True)
-            oid = await ex.place(inst["symbol"], inst["exchange"], "BUY", qty, price)
+            intraday = not settings.CARRY_FORWARD          # intraday product (MIS / I) when nothing is carried
+            oid = await ex.place(inst["symbol"], inst["exchange"], "BUY", qty, price, intraday=intraday)
             live["orders"].append(oid)
-            live.update(broker=ex.name, tradingsymbol=inst["symbol"], exchange=inst["exchange"], tick=inst["tick"],
+            live.update(broker=ex.name, intraday=intraday, tradingsymbol=inst["symbol"], exchange=inst["exchange"], tick=inst["tick"],
                         per_lot=inst["per_lot"])
             st = await self._wait(ex, oid)
             filled_units = self._units(pos, st["filled"], inst["per_lot"])
@@ -216,7 +220,9 @@ class LiveTrader:
                 ref = float(p.get("current_price") or pos.get("current_price") or 0)
                 price = round_tick(ref * (1 - SELL_BUFFER), live.get("tick", 0.05), up=False)
                 qty = self._order_qty(pos, left, live.get("per_lot"))
-                oid = await ex.place(live["tradingsymbol"], live["exchange"], "SELL", qty, price)
+                # sell with the same product it was bought with, or it would open a new position
+                oid = await ex.place(live["tradingsymbol"], live["exchange"], "SELL", qty, price,
+                                     intraday=bool(live.get("intraday")))
                 live.setdefault("orders", []).append(oid)
                 st = await self._wait(ex, oid)
                 got = self._units(pos, st["filled"], live.get("per_lot"))

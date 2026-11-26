@@ -431,14 +431,34 @@ async def _manage_option_positions(provider, now_ist: datetime) -> None:
     if expired:
         logger.info("Closed %d option position(s) past expiry", expired)
     nse = lambda p: p.get("exchange") != "MCX"     # MCX trades until 23:30, so it has its own close time
+    if not settings.CARRY_FORWARD:
+        # Intraday only: anything still open from an earlier day (e.g. TradePilot was off at the
+        # square-off time) is closed as soon as its market is open again
+        from app.paper_trading.manual import market_open as nse_open
+        from app.paper_trading.mcx import market_open as mcx_open
+
+        from app.paper_trading.engine import opened_before
+
+        def leftover(p):
+            if not opened_before(p, today):
+                return False
+            return mcx_open(now_ist) if p.get("exchange") == "MCX" else nse_open(now_ist)
+
+        closed = paper_engine.close_positions_where(leftover, "NOT_CARRIED")
+        if closed:
+            logger.info("Intraday only: closed %d position(s) left over from an earlier day", closed)
+        if now_ist.time() >= _hhmm(settings.MCX_EOD_EXIT):
+            closed = paper_engine.close_positions_where(lambda p: p.get("exchange") == "MCX", "EOD_CLOSE")
+            if closed:
+                logger.info("MCX intraday square-off: closed %d position(s)", closed)
     if now_ist.time() >= _hhmm(settings.OPTION_EOD_EXIT):
         if settings.CARRY_FORWARD:
             # Carry forward: hold overnight; only options expiring today are squared off
             closed = paper_engine.close_positions_where(
                 lambda p: nse(p) and p.get("is_option") and (not p.get("expiry") or p["expiry"] <= today), "EXPIRY_CLOSE")
         else:
-            closed = paper_engine.close_positions_where(
-                lambda p: nse(p) and (p.get("is_option") or p.get("strategy") in BREAKOUT_STRATEGIES), "EOD_CLOSE")
+            # Intraday only: every NSE trade (auto and manual, options and stocks) is closed
+            closed = paper_engine.close_positions_where(nse, "EOD_CLOSE")
         if closed:
             logger.info("EOD square-off: closed %d position(s)", closed)
     if now_ist.time() >= _hhmm(settings.MCX_EXPIRY_EXIT):

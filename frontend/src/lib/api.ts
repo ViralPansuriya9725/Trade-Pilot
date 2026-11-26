@@ -444,6 +444,9 @@ export interface LiveState {
   upstox2_user: string | null;
   names?: Record<string, string>;
   orders: LiveOrder[];
+  carry_forward?: boolean;
+  eod_exit?: string;
+  mcx_eod_exit?: string;
 }
 
 export async function fetchLive(): Promise<LiveState> {

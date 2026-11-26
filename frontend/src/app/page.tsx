@@ -1199,7 +1199,7 @@ export default function TradePilotDashboard() {
                   Carried Forward Positions ({autoPositions.filter((p) => p.carried_forward).length})
                 </h3>
                 <span className="text-xs text-mutedText font-mono">
-                  Held overnight · exit at stop loss, target or expiry day 15:15
+                  Intraday only: nothing is carried · any leftover closes at the next market open
                 </span>
               </div>
               <div className="overflow-x-auto">

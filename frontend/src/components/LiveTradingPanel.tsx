@@ -142,7 +142,11 @@ export default function LiveTradingPanel() {
       <div className="mt-3 flex items-start gap-2 text-[11px] text-warning">
         <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
         <span>
-          Orders are LIMIT orders 2% beyond the live price (NRML, so they can be carried overnight). A buy over the max per order stays paper only.
+          Orders are LIMIT orders 2% beyond the live price.{" "}
+          {d?.carry_forward
+            ? "Product NRML / D, so they can be carried overnight."
+            : `Intraday only (MIS on Zerodha, I on Upstox): nothing is carried overnight; TradePilot sells everything at ${d?.eod_exit ?? "15:15"} (MCX ${d?.mcx_eod_exit ?? "22:50"}).`}{" "}
+          A buy over the max per order stays paper only.
           Sells are never blocked and always go to the broker the position was bought on. Under SEBI&apos;s API rules {brokerName} may only accept
           orders from a static IP you have registered in your {broker === "zerodha" ? "Kite Connect app" : "Upstox developer app"}; if orders are
           rejected for that, register this Mac&apos;s IP there. Check every live order in the {brokerName} app as well.
