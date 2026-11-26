@@ -20,7 +20,7 @@ from app.providers.factory import get_market_data_provider
 from app.api.v1.market import router as market_router
 from app.api.v1.swifttrend import router as swifttrend_router, _st_engine, _signal_engine
 from app.api.v1.options import router as options_router
-from app.api.v1.paper_trading import router as paper_router, paper_engine
+from app.api.v1.paper_trading import router as paper_router, paper_engine, mcx_ce_engine
 from app.api.v1.charts import router as charts_router
 from app.api.v1.backtest import router as backtest_router
 from app.api.v1.system import router as system_router
@@ -405,22 +405,24 @@ async def _enter_breakout_stock(symbol: str, event: str, ltp: float) -> None:
         })
 
 
-async def _manage_option_positions(provider, now_ist: datetime) -> None:
-    """Mark open option positions to their live premium; square off breakout trades at EOD."""
+async def _manage_option_positions(provider, now_ist: datetime, engine=None) -> None:
+    """Mark open option positions to their live premium; square off breakout trades at EOD.
+    `engine`: the paper account to manage (default: the main one)."""
+    engine = engine or paper_engine
     get_ltp = getattr(provider, "get_ltp_by_key", None)
-    for pos in list(paper_engine.positions.values()):
+    for pos in list(engine.positions.values()):
         if pos["status"] != "OPEN" or not pos.get("instrument_key") or get_ltp is None:
             continue
         ltp = await get_ltp(pos["instrument_key"])
         if ltp:
-            paper_engine.update_price_tick(pos["symbol"], ltp, ltp, ltp)
+            engine.update_price_tick(pos["symbol"], ltp, ltp, ltp)
         get_cp = getattr(provider, "get_prev_close_by_key", None)
         cp = get_cp(pos["instrument_key"]) if get_cp else None
         if cp:
             pos["prev_close"] = cp
             pos["prev_close_day"] = now_ist.date().isoformat()
     # Stock-based stop: exit the option when its stock falls back below the breakout level
-    spot_pos = [p for p in paper_engine.positions.values()
+    spot_pos = [p for p in engine.positions.values()
                 if p["status"] == "OPEN" and p.get("spot_stop") and p.get("underlying")]
     if spot_pos:
         uq = await provider.get_quotes(sorted({p["underlying"] for p in spot_pos}))
@@ -428,10 +430,10 @@ async def _manage_option_positions(provider, now_ist: datetime) -> None:
             q = uq.get(p["underlying"])
             if q and not q.is_demo and q.freshness != "STALE" and q.ltp and q.ltp <= p["spot_stop"]:
                 logger.info("SPOT_STOP %s: %s %.2f <= %.2f", p["symbol"], p["underlying"], q.ltp, p["spot_stop"])
-                paper_engine.close_positions_where(lambda x, pid=p["id"]: x["id"] == pid, "SPOT_STOP")
+                engine.close_positions_where(lambda x, pid=p["id"]: x["id"] == pid, "SPOT_STOP")
     today = now_ist.date().isoformat()
     # An option past its expiry (e.g. TradePilot was off on expiry day) is closed straight away
-    expired = paper_engine.close_positions_where(
+    expired = engine.close_positions_where(
         lambda p: p.get("is_option") and p.get("expiry") and p["expiry"] < today, "EXPIRED")
     if expired:
         logger.info("Closed %d option position(s) past expiry", expired)
@@ -449,25 +451,25 @@ async def _manage_option_positions(provider, now_ist: datetime) -> None:
                 return False
             return mcx_open(now_ist) if p.get("exchange") == "MCX" else nse_open(now_ist)
 
-        closed = paper_engine.close_positions_where(leftover, "NOT_CARRIED")
+        closed = engine.close_positions_where(leftover, "NOT_CARRIED")
         if closed:
             logger.info("Intraday only: closed %d position(s) left over from an earlier day", closed)
         if now_ist.time() >= _hhmm(settings.MCX_EOD_EXIT):
-            closed = paper_engine.close_positions_where(lambda p: p.get("exchange") == "MCX", "EOD_CLOSE")
+            closed = engine.close_positions_where(lambda p: p.get("exchange") == "MCX", "EOD_CLOSE")
             if closed:
                 logger.info("MCX intraday square-off: closed %d position(s)", closed)
     if now_ist.time() >= _hhmm(settings.OPTION_EOD_EXIT):
         if settings.CARRY_FORWARD:
             # Carry forward: hold overnight; only options expiring today are squared off
-            closed = paper_engine.close_positions_where(
+            closed = engine.close_positions_where(
                 lambda p: nse(p) and p.get("is_option") and (not p.get("expiry") or p["expiry"] <= today), "EXPIRY_CLOSE")
         else:
             # Intraday only: every NSE trade (auto and manual, options and stocks) is closed
-            closed = paper_engine.close_positions_where(nse, "EOD_CLOSE")
+            closed = engine.close_positions_where(nse, "EOD_CLOSE")
         if closed:
             logger.info("EOD square-off: closed %d position(s)", closed)
     if now_ist.time() >= _hhmm(settings.MCX_EXPIRY_EXIT):
-        closed = paper_engine.close_positions_where(
+        closed = engine.close_positions_where(
             lambda p: p.get("exchange") == "MCX" and p.get("expiry") and p["expiry"] <= today, "EXPIRY_CLOSE")
         if closed:
             logger.info("MCX expiry square-off: closed %d position(s)", closed)
@@ -521,6 +523,10 @@ async def live_broadcast_worker():
                 if settings.HV_ORB_ENABLED and settings.ENABLE_AUTO_PAPER_TRADING and paper_engine.risk_manager.is_trading_allowed:
                     await _hv_orb_check(provider, now_ist, scan_quotes)
             await _manage_option_positions(provider, now_ist)
+            await _manage_option_positions(provider, now_ist, mcx_ce_engine)   # MCX Chandelier's own account
+            if getattr(provider, "historical", None) is not None:
+                from app.strategies.mcx_chandelier import mcx_chandelier
+                await mcx_chandelier.tick(provider, mcx_ce_engine, settings, now_ist)
 
             if loop.time() - last_refresh >= SIGNAL_REFRESH_SECONDS:
                 await _refresh_signal_timeframe(provider, symbols)
@@ -644,6 +650,7 @@ from app.brokers.live import live_trader
 from app.news.feed import _desktop_notify
 live_trader.notify = _desktop_notify
 live_trader.attach(paper_engine)
+live_trader.attach(mcx_ce_engine)
 
 
 def _seed_fired_from_todays_trades(now_ist: datetime) -> int:

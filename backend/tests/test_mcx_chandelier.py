@@ -1,0 +1,122 @@
+"""Chandelier Exit port and the MCX auto-trader's decisions (no network, fake engine)."""
+
+import asyncio
+from datetime import datetime
+from types import SimpleNamespace
+
+import pytz
+
+from app.strategies import mcx_chandelier as mod
+from app.strategies.chandelier import _rma_atr, chandelier
+
+IST = pytz.timezone("Asia/Kolkata")
+
+
+def _series(closes):
+    return [c + 1 for c in closes], [c - 1 for c in closes], closes
+
+
+def test_atr_is_wilder_rma_seeded_with_sma():
+    h, l, c = _series([10.0] * 5)
+    atr = _rma_atr(h, l, c, 3)
+    assert atr[:2] == [None, None] and atr[2] == 2.0 and atr[4] == 2.0
+
+
+def test_flat_then_crash_gives_one_sell_then_rally_gives_buy():
+    closes = [100.0] * 30 + [100 - 3 * i for i in range(1, 15)] + [58 + 4 * i for i in range(1, 25)]
+    pts = chandelier(*_series(closes), length=22, mult=3.0)
+    sells = [i for i, p in enumerate(pts) if p.sell]
+    buys = [i for i, p in enumerate(pts) if p.buy]
+    assert len(sells) == 1 and 30 <= sells[0] < 44
+    assert len(buys) == 1 and buys[0] > sells[0]
+    assert all(p.long_stop is None for p in pts[:21])      # warm-up: no stops before `length` bars
+
+
+def test_long_stop_only_ratchets_up_while_long():
+    closes = [100 + i for i in range(60)]
+    pts = chandelier(*_series(closes), length=10, mult=2.0)
+    stops = [p.long_stop for p in pts[11:]]
+    assert all(b >= a for a, b in zip(stops, stops[1:])) and all(p.dir == 1 for p in pts)
+
+
+def test_bar_close_aligned_to_clock():
+    now = IST.localize(datetime(2026, 11, 26, 14, 37, 12))
+    assert mod.bar_close_now(now, 15).strftime("%H:%M") == "14:30"
+    assert mod.bar_close_now(now, 60).strftime("%H:%M") == "14:00"
+
+
+class FakeEngine:
+    def __init__(self, positions):
+        self.positions = {p["id"]: p for p in positions}
+        self.closed = []
+        self.risk_manager = SimpleNamespace(is_trading_allowed=True)
+
+    def close_positions_where(self, pred, reason):
+        n = 0
+        for p in self.positions.values():
+            if p["status"] == "OPEN" and pred(p):
+                p["status"] = "CLOSED"; self.closed.append((p["symbol"], reason)); n += 1
+        return n
+
+
+def _settings(**kw):
+    base = dict(MCX_CE_SL_PCT=30.0, MCX_CE_LOTS=1, MCX_CE_MIN_DAYS_TO_EXPIRY=2, ENABLE_AUTO_PAPER_TRADING=True)
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+def test_buy_signal_exits_the_put_and_buys_atm_call(monkeypatch):
+    eng = FakeEngine([{"id": "1", "status": "OPEN", "strategy": "MCX_CE", "underlying": "GOLDM", "symbol": "GOLDM 27NOV 122500 PE"},
+                      {"id": "2", "status": "OPEN", "strategy": "MANUAL", "underlying": "GOLDM", "symbol": "GOLDM 27NOV 122000 PE"}])
+    now = IST.localize(datetime(2026, 11, 26, 14, 30, 5))
+    monkeypatch.setattr(mod, "pick_expiry", lambda s, n, d: "2026-12-24")
+    rows = [{"strike": k, "type": t, "underlying_key": "MCX_FO|FUT"} for k in (122000.0, 122500.0, 123000.0) for t in ("CE", "PE")]
+    monkeypatch.setattr(mod.mcx_master, "options", {"GOLDM": {"2026-12-24": rows}})
+
+    async def fq(tok, keys):
+        return {"MCX_FO|FUT": {"ltp": 122610.0}}
+    bought = {}
+
+    async def fake_buy(provider, engine, sym, exp, strike, side, lots, sl, tgt, trail, settings, now=None, strategy=""):
+        bought.update(sym=sym, exp=exp, strike=strike, side=side, lots=lots, sl=sl, tgt=tgt, strategy=strategy)
+        return {"symbol": f"{sym} {strike} {side}", "lots": lots, "fill_price": 900.0}
+    monkeypatch.setattr(mod, "fetch_quotes", fq)
+    monkeypatch.setattr(mod, "buy_option", fake_buy)
+    provider = SimpleNamespace(auth=SimpleNamespace(get_token=lambda: "t"))
+    msg = asyncio.run(mod.McxChandelier()._act(provider, eng, _settings(), "GOLDM", "CE", now))
+    assert eng.closed == [("GOLDM 27NOV 122500 PE", "CE_FLIP")]        # the manual put is left alone
+    assert bought == dict(sym="GOLDM", exp="2026-12-24", strike=122500.0, side="CE", lots=1, sl=30.0, tgt=None,
+                          strategy="MCX_CE")
+    assert "bought" in msg
+
+
+def test_no_new_buy_when_auto_paused_but_still_exits():
+    eng = FakeEngine([{"id": "1", "status": "OPEN", "strategy": "MCX_CE", "underlying": "CRUDEOIL", "symbol": "CRUDEOIL 16DEC 7900 CE"}])
+    eng.risk_manager.is_trading_allowed = False
+    now = IST.localize(datetime(2026, 11, 26, 14, 30, 5))
+    msg = asyncio.run(mod.McxChandelier()._act(None, eng, _settings(), "CRUDEOIL", "PE", now))
+    assert eng.closed == [("CRUDEOIL 16DEC 7900 CE", "CE_FLIP")] and "paused" in msg
+
+
+def test_mcx_account_is_separate_from_main(tmp_path):
+    from app.paper_trading.engine import PaperTradingEngine
+    main = PaperTradingEngine(initial_capital=1_000_000.0, history_path=tmp_path / "trade_history.jsonl")
+    mcx = PaperTradingEngine(initial_capital=1_000_000.0, history_path=tmp_path / "mcx_chandelier" / "trade_history.jsonl")
+    ok, _, pid = mcx.execute_signal_entry(symbol="GOLDM 24DEC 122500 CE", side="BUY", price=1200.0, stop_loss=840.0,
+                                         target_1=mcx.NO_TARGET, target_2=mcx.NO_TARGET, target_3=mcx.NO_TARGET,
+                                         lot_size=10, is_option=True, strategy="MCX_CE", fixed_lots=1)
+    assert ok
+    mcx.manual_exit(pid, "all")
+    assert len(mcx.closed_trades) == 1 and main.closed_trades == [] and main.positions == {}
+    assert (tmp_path / "mcx_chandelier" / "trade_history.jsonl").exists()
+    assert not (tmp_path / "trade_history.jsonl").exists()
+    again = PaperTradingEngine(initial_capital=1_000_000.0, history_path=tmp_path / "mcx_chandelier" / "trade_history.jsonl")
+    assert len(again.closed_trades) == 1                       # its record survives a restart
+
+
+def test_live_trader_finds_positions_in_either_account():
+    from app.brokers.live import LiveTrader
+    lt = LiveTrader(store=SimpleNamespace(setting=lambda k, d=None: d), log_path=None)
+    a, b = SimpleNamespace(positions={"x": {"id": "x"}}), SimpleNamespace(positions={"y": {"id": "y"}})
+    lt.attach(a); lt.attach(b)
+    assert lt._pos("x") is a.positions["x"] and lt._pos("y") is b.positions["y"] and lt._pos("z") is None

@@ -132,6 +132,20 @@ class Settings(BaseSettings):
     HV_ORB_SL_PCT: float = 20.0             # stop loss on the option premium
     HV_ORB_TARGET_PCT: float = 40.0         # target on the option premium (no trailing for this strategy)
 
+    # ---- MCX Chandelier Exit (ATR 22 x 3.0 on close, like the TradingView script) on the near-month
+    # future of each commodity: Buy -> ATM call, Sell -> ATM put; the opposite signal exits (and
+    # reverses). Intraday: squared off at MCX_EOD_EXIT. Paper unless Live Trading is ON with "auto".
+    MCX_CE_ENABLED: bool = True
+    MCX_CE_CAPITAL: float = 1_000_000.0     # its own paper account (separate from the main auto trades)
+    MCX_CE_SYMBOLS: str = "GOLDM,SILVERM,CRUDEOIL"   # GOLD / SILVER lots cost Rs 70k-1.5L+ at ATM
+    MCX_CE_TIMEFRAME: str = "15m"           # 5m / 15m / 1h tested: 15m was the only one near profit
+    MCX_CE_ATR_LENGTH: int = 22
+    MCX_CE_ATR_MULT: float = 3.0
+    MCX_CE_USE_CLOSE: bool = True
+    MCX_CE_LOTS: int = 1
+    MCX_CE_SL_PCT: float = 30.0             # safety stop on the option premium; the opposite signal is the main exit
+    MCX_CE_MIN_DAYS_TO_EXPIRY: int = 2      # skip option expiries closer than this (theta)
+
     # SwiftTrend Parameters
     SWIFTTREND_PERIOD: int = 100
     SWIFTTREND_BAND_MULTIPLIER: float = 2.5

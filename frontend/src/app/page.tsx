@@ -29,6 +29,7 @@ import {
   Zap,
   Briefcase,
   Flame,
+  Gem,
 } from "lucide-react";
 
 import {
@@ -87,6 +88,7 @@ import {
 } from "@/types";
 
 import LiveNews, { isAlertWorthy } from "@/components/LiveNews";
+import McxChandelierPanel from "@/components/McxChandelierPanel";
 import { setTheme, useTheme } from "@/lib/theme";
 import MostActiveOptions from "@/components/MostActiveOptions";
 import PositionChartModal from "@/components/PositionChartModal";
@@ -107,6 +109,7 @@ export default function TradePilotDashboard() {
     | "overview"
     | "options"
     | "active"
+    | "mcx"
     | "paper"
     | "manual"
     | "news"
@@ -1076,6 +1079,7 @@ export default function TradePilotDashboard() {
           { id: "overview", label: "Overview", icon: Activity },
           { id: "options", label: "Options Scanner & Greeks", icon: Layers },
           { id: "active", label: "Most Active Options", icon: Flame },
+          { id: "mcx", label: "MCX Chandelier", icon: Gem },
           { id: "paper", label: "Paper Trading Terminal", icon: Shield },
           { id: "manual", label: "Manual Trading", icon: DollarSign },
           { id: "news", label: "Live News", icon: Radio },
@@ -1458,6 +1462,12 @@ export default function TradePilotDashboard() {
         {activeTab === "brokers" && (
           <div className="max-w-6xl mx-auto">
             <BrokersPanel />
+          </div>
+        )}
+
+        {activeTab === "mcx" && (
+          <div className="max-w-7xl mx-auto">
+            <McxChandelierPanel />
           </div>
         )}
 

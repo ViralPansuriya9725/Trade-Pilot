@@ -171,6 +171,90 @@ export async function fetchHighVolume(): Promise<HighVolume> {
   return res.json();
 }
 
+export interface McxCeSymbol {
+  symbol: string;
+  future?: string;
+  timeframe?: string;
+  bar_close?: string;
+  price?: number;
+  direction?: "LONG" | "SHORT";
+  stop?: number | null;
+  error?: string | null;
+  signals: { at: string; signal: "BUY" | "SELL"; price: number; action: string }[];
+  positions: { symbol: string; entry: number; ltp: number; pnl: number; quantity: number }[];
+}
+
+export interface McxCeTrade {
+  id: string;
+  symbol: string;
+  quantity: number;
+  lots: number | null;
+  entry_price: number;
+  exit_price: number;
+  invested: number;
+  charges: number;
+  net_pnl: number;
+  pnl_pct: number;
+  exit_reason: string | null;
+  opened_at: string;
+  closed_at: string;
+}
+
+export interface McxCePosition {
+  id: string;
+  symbol: string;
+  underlying?: string;
+  quantity: number;
+  lots: number;
+  entry: number;
+  ltp: number;
+  stop_loss: number;
+  invested: number;
+  pnl: number;
+  opened_at: string;
+  live?: string | null;
+}
+
+export interface McxChandelier {
+  account: {
+    capital: number;
+    cash: number;
+    invested: number;
+    open_pnl: number;
+    equity: number;
+    today_pnl: number;
+    today_trades: number;
+    total_pnl: number;
+    summary: { trades: number; wins: number; losses: number; win_rate_pct: number; net_pnl: number; charges: number;
+      best_trade: number; worst_trade: number; profit_factor: number | null };
+  };
+  positions: McxCePosition[];
+  history: McxCeTrade[];
+  enabled: boolean;
+  timeframe: string;
+  atr_length: number;
+  atr_mult: number;
+  use_close: boolean;
+  lots: number;
+  sl_pct: number;
+  eod_exit: string;
+  market_open: boolean;
+  symbols: McxCeSymbol[];
+}
+
+export async function exitMcxChandelier(id: string): Promise<{ message: string }> {
+  const res = await fetch(`${API_BASE}/paper/mcx-chandelier/positions/${encodeURIComponent(id)}/exit`, { method: "POST" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Exit failed");
+  return data;
+}
+
+export async function fetchMcxChandelier(): Promise<McxChandelier> {
+  const res = await fetch(`${API_BASE}/paper/mcx-chandelier`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch MCX Chandelier Exit");
+  return res.json();
+}
+
 export interface NewsItem {
   id: string;
   source: string;

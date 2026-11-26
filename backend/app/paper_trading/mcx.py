@@ -190,10 +190,10 @@ async def option_board(provider, symbol: str, expiry: Optional[str] = None, arou
 
 async def buy_option(provider, engine, symbol: str, expiry: str, strike: float, option_type: str, lots: int,
                      sl_pct: float, target_pct: Optional[float], trail: bool, settings,
-                     now: Optional[datetime] = None) -> dict:
+                     now: Optional[datetime] = None, strategy: str = "MANUAL") -> dict:
     now = now or datetime.now(IST)
     if not market_open(now):
-        raise ValueError("MCX is closed: manual paper buys work 09:00-23:30 on weekdays")
+        raise ValueError("MCX is closed: paper buys work 09:00-23:30 on weekdays")
     if not getattr(settings, "CARRY_FORWARD", True):
         h, m = (int(x) for x in settings.MCX_EOD_EXIT.split(":"))
         if now.astimezone(IST).time() >= dtime(h, m):
@@ -218,7 +218,7 @@ async def buy_option(provider, engine, symbol: str, expiry: str, strike: float, 
     target = round(premium * (1 + target_pct / 100.0), 2) if target_pct else engine.NO_TARGET
     ok, msg, pos_id = engine.execute_signal_entry(
         symbol=name, side="BUY", price=premium, stop_loss=sl, target_1=target, target_2=target, target_3=target,
-        lot_size=row["units"], is_option=True, strategy="MANUAL", instrument_key=row["key"],
+        lot_size=row["units"], is_option=True, strategy=strategy, instrument_key=row["key"],
         book_full_at_target=True, fixed_lots=lots)
     if not ok:
         raise ValueError(msg)

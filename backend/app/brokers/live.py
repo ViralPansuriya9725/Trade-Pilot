@@ -60,6 +60,7 @@ class LiveTrader:
         self.log_path = log_path
         self.notify = notify
         self.engine = None
+        self.engines: list = []               # every paper account mirrored (main + MCX Chandelier)
         self._recent: List[dict] = self._read_log()
         self._sleep = asyncio.sleep           # tests replace this
 
@@ -112,9 +113,20 @@ class LiveTrader:
 
     # ---- engine hooks (sync; the real work runs as a background task)
     def attach(self, engine) -> None:
-        self.engine = engine
+        if self.engine is None:
+            self.engine = engine
+        if engine not in self.engines:
+            self.engines.append(engine)
         engine.on_open = self.on_open
         engine.on_exit = self.on_exit
+
+    def _pos(self, pos_id: str) -> Optional[dict]:
+        """The live position with this id in whichever attached account holds it."""
+        for e in self.engines or ([self.engine] if self.engine else []):
+            p = e.positions.get(pos_id)
+            if p is not None:
+                return p
+        return None
 
     def wanted(self, pos: dict) -> bool:
         s = self.settings()
@@ -159,7 +171,7 @@ class LiveTrader:
     # ---- buy
     async def buy(self, pos_id: str) -> None:
         await self._sleep(0.5)                       # let the entry finish setting expiry / underlying
-        pos = self.engine.positions.get(pos_id) if self.engine else None
+        pos = self._pos(pos_id)
         if not pos:
             return
         live = pos.setdefault("live", {"status": "SENDING", "filled": 0, "orders": []})
@@ -204,7 +216,7 @@ class LiveTrader:
 
     # ---- sell
     async def sell(self, pos_id: str, units: int, reason: str, snapshot: dict) -> None:
-        pos = (self.engine.positions.get(pos_id) if self.engine else None) or snapshot
+        pos = self._pos(pos_id) or snapshot
         live = pos.get("live") or snapshot.get("live") or {}
         rec = {"event": "SELL", "position_id": pos_id, "symbol": pos["symbol"], "strategy": pos.get("strategy"),
                "qty": units, "reason": reason, "ref_price": round(float(pos.get("current_price") or 0), 2)}
@@ -216,7 +228,7 @@ class LiveTrader:
         rec["broker"] = ex.name
         try:
             for attempt in range(SELL_RETRIES + 1):
-                p = self.engine.positions.get(pos_id, pos) if self.engine else pos
+                p = self._pos(pos_id) or pos
                 ref = float(p.get("current_price") or pos.get("current_price") or 0)
                 price = round_tick(ref * (1 - SELL_BUFFER), live.get("tick", 0.05), up=False)
                 qty = self._order_qty(pos, left, live.get("per_lot"))
@@ -258,8 +270,8 @@ class LiveTrader:
     def _done(self, pos: dict, rec: dict, status: str, note: str) -> None:
         rec.update(status=status, note=note)
         self._log(rec)
-        if self.engine:
-            self.engine.save_open_positions()
+        for e in self.engines or ([self.engine] if self.engine else []):
+            e.save_open_positions()
         msg = f"{rec['event']} {rec['symbol']} {rec.get('qty')} · {status}" + (f" · {note}" if note else "")
         (logger.warning if status in ("FAILED", "REJECTED", "BLOCKED", "PARTIAL", "NOT_FILLED") else logger.info)("LIVE %s", msg)
         if self.notify:

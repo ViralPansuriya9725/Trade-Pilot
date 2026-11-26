@@ -25,6 +25,14 @@ paper_engine = PaperTradingEngine(
     history_path=DEFAULT_HISTORY_FILE,
 )
 
+# MCX Chandelier Exit trades live in their own paper account: own capital, own open positions
+# and own trade history (data/mcx_chandelier/), never mixed with the main auto trades.
+MCX_CE_HISTORY_FILE = DEFAULT_HISTORY_FILE.parent / "mcx_chandelier" / "trade_history.jsonl"
+mcx_ce_engine = PaperTradingEngine(
+    initial_capital=settings.MCX_CE_CAPITAL,
+    history_path=MCX_CE_HISTORY_FILE,
+)
+
 
 @router.get("/account", response_model=PaperAccountSummary)
 async def get_paper_account(source: str = "all"):
@@ -402,6 +410,65 @@ async def manual_overview():
         "worth_now": round(worth, 2),
         "summary": summary,
     }
+
+
+def _mcx_ce_account() -> dict:
+    """The MCX Chandelier paper account on its own: capital, cash, open P&L, today, all-time."""
+    from datetime import datetime
+    import pytz
+    e = mcx_ce_engine
+    today = datetime.now(pytz.timezone("Asia/Kolkata")).date().isoformat()
+    open_pos = [p for p in e.positions.values() if p["status"] == "OPEN"]
+    invested = sum(p["entry_price"] * p["quantity"] for p in open_pos)
+    open_pnl = sum(p.get("unrealized_pnl") or 0.0 for p in open_pos)
+    closed_today = [t for t in e.closed_trades if (t.get("closed_at") or "")[:10] and
+                    datetime.fromisoformat(t["closed_at"].replace("Z", "+00:00")).astimezone(
+                        pytz.timezone("Asia/Kolkata")).date().isoformat() == today]
+    booked_today = sum(t["net_pnl"] for t in closed_today)
+    summary = e.history_summary()
+    return {
+        "capital": e.initial_capital,
+        "cash": round(e.current_balance - invested, 2),
+        "invested": round(invested, 2),
+        "open_pnl": round(open_pnl, 2),
+        "equity": round(e.get_current_equity(), 2),
+        "today_pnl": round(booked_today + open_pnl, 2),
+        "today_trades": len(closed_today),
+        "total_pnl": round(e.get_current_equity() - e.initial_capital, 2),
+        "summary": summary,
+    }
+
+
+def _mcx_ce_position(p: dict) -> dict:
+    return {
+        "id": p["id"], "symbol": p["symbol"], "underlying": p.get("underlying"), "quantity": p["quantity"],
+        "lots": p["quantity"] // max(1, int(p.get("lot_size") or 1)), "entry": round(p["entry_price"], 2),
+        "ltp": round(p.get("current_price") or 0.0, 2), "stop_loss": round(p.get("stop_loss") or 0.0, 2),
+        "invested": round(p["entry_price"] * p["quantity"], 2), "pnl": round(p.get("unrealized_pnl") or 0.0, 2),
+        "opened_at": p["opened_at"].isoformat() if hasattr(p.get("opened_at"), "isoformat") else p.get("opened_at"),
+        "live": (p.get("live") or {}).get("status"),
+    }
+
+
+@router.get("/mcx-chandelier")
+async def get_mcx_chandelier():
+    """MCX Chandelier Exit auto-trader in its own paper account: settings, each commodity's
+    direction / stop and signals, the account, its open positions and its own trade record."""
+    from app.strategies.mcx_chandelier import mcx_chandelier
+    out = mcx_chandelier.snapshot(settings, mcx_ce_engine)
+    out["account"] = _mcx_ce_account()
+    out["positions"] = [_mcx_ce_position(p) for p in mcx_ce_engine.positions.values() if p["status"] == "OPEN"]
+    out["history"] = list(reversed(mcx_ce_engine.closed_trades))[:300]
+    return out
+
+
+@router.post("/mcx-chandelier/positions/{position_id}/exit")
+async def mcx_chandelier_exit(position_id: str, portion: str = "all"):
+    """Exit one MCX Chandelier position by hand (all, or half in whole lots)."""
+    ok, msg = mcx_ce_engine.manual_exit(position_id, portion)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"status": "SUCCESS", "message": msg}
 
 
 @router.get("/high-volume")
