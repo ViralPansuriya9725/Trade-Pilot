@@ -559,6 +559,7 @@ class PaperTradingEngine:
             "exit_reason": exits[-1]["exit_reason"] if exits else None,
             "exits": [{"reason": e["exit_reason"], "quantity": e["quantity"], "price": round(e["price"], 2)}
                       for e in exits],
+            "expiry": pos.get("expiry"),
             "opened_at": _iso(pos["opened_at"]),
             "closed_at": _iso(pos.get("closed_at")),
         }

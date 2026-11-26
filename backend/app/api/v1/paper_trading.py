@@ -459,7 +459,8 @@ def _mcx_ce_account() -> dict:
 
 def _mcx_ce_position(p: dict) -> dict:
     return {
-        "id": p["id"], "symbol": p["symbol"], "underlying": p.get("underlying"), "quantity": p["quantity"],
+        "id": p["id"], "symbol": p["symbol"], "underlying": p.get("underlying"), "expiry": p.get("expiry"),
+        "quantity": p["quantity"],
         "lots": p["quantity"] // max(1, int(p.get("lot_size") or 1)), "entry": round(p["entry_price"], 2),
         "ltp": round(p.get("current_price") or 0.0, 2), "stop_loss": round(p.get("stop_loss") or 0.0, 2),
         "invested": round(p["entry_price"] * p["quantity"], 2), "pnl": round(p.get("unrealized_pnl") or 0.0, 2),
@@ -490,6 +491,8 @@ class McxCeSettingsUpdate(BaseModel):
     capital: Optional[float] = None
     sl_pct: Optional[float] = None
     target_pct: Optional[float] = None  # 0 = no target
+    expiry_mode: Optional[str] = None   # AUTO (nearest N+ days away), NEAREST or NEXT
+    min_days: Optional[int] = None      # AUTO: skip expiries closer than this
 
 
 @router.post("/mcx-chandelier/settings")

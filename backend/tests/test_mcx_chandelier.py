@@ -70,7 +70,7 @@ def test_buy_signal_exits_the_put_and_buys_atm_call(monkeypatch):
     eng = FakeEngine([{"id": "1", "status": "OPEN", "strategy": "MCX_CE", "underlying": "GOLDM", "symbol": "GOLDM 27NOV 122500 PE"},
                       {"id": "2", "status": "OPEN", "strategy": "MANUAL", "underlying": "GOLDM", "symbol": "GOLDM 27NOV 122000 PE"}])
     now = IST.localize(datetime(2026, 11, 26, 14, 30, 5))
-    monkeypatch.setattr(mod, "pick_expiry", lambda s, n, d: "2026-12-24")
+    monkeypatch.setattr(mod, "pick_expiry", lambda s, n, d, m="AUTO": "2026-12-24")
     rows = [{"strike": k, "type": t, "underlying_key": "MCX_FO|FUT"} for k in (122000.0, 122500.0, 123000.0) for t in ("CE", "PE")]
     monkeypatch.setattr(mod.mcx_master, "options", {"GOLDM": {"2026-12-24": rows}})
 
@@ -135,8 +135,8 @@ def test_settings_saved_validated_and_capital_moves_cash(tmp_path):
     assert eng.initial_capital == 2_000_000 and eng.current_balance == 2_005_000
     again = mod.McxSettings(path, _settings())
     assert again.as_dict() == {"mode": "AMOUNT", "lots": 1, "amount": 75_000.0, "capital": 2_000_000.0,
-                               "sl_pct": 25.0, "target_pct": 60.0}
-    for bad in ({"lots": 0}, {"sl_pct": 0}, {"capital": 500}, {"mode": "X"}):
+                               "sl_pct": 25.0, "target_pct": 60.0, "expiry_mode": "AUTO", "min_days": 2}
+    for bad in ({"lots": 0}, {"sl_pct": 0}, {"capital": 500}, {"mode": "X"}, {"expiry_mode": "LAST"}, {"min_days": 99}):
         try:
             cfg.update(eng, **bad)
             raise AssertionError(f"{bad} accepted")
@@ -147,7 +147,7 @@ def test_settings_saved_validated_and_capital_moves_cash(tmp_path):
 def test_amount_mode_buys_with_capital_per_trade(monkeypatch):
     eng = FakeEngine([])
     now = IST.localize(datetime(2026, 11, 26, 14, 30, 5))
-    monkeypatch.setattr(mod, "pick_expiry", lambda s, n, d: "2026-12-16")
+    monkeypatch.setattr(mod, "pick_expiry", lambda s, n, d, m="AUTO": "2026-12-16")
     rows = [{"strike": 7900.0, "type": "CE", "underlying_key": "F"}]
     monkeypatch.setattr(mod.mcx_master, "options", {"CRUDEOIL": {"2026-12-16": rows}})
 
@@ -178,3 +178,16 @@ def test_live_choice_is_per_panel():
     assert lt.wanted({"strategy": "MCX_CE"})
     store["live_enabled"] = False
     assert not any(lt.wanted({"strategy": s}) for s in ("MCX_CE", "HV_ORB", "MANUAL"))
+
+
+def test_pick_expiry_modes(monkeypatch):
+    from datetime import timedelta
+    now = IST.localize(datetime(2026, 11, 26, 14, 0))
+    exps = {"2026-11-27": now + timedelta(days=1, hours=9), "2026-12-24": now + timedelta(days=28),
+            "2027-01-27": now + timedelta(days=62)}
+    monkeypatch.setattr(mod.mcx_master, "options", {"GOLDM": {e: [{"expiry_at": at}] for e, at in exps.items()}})
+    monkeypatch.setattr(mod.mcx_master, "expiries", lambda s, n: sorted(exps))
+    assert mod.pick_expiry("GOLDM", now, 2, "AUTO") == "2026-12-24"        # tomorrow's is skipped
+    assert mod.pick_expiry("GOLDM", now, 0, "AUTO") == "2026-11-27"
+    assert mod.pick_expiry("GOLDM", now, 2, "NEAREST") == "2026-11-27"
+    assert mod.pick_expiry("GOLDM", now, 2, "NEXT") == "2026-12-24"

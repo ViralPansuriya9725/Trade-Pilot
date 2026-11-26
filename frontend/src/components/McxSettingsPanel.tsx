@@ -28,6 +28,8 @@ export default function McxSettingsPanel({
   const [capital, setCapital] = useState(String(current.capital));
   const [sl, setSl] = useState(String(current.sl_pct));
   const [tgt, setTgt] = useState(String(current.target_pct));
+  const [expMode, setExpMode] = useState(current.expiry_mode);
+  const [minDays, setMinDays] = useState(String(current.min_days));
   const [msg, setMsg] = useState("");
 
   // follow the saved values until you start editing
@@ -39,6 +41,8 @@ export default function McxSettingsPanel({
     setCapital(String(Math.round(current.capital)));
     setSl(String(current.sl_pct));
     setTgt(String(current.target_pct));
+    setExpMode(current.expiry_mode);
+    setMinDays(String(current.min_days));
   }, [current, dirty]);
 
   const edit = <T,>(setter: (v: T) => void) => (v: T) => {
@@ -54,6 +58,8 @@ export default function McxSettingsPanel({
       capital: parseFloat(capital),
       sl_pct: parseFloat(sl),
       target_pct: parseFloat(tgt || "0"),
+      expiry_mode: expMode,
+      min_days: parseInt(minDays || "0", 10),
     };
     if (body.capital !== current.capital &&
         !confirm(`Change this account's capital from ₹${current.capital.toLocaleString("en-IN")} to ₹${body.capital!.toLocaleString("en-IN")}?\n\nCash moves by the difference; P&L so far is kept.`))
@@ -69,12 +75,12 @@ export default function McxSettingsPanel({
     }
   }
 
-  const nowText = `${current.mode === "LOTS" ? `${current.lots} lot${current.lots > 1 ? "s" : ""}` : `₹${current.amount.toLocaleString("en-IN")}`} per trade · capital ₹${current.capital.toLocaleString("en-IN")} · SL ${current.sl_pct}%${current.target_pct ? ` · target ${current.target_pct}%` : " · no target"}`;
+  const nowText = `${current.mode === "LOTS" ? `${current.lots} lot${current.lots > 1 ? "s" : ""}` : `₹${current.amount.toLocaleString("en-IN")}`} per trade · capital ₹${current.capital.toLocaleString("en-IN")} · SL ${current.sl_pct}%${current.target_pct ? ` · target ${current.target_pct}%` : " · no target"} · expiry ${current.expiry_mode === "AUTO" ? `${current.min_days}+ days` : current.expiry_mode.toLowerCase()}`;
 
   return (
     <div className="bg-surface border border-surfaceBorder rounded-lg p-4">
       <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-surfaceBorder mb-3">
-        <h3 className="font-bold text-sm text-white">Trade Size, Capital &amp; Stop Loss</h3>
+        <h3 className="font-bold text-sm text-white">Trade Size, Capital, Stop Loss &amp; Expiry</h3>
         <span className="text-xs text-mutedText font-mono">Now: {nowText} · applies to new trades only</span>
       </div>
 
@@ -148,6 +154,32 @@ export default function McxSettingsPanel({
             {[0, 30, 50, 100].map((v) => (
               <button key={v} onClick={() => edit(setTgt)(String(v))} className={chip(Number(tgt) === v)}>{v === 0 ? "None" : `${v}%`}</button>
             ))}
+          </div>
+        </div>
+
+        {/* option expiry */}
+        <div className="space-y-1.5">
+          <label className="text-[11px] text-mutedText font-mono block">Option expiry</label>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex rounded border border-surfaceBorder overflow-hidden text-xs font-semibold">
+              {(["AUTO", "NEAREST", "NEXT"] as const).map((m) => (
+                <button
+                  key={m}
+                  onClick={() => edit(setExpMode)(m)}
+                  title={m === "AUTO" ? "Nearest expiry at least N days away (skips one about to expire)" : m === "NEAREST" ? "Always the nearest expiry, even on expiry day" : "The expiry after the nearest"}
+                  className={`px-2.5 py-1.5 transition ${expMode === m ? "bg-bullish text-black" : "bg-surfaceHover text-mutedText hover:text-white"}`}
+                >
+                  {m === "AUTO" ? "Auto" : m === "NEAREST" ? "Nearest" : "Next"}
+                </button>
+              ))}
+            </div>
+            {expMode === "AUTO" && (
+              <>
+                <span className="text-[11px] text-mutedText font-mono">skip if &lt;</span>
+                <input type="number" min={0} max={30} value={minDays} onChange={(e) => edit(setMinDays)(e.target.value)} className={`w-14 ${box}`} />
+                <span className="text-[11px] text-mutedText font-mono">days</span>
+              </>
+            )}
           </div>
         </div>
 

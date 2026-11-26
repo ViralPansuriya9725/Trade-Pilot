@@ -18,6 +18,14 @@ const hhmm = (iso?: string) =>
 const when = (iso?: string) =>
   iso ? new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : "—";
 
+const day = (iso?: string | null) =>
+  iso ? new Date(iso + "T00:00:00+05:30").toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "2-digit" }) : "—";
+const daysLeft = (iso?: string | null) => {
+  if (!iso) return null;
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });     // YYYY-MM-DD in IST
+  return Math.max(0, Math.round((Date.parse(iso) - Date.parse(today)) / 86400000));
+};
+
 function Card({ label, value, sub, cls }: { label: string; value: string; sub?: string; cls?: string }) {
   return (
     <div className="bg-surface border border-surfaceBorder rounded-lg p-4">
@@ -108,6 +116,10 @@ export default function McxChandelierPanel() {
             {d.settings.target_pct > 0 && (
               <span className="px-2 py-0.5 rounded bg-bullish/10 text-bullish border border-bullish/30">Target +{d.settings.target_pct}%</span>
             )}
+            <span className="px-2 py-0.5 rounded bg-warning/10 text-warning border border-warning/30">
+              Expiry:{" "}
+              {d.settings.expiry_mode === "NEAREST" ? "nearest" : d.settings.expiry_mode === "NEXT" ? "next" : `nearest ${d.settings.min_days}+ days away`}
+            </span>
             <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">
               {d.settings.mode === "LOTS" ? `${d.settings.lots} lot${d.settings.lots > 1 ? "s" : ""}` : `₹${d.settings.amount.toLocaleString("en-IN")}`} per trade · squared off {d.eod_exit}
             </span>
@@ -141,6 +153,19 @@ export default function McxChandelierPanel() {
                 ) : (
                   <div className="text-mutedText">Waiting for the first bar…</div>
                 )}
+                <div className="mt-1 text-mutedText">
+                  Option expiry{" "}
+                  {c.option_expiry ? (
+                    <span className="text-warning font-bold">
+                      {day(c.option_expiry)} ({daysLeft(c.option_expiry)}d)
+                    </span>
+                  ) : (
+                    <span className="text-bearish">none for this setting</span>
+                  )}
+                  {(c.option_expiries ?? []).filter((e) => e !== c.option_expiry).length > 0 && (
+                    <span className="text-[10px]"> · others {(c.option_expiries ?? []).filter((e) => e !== c.option_expiry).slice(0, 2).map(day).join(", ")}</span>
+                  )}
+                </div>
                 {c.signals.length > 0 ? (
                   <div className="mt-2 pt-2 border-t border-surfaceBorder space-y-0.5">
                     {c.signals.slice(0, 3).map((g, i) => (
@@ -171,6 +196,7 @@ export default function McxChandelierPanel() {
               <tr>
                 <th className="py-1 px-2">Contract</th>
                 <th className="py-1 px-2">Charts</th>
+                <th className="py-1 px-2">Expiry</th>
                 <th className="py-1 px-2">Opened</th>
                 <th className="py-1 px-2 text-right">Lots</th>
                 <th className="py-1 px-2 text-right">Entry</th>
@@ -204,6 +230,10 @@ export default function McxChandelierPanel() {
                       <LineChart className="w-3.5 h-3.5" />
                     </button>
                   </td>
+                  <td className="py-1.5 px-2 text-warning whitespace-nowrap">
+                    {day(p.expiry)}
+                    {p.expiry && <span className="text-mutedText text-[10px]"> ({daysLeft(p.expiry)}d)</span>}
+                  </td>
                   <td className="py-1.5 px-2 text-mutedText whitespace-nowrap">{when(p.opened_at)}</td>
                   <td className="py-1.5 px-2 text-right">{p.lots}</td>
                   <td className="py-1.5 px-2 text-right">{p.entry}</td>
@@ -224,7 +254,7 @@ export default function McxChandelierPanel() {
               ))}
               {(d?.positions.length ?? 0) === 0 && (
                 <tr>
-                  <td colSpan={10} className="py-4 text-center text-mutedText">No open MCX Chandelier trades.</td>
+                  <td colSpan={11} className="py-4 text-center text-mutedText">No open MCX Chandelier trades.</td>
                 </tr>
               )}
             </tbody>
@@ -250,6 +280,7 @@ export default function McxChandelierPanel() {
             <thead className="text-mutedText text-[10px] uppercase sticky top-0 bg-surface">
               <tr>
                 <th className="py-1 px-2">Contract</th>
+                <th className="py-1 px-2">Expiry</th>
                 <th className="py-1 px-2">Opened</th>
                 <th className="py-1 px-2">Closed</th>
                 <th className="py-1 px-2 text-right">Lots</th>
@@ -264,6 +295,7 @@ export default function McxChandelierPanel() {
               {(d?.history ?? []).map((t) => (
                 <tr key={t.id}>
                   <td className="py-1.5 px-2 text-white whitespace-nowrap">{t.symbol}</td>
+                  <td className="py-1.5 px-2 text-mutedText whitespace-nowrap">{day(t.expiry)}</td>
                   <td className="py-1.5 px-2 text-mutedText whitespace-nowrap">{when(t.opened_at)}</td>
                   <td className="py-1.5 px-2 text-mutedText whitespace-nowrap">{when(t.closed_at)}</td>
                   <td className="py-1.5 px-2 text-right">{t.lots ?? t.quantity}</td>
@@ -278,7 +310,7 @@ export default function McxChandelierPanel() {
               ))}
               {(d?.history.length ?? 0) === 0 && (
                 <tr>
-                  <td colSpan={9} className="py-4 text-center text-mutedText">No MCX Chandelier trades yet.</td>
+                  <td colSpan={10} className="py-4 text-center text-mutedText">No MCX Chandelier trades yet.</td>
                 </tr>
               )}
             </tbody>

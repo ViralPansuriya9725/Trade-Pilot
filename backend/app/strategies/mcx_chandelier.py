@@ -46,6 +46,8 @@ class McxSettings:
         self.capital = float(defaults.MCX_CE_CAPITAL)
         self.sl_pct = float(defaults.MCX_CE_SL_PCT)
         self.target_pct = 0.0                      # 0 = no target: the opposite signal is the exit
+        self.expiry_mode = "AUTO"
+        self.min_days = int(defaults.MCX_CE_MIN_DAYS_TO_EXPIRY)
         if path and path.exists():
             try:
                 d = json.loads(path.read_text(encoding="utf-8"))
@@ -55,12 +57,15 @@ class McxSettings:
                 self.capital = float(d.get("capital", self.capital))
                 self.sl_pct = float(d.get("sl_pct", self.sl_pct))
                 self.target_pct = float(d.get("target_pct", self.target_pct))
+                self.expiry_mode = d.get("expiry_mode") if d.get("expiry_mode") in EXPIRY_MODES else self.expiry_mode
+                self.min_days = int(d.get("min_days", self.min_days))
             except (OSError, ValueError, TypeError):
                 logger.warning("Could not read %s; using defaults", path)
 
     def as_dict(self) -> dict:
         return {"mode": self.mode, "lots": self.lots, "amount": self.amount, "capital": self.capital,
-                "sl_pct": self.sl_pct, "target_pct": self.target_pct}
+                "sl_pct": self.sl_pct, "target_pct": self.target_pct, "expiry_mode": self.expiry_mode,
+                "min_days": self.min_days}
 
     def update(self, engine=None, **kw) -> dict:
         """Validate, apply and save. Raises ValueError with a readable message. A new capital moves
@@ -73,6 +78,12 @@ class McxSettings:
         capital = float(kw["capital"]) if kw.get("capital") is not None else self.capital
         sl = float(kw["sl_pct"]) if kw.get("sl_pct") is not None else self.sl_pct
         tgt = float(kw["target_pct"]) if kw.get("target_pct") is not None else self.target_pct
+        emode = (kw.get("expiry_mode") or self.expiry_mode).upper()
+        min_days = int(kw["min_days"]) if kw.get("min_days") is not None else self.min_days
+        if emode not in EXPIRY_MODES:
+            raise ValueError("Expiry must be AUTO, NEAREST or NEXT.")
+        if not 0 <= min_days <= 30:
+            raise ValueError("Skip expiries closer than 0-30 days.")
         if not 1 <= lots <= 100:
             raise ValueError("Lots must be between 1 and 100.")
         if not 1_000 <= amount <= 10_000_000:
@@ -88,6 +99,7 @@ class McxSettings:
             engine.initial_capital = capital
             engine.save_open_positions()
         self.mode, self.lots, self.amount, self.capital, self.sl_pct, self.target_pct = mode, lots, amount, capital, sl, tgt
+        self.expiry_mode, self.min_days = emode, min_days
         if self.path:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps(self.as_dict()), encoding="utf-8")
@@ -96,7 +108,10 @@ class McxSettings:
 
     def describe(self) -> str:
         size = f"{self.lots} lot(s)" if self.mode == "LOTS" else f"₹{self.amount:,.0f}"
-        return f"{size} per trade, stop loss {self.sl_pct:g}%" + (f", target {self.target_pct:g}%" if self.target_pct else "")
+        exp = {"AUTO": f"nearest expiry {self.min_days}+ days away", "NEAREST": "nearest expiry",
+               "NEXT": "next expiry"}[self.expiry_mode]
+        return (f"{size} per trade, stop loss {self.sl_pct:g}%" + (f", target {self.target_pct:g}%" if self.target_pct else "")
+                + f", {exp}")
 
 
 @dataclass
@@ -115,8 +130,18 @@ def bar_close_now(now: datetime, minutes: int) -> datetime:
     return now.replace(hour=b // 60, minute=b % 60, second=0, microsecond=0)
 
 
-def pick_expiry(symbol: str, now: datetime, min_days: int) -> Optional[str]:
-    for exp in mcx_master.expiries(symbol, now):
+EXPIRY_MODES = ("AUTO", "NEAREST", "NEXT")
+
+
+def pick_expiry(symbol: str, now: datetime, min_days: int, mode: str = "AUTO") -> Optional[str]:
+    """Option expiry for a new trade. AUTO: the nearest at least `min_days` away (skips one about
+    to expire); NEAREST: the nearest, however close; NEXT: the one after the nearest."""
+    exps = mcx_master.expiries(symbol, now)
+    if mode == "NEAREST":
+        return exps[0] if exps else None
+    if mode == "NEXT":
+        return exps[1] if len(exps) > 1 else None
+    for exp in exps:
         rows = mcx_master.options[symbol][exp]
         if rows and rows[0]["expiry_at"] - now >= timedelta(days=min_days):
             return exp
@@ -201,16 +226,16 @@ class McxChandelier:
             return note + f"already holding a {side}"
         if not (settings.ENABLE_AUTO_PAPER_TRADING and engine.risk_manager.is_trading_allowed):
             return note + "auto trading is paused"
-        exp = pick_expiry(sym, now, settings.MCX_CE_MIN_DAYS_TO_EXPIRY)
+        cfg = self.cfg or McxSettings(None, settings)
+        exp = pick_expiry(sym, now, cfg.min_days, cfg.expiry_mode)
         if exp is None:
-            return note + "no option expiry far enough out"
+            return note + f"no option expiry for the {cfg.expiry_mode.lower()} setting"
         rows = mcx_master.options[sym][exp]
         q = await fetch_quotes(provider.auth.get_token(), [rows[0]["underlying_key"]])
         spot = (q.get(rows[0]["underlying_key"]) or {}).get("ltp")
         if not spot:
             return note + "no live futures price"
         strike = min({r["strike"] for r in rows if r["type"] == side}, key=lambda k: abs(k - spot))
-        cfg = self.cfg or McxSettings(None, settings)
         sl = cfg.sl_pct if 0 < cfg.sl_pct < 100 else 99.0
         try:
             res = await buy_option(provider, engine, sym, exp, strike, side, cfg.lots, sl, cfg.target_pct or None,
@@ -220,13 +245,22 @@ class McxChandelier:
             return note + f"not bought: {exc}"
         return note + f"bought {res['symbol']} x{res['lots']} lot(s) @ {res['fill_price']}"
 
+    @staticmethod
+    def _expiry_info(sym: str, cfg: "McxSettings") -> dict:
+        """The option expiry a new trade would use now, and the next few on offer."""
+        now = datetime.now(IST)
+        if not mcx_master.options:
+            return {"option_expiry": None, "option_expiries": []}
+        exps = mcx_master.expiries(sym, now)[:4]
+        return {"option_expiry": pick_expiry(sym, now, cfg.min_days, cfg.expiry_mode), "option_expiries": exps}
+
     def snapshot(self, settings, engine) -> dict:
         syms = self.symbols(settings)
         open_pos = {}
         for p in engine.positions.values():
             if p["status"] == "OPEN" and p.get("strategy") == STRATEGY:
                 open_pos.setdefault(p.get("underlying") or p["symbol"].split(" ")[0], []).append(
-                    {"symbol": p["symbol"], "entry": round(p["entry_price"], 2), "ltp": round(p.get("current_price") or 0, 2),
+                    {"symbol": p["symbol"], "expiry": p.get("expiry"), "entry": round(p["entry_price"], 2), "ltp": round(p.get("current_price") or 0, 2),
                      "pnl": round(p.get("unrealized_pnl") or 0, 2), "quantity": p["quantity"]})
         cfg = self.cfg or McxSettings(None, settings)
         return {
@@ -236,7 +270,8 @@ class McxChandelier:
             "settings": cfg.as_dict(),
             "eod_exit": settings.MCX_EOD_EXIT, "market_open": market_open(datetime.now(IST)),
             "symbols": [dict(self.state.get(s, SymState()).status or {"symbol": s}, symbol=s,
-                             signals=self.state.get(s, SymState()).signals, positions=open_pos.get(s, []))
+                             signals=self.state.get(s, SymState()).signals, positions=open_pos.get(s, []),
+                             **self._expiry_info(s, cfg))
                         for s in syms],
         }
 

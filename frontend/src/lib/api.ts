@@ -181,12 +181,15 @@ export interface McxCeSymbol {
   stop?: number | null;
   error?: string | null;
   signals: { at: string; signal: "BUY" | "SELL"; price: number; action: string }[];
-  positions: { symbol: string; entry: number; ltp: number; pnl: number; quantity: number }[];
+  positions: { symbol: string; expiry?: string | null; entry: number; ltp: number; pnl: number; quantity: number }[];
+  option_expiry?: string | null;      // the option expiry a new trade would use now
+  option_expiries?: string[];         // the next few on offer
 }
 
 export interface McxCeTrade {
   id: string;
   symbol: string;
+  expiry?: string | null;
   quantity: number;
   lots: number | null;
   entry_price: number;
@@ -203,6 +206,7 @@ export interface McxCeTrade {
 export interface McxCePosition {
   id: string;
   symbol: string;
+  expiry?: string | null;
   underlying?: string;
   quantity: number;
   lots: number;
@@ -222,6 +226,8 @@ export interface McxCeSettings {
   capital: number;
   sl_pct: number;
   target_pct: number;
+  expiry_mode: "AUTO" | "NEAREST" | "NEXT";
+  min_days: number;
 }
 
 export async function setMcxChandelierSettings(body: Partial<McxCeSettings>): Promise<McxCeSettings & { message: string }> {
