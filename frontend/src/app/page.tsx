@@ -914,6 +914,23 @@ export default function TradePilotDashboard() {
             <span className="font-bold text-lg tracking-wider text-white">TRADEPILOT</span>
           </div>
 
+          {/* Light / dark theme switch (remembered in this browser) */}
+          <div className="flex items-center rounded border border-surfaceBorder overflow-hidden text-xs font-semibold" role="group" aria-label="Theme">
+            {([["light", "Light", Sun], ["dark", "Dark", Moon]] as const).map(([t, label, Icon]) => (
+              <button
+                key={t}
+                onClick={() => setTheme(t)}
+                title={`Switch to ${t} theme`}
+                aria-pressed={theme === t}
+                className={`flex items-center gap-1 px-2.5 py-1 transition ${
+                  theme === t ? "bg-warning/15 text-warning" : "bg-surfaceHover text-mutedText hover:text-white"
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" /> {label}
+              </button>
+            ))}
+          </div>
+
           <span className="text-xs px-2 py-0.5 rounded border border-surfaceBorder text-mutedText font-mono">
             NSE / BSE INTELLIGENCE
           </span>
@@ -985,15 +1002,6 @@ export default function TradePilotDashboard() {
             title="Enable Browser Push Notifications"
           >
             <Bell className="w-3.5 h-3.5" />
-          </button>
-
-          {/* Light / dark theme switch (remembered in this browser) */}
-          <button
-            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-            className="p-1.5 rounded border bg-surfaceHover text-mutedText border-surfaceBorder hover:text-white"
-            title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-          >
-            {theme === "dark" ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
           </button>
 
           {levelsModal}
