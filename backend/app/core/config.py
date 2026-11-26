@@ -57,7 +57,7 @@ class Settings(BaseSettings):
     MANUAL_CAPITAL: float = 1_000_000.0           # separate virtual capital for your manual trades (10 Lakhs)
     MAX_RISK_PER_TRADE_PCT: float = 1.0  # 1% per trade
     MAX_CONCURRENT_POSITIONS: int = 5
-    MAX_DAILY_LOSS_PCT: float = 3.0  # 3% daily circuit breaker
+    MAX_DAILY_LOSS_PCT: float = 0.0  # daily loss stop as % of equity; 0 = off (no daily stop)
     ENABLE_AUTO_PAPER_TRADING: bool = True
     SWIFTTREND_AUTO_TRADE: bool = False  # SwiftTrend flips only show as signals; they don't open trades
     CONSERVATIVE_SLIPPAGE_BPS: float = 5.0  # 5 bps slippage

@@ -39,6 +39,7 @@ def test_ist_day_boundary():
 
 def test_stop_trips_at_three_percent_of_day_start_equity(monkeypatch):
     e = _engine([_trade(-29_000, "2026-11-26T04:00:00+00:00", "2026-11-26T05:00:00+00:00")])
+    e.risk_manager.max_daily_loss_pct = 3.0
     monkeypatch.setattr(e, "today_auto_pnl", lambda today_iso=None: -29_000.0)
     e.risk_manager.today_pnl = e.today_auto_pnl
     assert e.risk_manager.is_trading_allowed            # 29k < 30k (3% of the 10L day start)
@@ -47,3 +48,10 @@ def test_stop_trips_at_three_percent_of_day_start_equity(monkeypatch):
     assert not e.risk_manager.is_trading_allowed
     ok, why = e.risk_manager.validate_new_order("X", 0, 1_000_000, 100)
     assert not ok and "circuit" in why.lower()
+
+
+def test_zero_percent_means_no_daily_stop(monkeypatch):
+    e = _engine([])
+    e.risk_manager.max_daily_loss_pct = 0.0
+    e.risk_manager.today_pnl = lambda: -500_000.0
+    assert e.risk_manager.is_trading_allowed
