@@ -23,6 +23,8 @@ import {
   Volume2,
   VolumeX,
   Bell,
+  Sun,
+  Moon,
   Radio,
   Zap,
   Briefcase,
@@ -85,6 +87,7 @@ import {
 } from "@/types";
 
 import LiveNews, { isAlertWorthy } from "@/components/LiveNews";
+import { setTheme, useTheme } from "@/lib/theme";
 import MostActiveOptions from "@/components/MostActiveOptions";
 import PositionChartModal from "@/components/PositionChartModal";
 import BrokersPanel from "@/components/BrokersPanel";
@@ -156,6 +159,7 @@ export default function TradePilotDashboard() {
 
   // Sound and browser notifications
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const theme = useTheme();
   const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(false);
   const previousSignalsRef = useRef<Map<string, string>>(new Map());
 
@@ -827,7 +831,7 @@ export default function TradePilotDashboard() {
       </button>
       <button
         onClick={() => handleExitPosition(pos, "all")}
-        className="px-2 py-0.5 rounded text-[10px] font-bold bg-bearish/15 text-bearish border border-bearish/40 hover:bg-bearish hover:text-white transition"
+        className="px-2 py-0.5 rounded text-[10px] font-bold bg-bearish/15 text-bearish border border-bearish/40 hover:bg-bearish hover:text-onAccent transition"
         title="Close the whole position at the current price"
       >
         EXIT
@@ -983,12 +987,21 @@ export default function TradePilotDashboard() {
             <Bell className="w-3.5 h-3.5" />
           </button>
 
+          {/* Light / dark theme switch (remembered in this browser) */}
+          <button
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+            className="p-1.5 rounded border bg-surfaceHover text-mutedText border-surfaceBorder hover:text-white"
+            title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+          >
+            {theme === "dark" ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+          </button>
+
           {levelsModal}
           {liveOn && (
             <button
               onClick={() => setActiveTab("brokers")}
               title={`Live trading is ON: buys and exits are sent to ${liveBroker} with real money`}
-              className="px-2.5 py-1 rounded text-xs font-black bg-bearish text-white animate-pulse"
+              className="px-2.5 py-1 rounded text-xs font-black bg-bearish text-onAccent animate-pulse"
             >
               ● LIVE · {liveBroker}
             </button>
@@ -1032,7 +1045,7 @@ export default function TradePilotDashboard() {
 
           <button
             onClick={handleCloseAll}
-            className="flex items-center space-x-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-bearish/10 text-bearish border border-bearish/40 hover:bg-bearish hover:text-white transition"
+            className="flex items-center space-x-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-bearish/10 text-bearish border border-bearish/40 hover:bg-bearish hover:text-onAccent transition"
           >
             <AlertTriangle className="w-3.5 h-3.5" />
             <span>CLOSE ALL</span>
@@ -1227,7 +1240,7 @@ export default function TradePilotDashboard() {
                           {pos.symbol}
                           {pos.live_status && (
                             <span
-                              className={`ml-1.5 px-1 rounded text-[9px] font-bold ${pos.live_status === "FILLED" || pos.live_status === "PARTIAL" ? "bg-bearish text-white" : "bg-surfaceHover text-mutedText"}`}
+                              className={`ml-1.5 px-1 rounded text-[9px] font-bold ${pos.live_status === "FILLED" || pos.live_status === "PARTIAL" ? "bg-bearish text-onAccent" : "bg-surfaceHover text-mutedText"}`}
                               title={`Live trading: ${pos.live_status}${pos.live_filled ? ` · ${pos.live_filled} held on Zerodha` : ""}`}
                             >
                               {pos.live_status === "FILLED" || pos.live_status === "PARTIAL" ? `LIVE ${pos.live_filled}` : `LIVE ${pos.live_status}`}
@@ -1740,7 +1753,7 @@ export default function TradePilotDashboard() {
                           {pos.symbol}
                           {pos.live_status && (
                             <span
-                              className={`ml-1.5 px-1 rounded text-[9px] font-bold ${pos.live_status === "FILLED" || pos.live_status === "PARTIAL" ? "bg-bearish text-white" : "bg-surfaceHover text-mutedText"}`}
+                              className={`ml-1.5 px-1 rounded text-[9px] font-bold ${pos.live_status === "FILLED" || pos.live_status === "PARTIAL" ? "bg-bearish text-onAccent" : "bg-surfaceHover text-mutedText"}`}
                               title={`Live trading: ${pos.live_status}${pos.live_filled ? ` · ${pos.live_filled} held on Zerodha` : ""}`}
                             >
                               {pos.live_status === "FILLED" || pos.live_status === "PARTIAL" ? `LIVE ${pos.live_filled}` : `LIVE ${pos.live_status}`}

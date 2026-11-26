@@ -115,7 +115,7 @@ function Side({ title, rows, call, loading, onBuy }: { title: string; rows: Acti
                       className={`px-2.5 py-1 rounded font-bold border ${
                         call
                           ? "bg-bullish/15 text-bullish border-bullish/40 hover:bg-bullish hover:text-black"
-                          : "bg-bearish/15 text-bearish border-bearish/40 hover:bg-bearish hover:text-white"
+                          : "bg-bearish/15 text-bearish border-bearish/40 hover:bg-bearish hover:text-onAccent"
                       }`}
                     >
                       Buy

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { chartTheme, currentTheme, useTheme } from "@/lib/theme";
 import { createChart, IChartApi, ISeriesApi, Time } from "lightweight-charts";
 import { fetchChartCandles, LiveIndex } from "@/lib/api";
 
@@ -22,6 +23,10 @@ type Bar = { time: number; open: number; high: number; low: number; close: numbe
 export default function IndexLiveChart({ symbol, label, timeframe, live }: { symbol: string; label: string; timeframe: string; live?: LiveIndex }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
+  const theme = useTheme();
+  useEffect(() => {
+    chartRef.current?.applyOptions(chartTheme(currentTheme()));   // light / dark switch
+  }, [theme]);
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const lastBarRef = useRef<Bar | null>(null);
   const [empty, setEmpty] = useState(false);
@@ -31,10 +36,8 @@ export default function IndexLiveChart({ symbol, label, timeframe, live }: { sym
     const chart = createChart(boxRef.current, {
       width: boxRef.current.clientWidth,
       height: 300,
-      layout: { background: { color: "#131722" }, textColor: "#d1d4dc" },
-      grid: { vertLines: { color: "#1e222d" }, horzLines: { color: "#1e222d" } },
-      timeScale: { timeVisible: true, secondsVisible: false, borderColor: "#2a2e39", rightOffset: 3 },
-      rightPriceScale: { borderColor: "#2a2e39" },
+      ...chartTheme(currentTheme()),
+      timeScale: { ...chartTheme(currentTheme()).timeScale, timeVisible: true, secondsVisible: false, rightOffset: 3 },
       crosshair: { mode: 1 },
     });
     const series = chart.addCandlestickSeries({

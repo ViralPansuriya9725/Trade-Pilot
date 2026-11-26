@@ -139,9 +139,9 @@ export default function LiveNews({
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     {fresh && <span className="px-1 rounded bg-warning text-black text-[9px] font-black">NEW</span>}
-                    {n.block_deal && n.kind !== "BLOCK" && <span className="px-1 rounded bg-bearish text-white text-[9px] font-black">BLOCK DEAL</span>}
+                    {n.block_deal && n.kind !== "BLOCK" && <span className="px-1 rounded bg-bearish text-onAccent text-[9px] font-black">BLOCK DEAL</span>}
                     {n.deal && (
-                      <span className={`px-1 rounded text-[9px] font-black ${n.deal.side === "BUY" ? "bg-bullish text-black" : "bg-bearish text-white"}`}>
+                      <span className={`px-1 rounded text-[9px] font-black ${n.deal.side === "BUY" ? "bg-bullish text-black" : "bg-bearish text-onAccent"}`}>
                         {n.deal.side} ₹{n.deal.value_cr.toLocaleString("en-IN")} Cr
                       </span>
                     )}

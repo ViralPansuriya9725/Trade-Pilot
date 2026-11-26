@@ -76,7 +76,7 @@ export default function LiveTradingPanel() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="font-bold text-sm text-white flex items-center gap-2">
-            {on && <span className="px-2 py-0.5 rounded bg-bearish text-white text-[11px] font-black animate-pulse">LIVE</span>}
+            {on && <span className="px-2 py-0.5 rounded bg-bearish text-onAccent text-[11px] font-black animate-pulse">LIVE</span>}
             Live Trading · {brokerName} <span className="text-mutedText font-normal">· real orders with real money</span>
           </h3>
           <p className="text-mutedText font-mono mt-0.5">
@@ -87,7 +87,7 @@ export default function LiveTradingPanel() {
         <button
           disabled={busy || !d || (!on && !brokerOk)}
           onClick={toggle}
-          className={`px-4 py-2 rounded font-black text-sm disabled:opacity-40 ${on ? "bg-surfaceHover text-white border border-surfaceBorder" : "bg-bearish text-white"}`}
+          className={`px-4 py-2 rounded font-black text-sm disabled:opacity-40 ${on ? "bg-surfaceHover text-white border border-surfaceBorder" : "bg-bearish text-onAccent"}`}
         >
           {on ? "SWITCH LIVE OFF" : "SWITCH LIVE ON"}
         </button>

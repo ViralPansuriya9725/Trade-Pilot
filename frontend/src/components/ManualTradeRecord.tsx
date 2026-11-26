@@ -114,7 +114,7 @@ export default function ManualTradeRecord({
                 <td className="py-2 px-2 font-bold text-white whitespace-nowrap">
                   {p.symbol}
                   {p.live_status && (
-                    <span className={`ml-1.5 px-1 rounded text-[9px] font-bold ${p.live_status === "FILLED" || p.live_status === "PARTIAL" ? "bg-bearish text-white" : "bg-surfaceHover text-mutedText"}`}>
+                    <span className={`ml-1.5 px-1 rounded text-[9px] font-bold ${p.live_status === "FILLED" || p.live_status === "PARTIAL" ? "bg-bearish text-onAccent" : "bg-surfaceHover text-mutedText"}`}>
                       {p.live_status === "FILLED" || p.live_status === "PARTIAL" ? `LIVE ${p.live_filled}` : `LIVE ${p.live_status}`}
                     </span>
                   )}
@@ -130,7 +130,7 @@ export default function ManualTradeRecord({
                   <button onClick={() => onChart(p)} className="px-1.5 py-0.5 rounded text-[10px] font-bold border border-surfaceBorder bg-surfaceHover text-lightText hover:text-white mr-1">
                     Chart
                   </button>
-                  <button onClick={() => onExit(p, "all")} className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-bearish/15 text-bearish border border-bearish/40 hover:bg-bearish hover:text-white mr-1">
+                  <button onClick={() => onExit(p, "all")} className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-bearish/15 text-bearish border border-bearish/40 hover:bg-bearish hover:text-onAccent mr-1">
                     Exit
                   </button>
                   {p.lots && p.lots > 1 ? (

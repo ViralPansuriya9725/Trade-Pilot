@@ -269,7 +269,7 @@ export default function ManualTradePanel({
               {board.exchange === "MCX" && <span className="text-mutedText">· price per {board.unit || "unit"} · trades 09:00–23:30</span>}
               <span className="ml-auto flex gap-1">
                 <button onClick={() => pickAtm("CE")} className="px-2 py-0.5 rounded bg-bullish/15 text-bullish border border-bullish/40 font-bold hover:bg-bullish hover:text-black">ATM CALL</button>
-                <button onClick={() => pickAtm("PE")} className="px-2 py-0.5 rounded bg-bearish/15 text-bearish border border-bearish/40 font-bold hover:bg-bearish hover:text-white">ATM PUT</button>
+                <button onClick={() => pickAtm("PE")} className="px-2 py-0.5 rounded bg-bearish/15 text-bearish border border-bearish/40 font-bold hover:bg-bearish hover:text-onAccent">ATM PUT</button>
               </span>
             </div>
             <div className="flex flex-wrap gap-1 mb-2 font-mono">
@@ -309,7 +309,7 @@ export default function ManualTradePanel({
                             onClick={() => setPick({ strike: s.strike, side, ltp: leg.ltp })}
                             className={`w-full rounded px-1.5 py-1 transition ${
                               sel
-                                ? side === "CE" ? "bg-bullish text-black font-bold" : "bg-bearish text-white font-bold"
+                                ? side === "CE" ? "bg-bullish text-black font-bold" : "bg-bearish text-onAccent font-bold"
                                 : "hover:bg-surfaceHover text-lightText disabled:opacity-30"
                             }`}
                           >
@@ -387,7 +387,7 @@ export default function ManualTradePanel({
                   <button
                     disabled={busy || !slPct || slPct >= 100}
                     onClick={buy}
-                    className={`w-full py-2 rounded font-bold text-sm disabled:opacity-40 ${pick.side === "CE" ? "bg-bullish text-black" : "bg-bearish text-white"}`}
+                    className={`w-full py-2 rounded font-bold text-sm disabled:opacity-40 ${pick.side === "CE" ? "bg-bullish text-black" : "bg-bearish text-onAccent"}`}
                   >
                     {busy ? "Buying…" : `PAPER BUY ${pick.side === "CE" ? "CALL" : "PUT"}`}
                   </button>

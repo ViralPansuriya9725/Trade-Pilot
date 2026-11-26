@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { chartTheme, currentTheme, useTheme } from "@/lib/theme";
 import { createChart, IChartApi, IPriceLine, ISeriesApi, LineStyle, Time } from "lightweight-charts";
 import { XCircle } from "lucide-react";
 import { fetchPositionChart, PositionChart, PositionChartLevel } from "@/lib/api";
@@ -38,6 +39,10 @@ export default function PositionChartModal({
   const [error, setError] = useState("");
   const boxRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
+  const theme = useTheme();
+  useEffect(() => {
+    chartRef.current?.applyOptions(chartTheme(currentTheme()));   // light / dark switch
+  }, [theme]);
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const linesRef = useRef<IPriceLine[]>([]);
   const fittedRef = useRef(false);
@@ -73,10 +78,8 @@ export default function PositionChartModal({
     const chart = createChart(boxRef.current, {
       width: boxRef.current.clientWidth,
       height: 460,
-      layout: { background: { color: "#131722" }, textColor: "#d1d4dc" },
-      grid: { vertLines: { color: "#1e222d" }, horzLines: { color: "#1e222d" } },
-      timeScale: { timeVisible: true, secondsVisible: false, borderColor: "#2a2e39" },
-      rightPriceScale: { borderColor: "#2a2e39" },
+      ...chartTheme(currentTheme()),
+      timeScale: { ...chartTheme(currentTheme()).timeScale, timeVisible: true, secondsVisible: false },
       crosshair: { mode: 1 },
     });
     const series = chart.addCandlestickSeries({

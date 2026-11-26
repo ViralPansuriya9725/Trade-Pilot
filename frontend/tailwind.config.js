@@ -1,4 +1,8 @@
 /** @type {import('tailwindcss').Config} */
+// Colours come from CSS variables (src/app/globals.css) so the light / dark switch only swaps
+// the variables. `white` is the strongest text colour (near-black in light mode); `onAccent`
+// is always white, for text on solid red / green buttons.
+const v = (name) => `rgb(var(--c-${name}) / <alpha-value>)`;
 module.exports = {
   content: [
     "./src/pages/**/*.{js,ts,jsx,tsx,mdx}",
@@ -9,17 +13,19 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        background: "#0d0f15",
-        surface: "#131722",
-        surfaceBorder: "#2a2e39",
-        surfaceHover: "#1e222d",
-        bullish: "#089981",
-        bullishLight: "rgba(8, 153, 129, 0.15)",
-        bearish: "#f23645",
-        bearishLight: "rgba(242, 54, 69, 0.15)",
-        warning: "#f59e0b",
-        mutedText: "#787b86",
-        lightText: "#d1d4dc",
+        white: v("strong"),
+        onAccent: "#ffffff",
+        background: v("background"),
+        surface: v("surface"),
+        surfaceBorder: v("border"),
+        surfaceHover: v("hover"),
+        bullish: v("bullish"),
+        bullishLight: "rgb(var(--c-bullish) / 0.15)",
+        bearish: v("bearish"),
+        bearishLight: "rgb(var(--c-bearish) / 0.15)",
+        warning: v("warning"),
+        mutedText: v("muted"),
+        lightText: v("text"),
       },
       fontFamily: {
         mono: ["var(--font-geist-mono)", "Menlo", "Consolas", "Courier New", "monospace"],

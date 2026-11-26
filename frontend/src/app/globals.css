@@ -3,36 +3,67 @@
 @tailwind utilities;
 
 :root {
-  --background: #0d0f15;
-  --foreground: #d1d4dc;
+  /* light theme (default): RGB triplets so Tailwind opacity modifiers keep working */
+  --c-background: 240 243 250;
+  --c-surface: 255 255 255;
+  --c-border: 224 227 235;
+  --c-hover: 240 243 250;
+  --c-strong: 19 23 34;
+  --c-text: 42 46 57;
+  --c-muted: 106 109 120;
+  --c-bullish: 8 153 129;
+  --c-bearish: 242 54 69;
+  --c-warning: 202 118 4;
+  --c-scroll: 200 204 214;
+  color-scheme: light;
+}
+
+:root.dark {
+  --c-background: 13 15 21;
+  --c-surface: 19 23 34;
+  --c-border: 42 46 57;
+  --c-hover: 30 34 45;
+  --c-strong: 255 255 255;
+  --c-text: 209 212 220;
+  --c-muted: 120 123 134;
+  --c-bullish: 8 153 129;
+  --c-bearish: 242 54 69;
+  --c-warning: 245 158 11;
+  --c-scroll: 42 46 57;
+  color-scheme: dark;
 }
 
 body {
-  background-color: var(--background);
-  color: var(--foreground);
+  background-color: rgb(var(--c-background));
+  color: rgb(var(--c-text));
   font-family: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif;
   overflow-x: hidden;
 }
 
-/* Custom scrollbar for TradingView dark graphite aesthetic */
+/* Scrollbar follows the theme */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0d0f15;
+  background: rgb(var(--c-background));
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #2a2e39;
+  background: rgb(var(--c-scroll));
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #363c4e;
+  background: rgb(var(--c-muted));
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* light mode: Tailwind amber-400 text is too pale on white */
+:root:not(.dark) .text-amber-400 {
+  color: rgb(180 83 9);
 }
