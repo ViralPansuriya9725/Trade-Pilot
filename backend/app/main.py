@@ -349,6 +349,11 @@ async def _enter_breakout_option(provider, symbol: str, event: str, spot: float)
     now_ist = datetime.now(IST)
     if not entry_window_open(now_ist):
         return
+    if not (settings.ENABLE_AUTO_PAPER_TRADING and paper_engine.risk_manager.is_trading_allowed):
+        why = "daily loss limit reached" if paper_engine.risk_manager._circuit_tripped else "auto trading paused"
+        logger.info("%s %s skipped: %s", event, symbol, why)
+        _record_skip(symbol, f"PDL: {why}" if event == "PDL_BREAKDOWN" else why)
+        return
     min_rvol = settings.PDL_MIN_RVOL if event == "PDL_BREAKDOWN" else settings.PDH_MIN_RVOL
     if min_rvol > 0 and now_ist.time() < FIRST_BAR_READY:
         _pending_open_breakouts[symbol] = (now_ist.date(), event)

@@ -3,7 +3,7 @@ Paper Trading Risk Management & Guardrails.
 Enforces daily loss circuit breakers, position caps, and duplicate signal suppression.
 """
 
-from typing import List, Dict, Set, Optional, Tuple
+from typing import Callable, List, Dict, Set, Optional, Tuple
 from datetime import datetime, date
 
 from app.core.config import settings
@@ -22,17 +22,25 @@ class RiskManager:
         self.max_daily_loss_pct = max_daily_loss_pct
 
         self._is_paused: bool = False
-        self._circuit_tripped: bool = False
-        self._daily_realized_loss: float = 0.0
-        self._last_reset_date: date = datetime.utcnow().date()
         self._active_symbols: Set[str] = set()
+        # Daily loss stop: fed by the engine with today's NET realised P&L of auto trades OPENED
+        # today (IST), and the equity at the start of the day. Worked out from the trade history
+        # on every check, so it survives restarts, nets wins against losses, and positions carried
+        # in from an earlier day never count toward today's limit.
+        self.today_pnl: Callable[[], float] = lambda: 0.0
+        self.day_start_equity: Callable[[], float] = lambda: 0.0
 
     def check_daily_reset(self) -> None:
-        today = datetime.utcnow().date()
-        if today != self._last_reset_date:
-            self._daily_realized_loss = 0.0
-            self._circuit_tripped = False
-            self._last_reset_date = today
+        """Kept for callers; the daily figures are recomputed on every check (IST day)."""
+
+    @property
+    def daily_loss_limit(self) -> float:
+        return self.day_start_equity() * (self.max_daily_loss_pct / 100.0)
+
+    @property
+    def _circuit_tripped(self) -> bool:
+        limit = self.daily_loss_limit
+        return limit > 0 and self.today_pnl() <= -limit
 
     def pause_trading(self) -> None:
         self._is_paused = True
@@ -76,9 +84,4 @@ class RiskManager:
         self._active_symbols.add(symbol)
 
     def register_position_closed(self, symbol: str, net_pnl: float, equity: float) -> None:
-        self._active_symbols.discard(symbol)
-        if net_pnl < 0:
-            self._daily_realized_loss += abs(net_pnl)
-            max_daily_loss_inr = equity * (self.max_daily_loss_pct / 100.0)
-            if self._daily_realized_loss >= max_daily_loss_inr:
-                self._circuit_tripped = True
+        self._active_symbols.discard(symbol)      # the loss stop reads the trade history itself

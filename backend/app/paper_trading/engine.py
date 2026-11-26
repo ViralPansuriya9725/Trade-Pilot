@@ -55,6 +55,8 @@ class PaperTradingEngine:
             max_positions=settings.MAX_CONCURRENT_POSITIONS,
             max_daily_loss_pct=settings.MAX_DAILY_LOSS_PCT,
         )
+        self.risk_manager.today_pnl = self.today_auto_pnl
+        self.risk_manager.day_start_equity = lambda: self.get_current_equity() - self.today_auto_pnl()
 
         self.positions: Dict[str, Dict] = {}  # keyed by position_id
         self.on_close = None  # optional callback(pos, exit_reason) after a position fully closes
@@ -725,6 +727,20 @@ class PaperTradingEngine:
             self._close_position(pid, pos["current_price"], exit_reason="MANUAL_CLOSE_ALL")
             closed_count += 1
         return closed_count
+
+    def today_auto_pnl(self, today_iso: Optional[str] = None) -> float:
+        """Net realised P&L of auto trades (not MANUAL) opened AND closed on today's IST day.
+        Positions carried in from an earlier day are left out: they belong to that day."""
+        import pytz
+        today_iso = today_iso or datetime.now(pytz.timezone("Asia/Kolkata")).date().isoformat()
+        total = 0.0
+        for t in self.closed_trades:
+            if t.get("strategy") == "MANUAL" or not t.get("closed_at"):
+                continue
+            if opened_before(t, today_iso) or opened_before({"opened_at": t["closed_at"]}, today_iso):
+                continue
+            total += float(t.get("net_pnl") or 0.0)
+        return total
 
     def get_current_equity(self) -> float:
         unrealized = sum(p["unrealized_pnl"] for p in self.positions.values() if p["status"] == "OPEN")
