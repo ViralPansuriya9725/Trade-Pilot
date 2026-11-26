@@ -118,7 +118,7 @@ class Settings(BaseSettings):
     ONEDRIVE_BACKUP_DIR: str = ""           # empty: the OneDrive app's folder on this Mac
     BACKUP_TIME: str = "15:45"              # IST, weekdays
     BACKUP_KEEP_DAYS: int = 60              # daily copies older than this are removed
-    BLOCK_DEAL_DESKTOP_ALERTS: bool = True  # Mac notification banner for every new block deal
+    BLOCK_DEAL_DESKTOP_ALERTS: bool = False  # Mac notification banner for every new block deal (off: listed only)
 
     # High-volume list on the dashboard (display only, no trades)
     HIGH_VOLUME_MIN_RVOL: float = 1.5       # list stocks trading at least this x their normal volume for the time of day

@@ -28,9 +28,11 @@ export function isMine(n: NewsItem) {
   return n.held.length > 0 || n.high_volume.length > 0;
 }
 
-/** Items worth a pop-up: block deals, price-moving NSE filings, or any news on a stock you hold / on the high-volume list. */
+/** Items worth a pop-up: price-moving NSE filings, or any news on a stock you hold / on the high-volume list.
+ *  Block deals never pop up (no toast, sound or notification); they still show in the list. */
 export function isAlertWorthy(n: NewsItem) {
-  return !!n.block_deal || (n.kind === "EXCHANGE" && n.important && n.symbols.length > 0) || isMine(n);
+  if (n.block_deal) return false;
+  return (n.kind === "EXCHANGE" && n.important && n.symbols.length > 0) || isMine(n);
 }
 
 export default function LiveNews({
@@ -176,7 +178,7 @@ export default function LiveNews({
         })}
       </div>
       <p className="text-[10px] text-mutedText mt-3">
-        News is for information only; it does not place trades. Red edge = block deal (also sent as a Mac notification) · yellow edge = price-moving filing (orders, results, acquisitions, dividends…).
+        News is for information only; it does not place trades. Red edge = block deal (listed only, no pop-up or notification) · yellow edge = price-moving filing (orders, results, acquisitions, dividends…).
         NSE&apos;s block-deal file gives the date only, so today&apos;s deals show the time TradePilot first saw them.
         Green stock tag = you hold it · yellow = on the high-volume list.
       </p>
