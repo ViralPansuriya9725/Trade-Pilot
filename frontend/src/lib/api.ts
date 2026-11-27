@@ -565,10 +565,22 @@ export interface LiveOrder {
   limit_price?: number;
   value?: number;
   tradingsymbol?: string;
+  broker?: string;
+  brokers?: string[];
+}
+
+export type LiveBroker = "zerodha" | "zerodha2" | "upstox" | "upstox2";
+
+export interface LiveAccount {
+  id: LiveBroker;
+  name: string;
+  connected: boolean;
+  user: string | null;
 }
 
 export interface LiveState {
-  settings: { enabled: boolean; broker: "zerodha" | "upstox" | "upstox2"; max_order_value: number; manual: boolean; auto: boolean; mcx: boolean };
+  settings: { enabled: boolean; broker: LiveBroker; brokers: LiveBroker[]; max_order_value: number; manual: boolean; auto: boolean; mcx: boolean };
+  accounts?: LiveAccount[];
   zerodha_connected: boolean;
   zerodha_user: string | null;
   upstox_connected: boolean;
@@ -594,7 +606,8 @@ export async function setLive(body: {
   manual?: boolean;
   auto?: boolean;
   mcx?: boolean;
-  broker?: "zerodha" | "upstox" | "upstox2";
+  broker?: LiveBroker;
+  brokers?: LiveBroker[];
 }): Promise<LiveState> {
   const res = await fetch(`${API_BASE}/brokers/live`, {
     method: "POST",

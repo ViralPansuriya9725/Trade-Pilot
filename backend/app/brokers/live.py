@@ -1,5 +1,9 @@
 """
-LIVE TRADING: mirror TradePilot's paper trades as real orders on Zerodha or Upstox (your choice).
+LIVE TRADING: mirror TradePilot's paper trades as real orders on Zerodha and/or Upstox.
+
+You pick one or more broker accounts (e.g. both your Upstox accounts, or Zerodha + Zerodha 2):
+every trade is bought on each of them with the same quantity, and each account's exit sells
+what that account actually holds.
 
 The paper engine stays in charge: it decides every entry and exit (strategies, your manual
 buys, stop loss, target, trailing stop, expiry close, Exit buttons). When Live Trading is ON:
@@ -33,7 +37,7 @@ from app.brokers.hub import broker_hub
 from app.brokers.upstox_orders import upstox_orders
 from app.brokers.zerodha import KiteOrders
 
-BROKERS = ("zerodha", "upstox", "upstox2")
+BROKERS = ("zerodha", "zerodha2", "upstox", "upstox2")
 
 IST = pytz.timezone("Asia/Kolkata")
 logger = logging.getLogger("tradepilot")
@@ -65,10 +69,22 @@ class LiveTrader:
         self._sleep = asyncio.sleep           # tests replace this
 
     # ---- settings (saved with the broker settings, private file)
+    def accounts(self) -> List[str]:
+        """The broker accounts every live trade goes to (one or more, e.g. both Upstox accounts)."""
+        picked = self.store.setting("live_brokers")
+        if isinstance(picked, list):
+            picked = [b for b in picked if b in BROKERS]
+        else:
+            old = self.store.setting("live_broker")          # before several accounts could be live
+            picked = [old] if old in BROKERS else []
+        return list(dict.fromkeys(picked)) or ["zerodha"]
+
     def settings(self) -> dict:
+        accounts = self.accounts()
         return {
             "enabled": bool(self.store.setting("live_enabled", False)),
-            "broker": self.store.setting("live_broker", "zerodha") if self.store.setting("live_broker") in BROKERS else "zerodha",
+            "brokers": accounts,
+            "broker": accounts[0],
             "max_order_value": float(self.store.setting("live_max_order_value", DEFAULT_MAX_ORDER_VALUE)),
             "manual": bool(self.store.setting("live_manual", True)),
             "auto": bool(self.store.setting("live_auto", True)),
@@ -76,13 +92,19 @@ class LiveTrader:
             "mcx": bool(self.store.setting("live_mcx", False)),
         }
 
-    def update(self, enabled=None, max_order_value=None, manual=None, auto=None, broker=None, mcx=None) -> dict:
-        if broker is not None:
-            if broker not in BROKERS:
-                raise ValueError(f"live broker must be one of {', '.join(BROKERS)}")
-            if self.settings()["enabled"] and broker != self.settings()["broker"]:
-                raise ValueError("Switch Live Trading off before changing the broker")
-            self.store.set_setting("live_broker", broker)
+    def update(self, enabled=None, max_order_value=None, manual=None, auto=None, broker=None, mcx=None,
+               brokers=None) -> dict:
+        if broker is not None and brokers is None:
+            brokers = [broker]
+        if brokers is not None:
+            brokers = list(dict.fromkeys(brokers))
+            bad = [b for b in brokers if b not in BROKERS]
+            if bad or not brokers:
+                raise ValueError(f"live accounts must be one or more of {', '.join(BROKERS)}")
+            if self.settings()["enabled"] and brokers != self.accounts():
+                raise ValueError("Switch Live Trading off before changing the accounts")
+            self.store.set_setting("live_brokers", brokers)
+            self.store.set_setting("live_broker", brokers[0])
         if max_order_value is not None:
             if max_order_value <= 0:
                 raise ValueError("max ₹ per order must be more than 0")
@@ -94,11 +116,12 @@ class LiveTrader:
         if mcx is not None:
             self.store.set_setting("live_mcx", bool(mcx))
         if enabled is not None:
-            if enabled and not self.executor().connected:
-                name = broker_hub.display_name(self.settings()["broker"])
-                raise ValueError(f"Log in to {name} on the Brokers tab before switching Live Trading on")
+            if enabled:
+                missing = [broker_hub.display_name(b) for b in self.accounts() if not self.executor(b).connected]
+                if missing:
+                    raise ValueError(f"Log in to {' and '.join(missing)} on the Brokers tab before switching Live Trading on")
             self.store.set_setting("live_enabled", bool(enabled))
-            self._log({"event": "LIVE_ON" if enabled else "LIVE_OFF"})
+            self._log({"event": "LIVE_ON" if enabled else "LIVE_OFF", "brokers": self.accounts()})
         return self.settings()
 
     @property
@@ -106,11 +129,11 @@ class LiveTrader:
         return broker_hub.get("zerodha")
 
     def executor(self, broker: Optional[str] = None):
-        """The order sender for the chosen broker (or the one a position was bought with)."""
-        broker = broker or self.settings()["broker"]
+        """The order sender for a broker account (default: the first picked one)."""
+        broker = broker or self.accounts()[0]
         if broker in ("upstox", "upstox2"):
             return upstox_orders(broker)
-        c = self.connector
+        c = broker_hub.get(broker) or self.connector
         if not hasattr(c, "_orders"):
             c._orders = KiteOrders(c)
         return c._orders
@@ -143,20 +166,54 @@ class LiveTrader:
         s = self.settings()
         return s["enabled"] and s[self.panel(pos)]
 
+    # ---- one live leg per broker account, summed up on pos["live"]
+    @staticmethod
+    def legs(live: dict) -> Dict[str, dict]:
+        """pos['live']['accounts'] (a position saved before several accounts existed is one leg)."""
+        if "accounts" not in live:
+            if not live:
+                return {}
+            live["accounts"] = {live.get("broker") or "zerodha": {k: v for k, v in live.items()}}
+        return live["accounts"]
+
+    @staticmethod
+    def _summarise(live: dict) -> None:
+        legs = list((live.get("accounts") or {}).values())
+        if not legs:
+            return
+        live["filled"] = sum(int(l.get("filled", 0)) for l in legs)
+        live["sold"] = sum(int(l.get("sold", 0)) for l in legs)
+        st = {l.get("status") for l in legs}
+        if len(st) == 1:
+            live["status"] = st.pop()
+        elif "SENDING" in st:
+            live["status"] = "SENDING"
+        elif st & {"FILLED", "PARTIAL"}:
+            live["status"] = "PARTIAL"                     # filled on some accounts only
+        else:
+            live["status"] = sorted(st)[0]
+
     def on_open(self, pos: dict) -> None:
         if not self.wanted(pos):
             return
-        pos["live"] = {"status": "SENDING", "filled": 0, "orders": []}
-        self._spawn(self.buy(pos["id"]))
+        accounts = self.accounts()
+        pos["live"] = {"status": "SENDING", "filled": 0, "sold": 0,
+                       "accounts": {b: {"status": "SENDING", "filled": 0, "sold": 0, "orders": [], "broker": b}
+                                    for b in accounts}}
+        for b in accounts:
+            self._spawn(self.buy(pos["id"], b))
 
     def on_exit(self, pos: dict, qty: int, reason: str) -> None:
         live = pos.get("live") or {}
-        held = int(live.get("filled", 0)) - int(live.get("sold", 0))
-        if held <= 0:
-            return
-        sell_qty = held if pos["quantity"] - qty <= 0 else min(qty, held)   # full exit: sell everything held
-        live["sold"] = int(live.get("sold", 0)) + sell_qty
-        self._spawn(self.sell(pos["id"], sell_qty, reason, dict(pos)))
+        full = pos["quantity"] - qty <= 0
+        for broker, leg in self.legs(live).items():
+            held = int(leg.get("filled", 0)) - int(leg.get("sold", 0))
+            if held <= 0:
+                continue
+            sell_qty = held if full else min(qty, held)        # full exit: sell everything held
+            leg["sold"] = int(leg.get("sold", 0)) + sell_qty
+            self._spawn(self.sell(pos["id"], sell_qty, reason, dict(pos), broker))
+        self._summarise(live)
 
     @staticmethod
     def _spawn(coro) -> None:
@@ -178,27 +235,28 @@ class LiveTrader:
             return filled
         return (filled // per_lot) * int(pos.get("lot_size") or 1)
 
-    # ---- buy
-    async def buy(self, pos_id: str) -> None:
+    # ---- buy (one account)
+    async def buy(self, pos_id: str, broker: Optional[str] = None) -> None:
         await self._sleep(0.5)                       # let the entry finish setting expiry / underlying
         pos = self._pos(pos_id)
         if not pos:
             return
-        live = pos.setdefault("live", {"status": "SENDING", "filled": 0, "orders": []})
+        broker = broker or self.accounts()[0]
+        live = pos.setdefault("live", {"status": "SENDING", "filled": 0, "sold": 0, "accounts": {}})
+        leg = self.legs(live).setdefault(broker, {"status": "SENDING", "filled": 0, "sold": 0, "orders": [], "broker": broker})
         units = int(pos["quantity"])
         value = float(pos["entry_price"]) * units
         limit = self.settings()["max_order_value"]
         rec = {"event": "BUY", "position_id": pos_id, "symbol": pos["symbol"], "strategy": pos.get("strategy"),
-               "qty": units, "ref_price": round(float(pos["entry_price"]), 2), "value": round(value, 2)}
+               "qty": units, "ref_price": round(float(pos["entry_price"]), 2), "value": round(value, 2), "broker": broker}
         if value > limit:
-            live["status"] = "BLOCKED"
+            leg["status"] = "BLOCKED"
             self._done(pos, rec, "BLOCKED", f"₹{value:,.0f} is over the ₹{limit:,.0f} max per order: paper only")
             return
-        ex = self.executor()
-        rec["broker"] = ex.name
+        ex = self.executor(broker)
         if not ex.connected:
-            live["status"] = "FAILED"
-            self._done(pos, rec, "FAILED", f"{ex.name.title()} is not logged in: paper only")
+            leg["status"] = "FAILED"
+            self._done(pos, rec, "FAILED", f"{broker_hub.display_name(broker)} is not logged in: paper only")
             return
         try:
             inst = await ex.find(pos)
@@ -206,58 +264,63 @@ class LiveTrader:
             price = round_tick(float(pos["current_price"] or pos["entry_price"]) * (1 + BUY_BUFFER), inst["tick"], up=True)
             intraday = not settings.CARRY_FORWARD          # intraday product (MIS / I) when nothing is carried
             oid = await ex.place(inst["symbol"], inst["exchange"], "BUY", qty, price, intraday=intraday)
-            live["orders"].append(oid)
-            live.update(broker=ex.name, intraday=intraday, tradingsymbol=inst["symbol"], exchange=inst["exchange"], tick=inst["tick"],
-                        per_lot=inst["per_lot"])
+            leg["orders"].append(oid)
+            leg.update(broker=broker, intraday=intraday, tradingsymbol=inst["symbol"], exchange=inst["exchange"],
+                       tick=inst["tick"], per_lot=inst["per_lot"])
             st = await self._wait(ex, oid)
             filled_units = self._units(pos, st["filled"], inst["per_lot"])
-            live.update(filled=filled_units, avg_price=st["avg_price"])
-            live["status"] = "FILLED" if filled_units >= units else ("PARTIAL" if filled_units else "NOT_FILLED")
+            leg.update(filled=filled_units, avg_price=st["avg_price"])
+            leg["status"] = "FILLED" if filled_units >= units else ("PARTIAL" if filled_units else "NOT_FILLED")
             rec.update(order_id=oid, tradingsymbol=inst["symbol"], limit_price=price, filled=filled_units,
                        avg_price=st["avg_price"])
-            self._done(pos, rec, live["status"], st["message"] or st["status"])
+            self._done(pos, rec, leg["status"], st["message"] or st["status"])
         except BrokerError as exc:
-            live["status"] = "FAILED"
+            leg["status"] = "FAILED"
             self._done(pos, rec, "FAILED", str(exc))
         except Exception as exc:
-            live["status"] = "FAILED"
-            logger.exception("Live BUY failed for %s", pos.get("symbol"))
+            leg["status"] = "FAILED"
+            logger.exception("Live BUY failed for %s on %s", pos.get("symbol"), broker)
             self._done(pos, rec, "FAILED", type(exc).__name__)
 
-    # ---- sell
-    async def sell(self, pos_id: str, units: int, reason: str, snapshot: dict) -> None:
+    # ---- sell (one account: always the one the leg was bought on)
+    async def sell(self, pos_id: str, units: int, reason: str, snapshot: dict, broker: Optional[str] = None) -> None:
         pos = self._pos(pos_id) or snapshot
         live = pos.get("live") or snapshot.get("live") or {}
+        legs = self.legs(live)
+        broker = broker or next(iter(legs), "zerodha")
+        leg = legs.get(broker) or {}
+        name = broker_hub.display_name(broker)
         rec = {"event": "SELL", "position_id": pos_id, "symbol": pos["symbol"], "strategy": pos.get("strategy"),
-               "qty": units, "reason": reason, "ref_price": round(float(pos.get("current_price") or 0), 2)}
-        if not live.get("tradingsymbol"):
-            self._done(pos, rec, "FAILED", "no live buy recorded for this position")
+               "qty": units, "reason": reason, "ref_price": round(float(pos.get("current_price") or 0), 2),
+               "broker": broker}
+        if not leg.get("tradingsymbol"):
+            self._done(pos, rec, "FAILED", f"no live buy recorded on {name} for this position")
             return
         left = units
-        ex = self.executor(live.get("broker") or "zerodha")      # sell where it was bought
-        rec["broker"] = ex.name
+        ex = self.executor(broker)
+        st: dict = {}
         try:
             for attempt in range(SELL_RETRIES + 1):
                 p = self._pos(pos_id) or pos
                 ref = float(p.get("current_price") or pos.get("current_price") or 0)
-                price = round_tick(ref * (1 - SELL_BUFFER), live.get("tick", 0.05), up=False)
-                qty = self._order_qty(pos, left, live.get("per_lot"))
+                price = round_tick(ref * (1 - SELL_BUFFER), leg.get("tick", 0.05), up=False)
+                qty = self._order_qty(pos, left, leg.get("per_lot"))
                 # sell with the same product it was bought with, or it would open a new position
-                oid = await ex.place(live["tradingsymbol"], live["exchange"], "SELL", qty, price,
-                                     intraday=bool(live.get("intraday")))
-                live.setdefault("orders", []).append(oid)
+                oid = await ex.place(leg["tradingsymbol"], leg["exchange"], "SELL", qty, price,
+                                     intraday=bool(leg.get("intraday")))
+                leg.setdefault("orders", []).append(oid)
                 st = await self._wait(ex, oid)
-                got = self._units(pos, st["filled"], live.get("per_lot"))
+                got = self._units(pos, st["filled"], leg.get("per_lot"))
                 left -= got
                 rec.update(order_id=oid, limit_price=price, avg_price=st["avg_price"], filled=units - left)
                 if left <= 0 or st["status"] == "REJECTED":
                     break
             status = "FILLED" if left <= 0 else ("REJECTED" if rec.get("filled", 0) == 0 else "PARTIAL")
-            note = "" if left <= 0 else f"{left} still held on Zerodha: check and exit there"
+            note = "" if left <= 0 else f"{left} still held on {name}: check and exit there"
             self._done(pos, rec, status, note or st.get("message", ""))
         except Exception as exc:
-            logger.exception("Live SELL failed for %s", pos.get("symbol"))
-            self._done(pos, rec, "FAILED", f"{exc} · {left} may still be held on Zerodha: check and exit there")
+            logger.exception("Live SELL failed for %s on %s", pos.get("symbol"), broker)
+            self._done(pos, rec, "FAILED", f"{exc} · {left} may still be held on {name}: check and exit there")
 
     async def _wait(self, ex, order_id: str) -> dict:
         st = {"status": "UNKNOWN", "filled": 0, "avg_price": 0.0, "message": ""}
@@ -279,10 +342,13 @@ class LiveTrader:
     # ---- log + notifications
     def _done(self, pos: dict, rec: dict, status: str, note: str) -> None:
         rec.update(status=status, note=note)
+        if pos.get("live"):
+            self._summarise(pos["live"])
         self._log(rec)
         for e in self.engines or ([self.engine] if self.engine else []):
             e.save_open_positions()
-        msg = f"{rec['event']} {rec['symbol']} {rec.get('qty')} · {status}" + (f" · {note}" if note else "")
+        msg = (f"{rec['event']} {rec['symbol']} {rec.get('qty')}"
+               + (f" on {broker_hub.display_name(rec['broker'])}" if rec.get("broker") else "") + f" · {status}") + (f" · {note}" if note else "")
         (logger.warning if status in ("FAILED", "REJECTED", "BLOCKED", "PARTIAL", "NOT_FILLED") else logger.info)("LIVE %s", msg)
         if self.notify:
             try:

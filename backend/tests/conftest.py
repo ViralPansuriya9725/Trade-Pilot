@@ -19,6 +19,9 @@ def _no_real_account_files(monkeypatch):
     from app.brokers.hub import broker_hub
     monkeypatch.setattr(broker_hub.store, "apps_path", None)
     monkeypatch.setattr(broker_hub.store, "sessions_path", None)
+    # tests never see your real broker logins or live-trading settings
+    monkeypatch.setattr(broker_hub.store, "_sessions", {})
+    monkeypatch.setattr(broker_hub.store, "_apps", {})
     from app.brokers.live import live_trader
     monkeypatch.setattr(live_trader, "log_path", None)
     monkeypatch.setattr(live_trader, "notify", None)

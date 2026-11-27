@@ -320,7 +320,7 @@ export default function TradePilotDashboard() {
     }
   }
 
-  // LIVE TRADING (real orders on Zerodha): shown as a red badge in the header while ON
+  // LIVE TRADING (real orders on the picked broker accounts): shown as a red badge in the header while ON
   const [liveOn, setLiveOn] = useState(false);
   const [liveBroker, setLiveBroker] = useState("ZERODHA");
   useEffect(() => {
@@ -328,7 +328,7 @@ export default function TradePilotDashboard() {
       fetchLive()
         .then((x) => {
           setLiveOn(x.settings.enabled);
-          setLiveBroker((x.names?.[x.settings.broker] ?? x.settings.broker).toUpperCase());
+          setLiveBroker((x.settings.brokers ?? [x.settings.broker]).map((b) => x.names?.[b] ?? b).join(" + ").toUpperCase());
         })
         .catch(() => {});
     load();
@@ -1254,7 +1254,7 @@ export default function TradePilotDashboard() {
                           {pos.live_status && (
                             <span
                               className={`ml-1.5 px-1 rounded text-[9px] font-bold ${pos.live_status === "FILLED" || pos.live_status === "PARTIAL" ? "bg-bearish text-onAccent" : "bg-surfaceHover text-mutedText"}`}
-                              title={`Live trading: ${pos.live_status}${pos.live_filled ? ` · ${pos.live_filled} held on Zerodha` : ""}`}
+                              title={`Live trading: ${pos.live_detail || `${pos.live_status}${pos.live_filled ? ` · ${pos.live_filled} held` : ""}`}`}
                             >
                               {pos.live_status === "FILLED" || pos.live_status === "PARTIAL" ? `LIVE ${pos.live_filled}` : `LIVE ${pos.live_status}`}
                             </span>
@@ -1776,7 +1776,7 @@ export default function TradePilotDashboard() {
                           {pos.live_status && (
                             <span
                               className={`ml-1.5 px-1 rounded text-[9px] font-bold ${pos.live_status === "FILLED" || pos.live_status === "PARTIAL" ? "bg-bearish text-onAccent" : "bg-surfaceHover text-mutedText"}`}
-                              title={`Live trading: ${pos.live_status}${pos.live_filled ? ` · ${pos.live_filled} held on Zerodha` : ""}`}
+                              title={`Live trading: ${pos.live_detail || `${pos.live_status}${pos.live_filled ? ` · ${pos.live_filled} held` : ""}`}`}
                             >
                               {pos.live_status === "FILLED" || pos.live_status === "PARTIAL" ? `LIVE ${pos.live_filled}` : `LIVE ${pos.live_status}`}
                             </span>

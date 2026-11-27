@@ -200,6 +200,7 @@ export interface PaperPosition {
   entry_no?: number;
   live_status?: string | null;
   live_filled?: number;
+  live_detail?: string | null;
 }
 
 export interface PaperTradeAudit {

@@ -3,7 +3,7 @@ Broker connections: Upstox (main data) plus Zerodha, Fyers, Dhan and Angel One f
 Paper trading only: nothing here places orders.
 """
 
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Request
@@ -168,16 +168,25 @@ class LiveSettings(BaseModel):
     manual: Optional[bool] = None
     auto: Optional[bool] = None
     mcx: Optional[bool] = None              # MCX Chandelier panel
-    broker: Optional[str] = None            # zerodha, upstox or upstox2
+    broker: Optional[str] = None            # one account: zerodha, zerodha2, upstox or upstox2
+    brokers: Optional[List[str]] = None     # several accounts at once (every trade goes to each)
 
 
 @router.get("/live")
 async def get_live():
-    from app.brokers.live import live_trader
+    from app.brokers.live import BROKERS, live_trader
     from app.providers.upstox import session_store
     z = broker_hub.get("zerodha")
     up = session_store.load_valid()
-    return {"settings": live_trader.settings(), "zerodha_connected": z.connected,
+    accounts = []
+    for b in BROKERS:
+        if b == "upstox":
+            ok, user = bool(settings.get_upstox_token()), (up or {}).get("user_name")
+        else:
+            c = broker_hub.get(b)
+            ok, user = c.connected, (c.session() or {}).get("user_name")
+        accounts.append({"id": b, "name": broker_hub.display_name(b), "connected": ok, "user": user})
+    return {"settings": live_trader.settings(), "accounts": accounts, "zerodha_connected": z.connected,
             "zerodha_user": (z.session() or {}).get("user_name"),
             "upstox_connected": bool(settings.get_upstox_token()), "upstox_user": (up or {}).get("user_name"),
             "upstox2_connected": broker_hub.get("upstox2").connected,
@@ -193,7 +202,8 @@ async def set_live(body: LiveSettings):
     """Switch real-money trading on/off and set its limits."""
     from app.brokers.live import live_trader
     try:
-        live_trader.update(body.enabled, body.max_order_value, body.manual, body.auto, body.broker, body.mcx)
+        live_trader.update(body.enabled, body.max_order_value, body.manual, body.auto, body.broker, body.mcx,
+                           body.brokers)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return await get_live()

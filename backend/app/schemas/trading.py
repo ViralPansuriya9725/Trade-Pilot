@@ -86,7 +86,8 @@ class PaperPositionSchema(BaseModel):
     peak_price: Optional[float] = None
     entry_no: int = 1                     # 2, 3... = re-entry after a stop loss today
     live_status: Optional[str] = None      # LIVE TRADING: FILLED / PARTIAL / BLOCKED / FAILED ... (None = paper only)
-    live_filled: int = 0                   # quantity actually bought on Zerodha
+    live_filled: int = 0                   # quantity actually held, all live accounts together
+    live_detail: Optional[str] = None      # per account, e.g. "Upstox: FILLED 1100 held · Upstox 2: FILLED 1100 held"
 
 
 class PaperTradeAuditSchema(BaseModel):

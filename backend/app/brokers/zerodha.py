@@ -86,10 +86,10 @@ INSTRUMENT_TTL = 12 * 3600
 
 class KiteOrders:
     """Order side of Kite Connect, used only when Live Trading is switched on."""
-    name = "zerodha"
 
     def __init__(self, connector: "ZerodhaConnector"):
         self.c = connector
+        self.name = connector.id                  # "zerodha" or "zerodha2"
         self._inst: Dict[str, dict] = {}          # exchange -> {"at": t, "map": {(name, expiry, strike, type): row}}
 
     @property
@@ -160,3 +160,11 @@ class KiteOrders:
         async with httpx.AsyncClient(timeout=10) as cl:
             resp = await cl.delete(f"{API}/orders/regular/{order_id}", headers=self.c._headers())
         self.c.check(resp)
+
+
+class Zerodha2Connector(ZerodhaConnector):
+    """A second Zerodha account (another client ID) with its own Kite Connect app and login.
+    Each Kite Connect app logs in one account, so the 2nd account needs its own app with this
+    Redirect URL: http://127.0.0.1:8000/api/v1/brokers/zerodha2/callback"""
+    id = "zerodha2"
+    name = "Zerodha (2nd account)"

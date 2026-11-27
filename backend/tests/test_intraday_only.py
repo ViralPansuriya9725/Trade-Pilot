@@ -48,7 +48,7 @@ def test_live_orders_use_intraday_product_and_sell_matches_buy(setup, monkeypatc
     async def go():
         pid = buy(eng)
         await settle()
-        assert eng.positions[pid]["live"]["intraday"] is True
+        assert eng.positions[pid]["live"]["accounts"]["zerodha"]["intraday"] is True
         monkeypatch.setattr(settings, "CARRY_FORWARD", True)   # changing the setting later...
         eng.manual_exit(pid)
         await settle()

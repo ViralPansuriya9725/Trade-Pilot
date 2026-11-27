@@ -42,7 +42,7 @@ class FakeOrders:
 @pytest.fixture
 def setup(monkeypatch):
     broker_hub.store.save_session("zerodha", "AT", datetime.now(IST) + timedelta(hours=2))
-    for k in ("live_enabled", "live_max_order_value", "live_manual", "live_auto", "live_broker"):
+    for k in ("live_enabled", "live_max_order_value", "live_manual", "live_auto", "live_broker", "live_brokers"):
         broker_hub.store._apps.get("_settings", {}).pop(k, None)
     eng = PaperTradingEngine(initial_capital=1_000_000, history_path=None)
     eng.open_path = None
@@ -177,12 +177,12 @@ def test_upstox_mcx_quantity_uses_its_lot_unit(setup):
     eng, lt, _ = setup
     up = FakeOrders(name="upstox", mcx_per_lot=100)      # Upstox CRUDEOIL lot_size 100
     lt.executor = lambda broker=None: up
-    lt.update(enabled=True, max_order_value=100000)
+    lt.update(broker="upstox", enabled=True, max_order_value=100000)
 
     async def go():
         pid = buy(eng, sym="CRUDEOIL 16DEC 7650 CE", price=300.0, lots=2, lot=100, exchange="MCX")
         await settle()
-        assert eng.positions[pid]["live"]["filled"] == 200 and eng.positions[pid]["live"]["broker"] == "upstox"
+        assert eng.positions[pid]["live"]["filled"] == 200 and list(eng.positions[pid]["live"]["accounts"]) == ["upstox"]
         eng.manual_exit(pid)
         await settle()
     run(go())
@@ -195,7 +195,7 @@ def test_broker_choice_and_lock_while_live(setup):
     lt.update(broker="upstox")
     assert lt.settings()["broker"] == "upstox"
     lt.update(enabled=True)
-    with pytest.raises(ValueError, match="Switch Live Trading off"):
+    with pytest.raises(ValueError, match="Switch Live Trading off before changing the accounts"):
         lt.update(broker="zerodha")
     with pytest.raises(ValueError):
         lt.update(enabled=False, broker="angel")
@@ -211,3 +211,98 @@ def test_upstox2_is_a_live_broker_with_its_own_login(setup):
     broker_hub.store.save_session("upstox2", "T2", datetime.now(IST) + timedelta(hours=1))
     assert upstox_orders("upstox2").connected is True
     broker_hub.store.clear_session("upstox2")
+
+
+@pytest.fixture
+def two(setup):
+    """Two accounts of the same broker (main Upstox + Upstox 2), each a fake that records orders."""
+    eng, lt, _ = setup
+    fakes = {"upstox": FakeOrders(name="upstox"), "upstox2": FakeOrders(name="upstox2")}
+    lt.executor = lambda broker=None: fakes[broker or lt.accounts()[0]]
+    lt.update(brokers=["upstox", "upstox2"], max_order_value=50000)
+    return eng, lt, fakes
+
+
+def test_two_accounts_of_one_broker_both_buy_and_sell(two):
+    eng, lt, fakes = two
+    lt.update(enabled=True)
+    assert lt.settings()["brokers"] == ["upstox", "upstox2"]
+
+    async def go():
+        pid = buy(eng)
+        await settle()
+        live = eng.positions[pid]["live"]
+        assert live["status"] == "FILLED" and live["filled"] == 2200          # 1100 on each account
+        assert {b: l["filled"] for b, l in live["accounts"].items()} == {"upstox": 1100, "upstox2": 1100}
+        eng.update_price_tick(eng.positions[pid]["symbol"], 25.0, 25.0, 25.0)
+        eng.manual_exit(pid)
+        await settle()
+    run(go())
+    for f in fakes.values():
+        assert [(p[2], p[3]) for p in f.placed] == [("BUY", 1100), ("SELL", 1100)]
+    sells = [r for r in lt.recent() if r["event"] == "SELL"]
+    assert sorted(r["broker"] for r in sells) == ["upstox", "upstox2"] and all(r["status"] == "FILLED" for r in sells)
+
+
+def test_one_account_failing_does_not_stop_the_other(two):
+    eng, lt, fakes = two
+    lt.update(enabled=True)
+    fakes["upstox2"].connected = False                     # 2nd account's login expired after switching on
+
+    async def go():
+        pid = buy(eng)
+        await settle()
+        live = eng.positions[pid]["live"]
+        assert live["accounts"]["upstox"]["status"] == "FILLED" and live["accounts"]["upstox2"]["status"] == "FAILED"
+        assert live["status"] == "PARTIAL" and live["filled"] == 1100
+        eng.manual_exit(pid)
+        await settle()
+    run(go())
+    assert [p[2] for p in fakes["upstox"].placed] == ["BUY", "SELL"] and fakes["upstox2"].placed == []
+
+
+def test_partial_exit_sells_from_each_account(two):
+    eng, lt, fakes = two
+    lt.update(enabled=True)
+
+    async def go():
+        pid = buy(eng)
+        await settle()
+        assert eng.manual_exit(pid, "HALF")[0]               # 2 lots -> sell 1 lot (550) on each account
+        await settle()
+    run(go())
+    for f in fakes.values():
+        assert [(p[2], p[3]) for p in f.placed] == [("BUY", 1100), ("SELL", 550)]
+
+
+def test_switching_on_needs_every_account_logged_in(two):
+    eng, lt, fakes = two
+    fakes["upstox2"].connected = False
+    with pytest.raises(ValueError, match="Log in to Upstox"):
+        lt.update(enabled=True)
+    assert lt.settings()["enabled"] is False
+
+
+def test_accounts_validation_and_old_single_setting():
+    lt = LiveTrader(store=broker_hub.store, log_path=None)
+    broker_hub.store.set_setting("live_broker", "upstox2")            # saved before multi-account
+    assert lt.accounts() == ["upstox2"]
+    with pytest.raises(ValueError):
+        lt.update(brokers=[])
+    with pytest.raises(ValueError):
+        lt.update(brokers=["upstox", "fyers"])
+    assert lt.update(brokers=["zerodha", "zerodha2", "zerodha"])["brokers"] == ["zerodha", "zerodha2"]
+
+
+def test_legacy_single_account_position_still_sells(setup):
+    eng, lt, fake = setup
+
+    async def go():
+        pid = buy(eng)
+        pos = eng.positions[pid]
+        pos["live"] = {"status": "FILLED", "filled": 1100, "orders": ["9"], "broker": "zerodha", "intraday": True,
+                       "tradingsymbol": "HDFCX", "exchange": "NFO", "tick": 0.05, "per_lot": None}
+        eng.manual_exit(pid)
+        await settle()
+    run(go())
+    assert [(p[0], p[2], p[3]) for p in fake.placed] == [("HDFCX", "SELL", 1100)]

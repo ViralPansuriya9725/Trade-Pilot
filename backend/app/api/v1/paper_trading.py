@@ -16,6 +16,17 @@ from app.schemas.trading import (
 
 router = APIRouter(prefix="/paper", tags=["Paper Trading"])
 
+
+def _live_detail(p: dict) -> Optional[str]:
+    """'Upstox: FILLED 1100 held · Upstox 2: FILLED 1100 held' for a position sent to live accounts."""
+    from app.brokers.hub import broker_hub
+    legs = (p.get("live") or {}).get("accounts") or {}
+    if not legs:
+        return None
+    return " · ".join(f"{broker_hub.display_name(b)}: {l.get('status')}"
+                      + (f" {int(l.get('filled', 0)) - int(l.get('sold', 0))} held" if l.get("filled") else "")
+                      for b, l in legs.items())
+
 # Global shared paper trading engine instance
 from app.core.config import settings
 from app.paper_trading.trade_history import DEFAULT_HISTORY_FILE
@@ -95,6 +106,7 @@ async def get_paper_positions():
                 entry_no=int(p.get("entry_no") or 1),
                 live_status=(p.get("live") or {}).get("status"),
                 live_filled=int((p.get("live") or {}).get("filled", 0)) - int((p.get("live") or {}).get("sold", 0)),
+                live_detail=_live_detail(p),
             ))
     # carried-forward (oldest) first
     res.sort(key=lambda r: (not r.carried_forward, r.opened_on or ""))
