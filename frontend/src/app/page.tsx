@@ -89,6 +89,7 @@ import {
 
 import LiveNews, { isAlertWorthy } from "@/components/LiveNews";
 import McxChandelierPanel from "@/components/McxChandelierPanel";
+import SkippedTradesBox from "@/components/SkippedTradesBox";
 import { setTheme, useTheme } from "@/lib/theme";
 import MostActiveOptions from "@/components/MostActiveOptions";
 import PositionChartModal from "@/components/PositionChartModal";
@@ -1643,6 +1644,9 @@ export default function TradePilotDashboard() {
                 );
               })()}
             </div>
+
+            {/* Every auto-trade signal today that was not bought, with the reason */}
+            <SkippedTradesBox />
 
             {/* High-volume F&O stocks right now: calls side (stock up), puts side (stock down). Display only. */}
             <div className="bg-surface border border-surfaceBorder rounded-lg p-4">

@@ -92,6 +92,24 @@ pdh_detector = PDHBreakoutDetector(
 
 load_skips(DEFAULT_HISTORY_FILE.parent / "pdh_skips_today.json" if DEFAULT_HISTORY_FILE else None)
 
+def _seed_skip_log() -> None:
+    """First start of the combined skip list today: bring in today's PDH/PDL skips already saved."""
+    from app.paper_trading.skip_log import skip_log
+    from app.strategies.pdh_filters import todays_skips
+    if skip_log.today():
+        return
+    today = datetime.now(IST).date()
+    for x in reversed(todays_skips()):          # oldest first
+        try:
+            h, m, sec = (int(v) for v in x["time"].split(":"))
+        except (KeyError, ValueError):
+            continue
+        is_pdl = x["reason"].startswith("PDL: ")
+        skip_log.record("PDL_BREAKDOWN" if is_pdl else "PDH_BREAKOUT", x["symbol"],
+                        x["reason"][5:] if is_pdl else x["reason"],
+                        now=IST.localize(datetime.combine(today, dt_time(h, m, sec))))
+
+
 # A breakout before the first 5-min bar closes can't have its volume measured yet, so it is held
 # and checked once that bar is in (like the backtest, which judged each break at its bar's close).
 FIRST_BAR_READY = dt_time(9, 20, 15)
@@ -173,6 +191,14 @@ async def _hv_orb_check(provider, now_ist: datetime, quotes: dict) -> None:
         if not side:
             continue
         hi, lo = hv_orb.range_for(sym, day)
+        blocked = (None if settings.ENABLE_AUTO_PAPER_TRADING and paper_engine.risk_manager.is_trading_allowed else
+                   "auto paper trading is off" if not settings.ENABLE_AUTO_PAPER_TRADING else
+                   "daily loss limit reached" if paper_engine.risk_manager._circuit_tripped else "auto trading paused")
+        if blocked:
+            # not marked as traded: it can still buy later today once trading is allowed again
+            _skip("HV_ORB", sym, f"broke opening range {lo:.2f}-{hi:.2f} on {settings.HV_ORB_MIN_RVOL:g}x+ volume, "
+                  f"but {blocked}", side)
+            continue
         hv_orb.mark_traded(sym, day)
         logger.info("HV_ORB %s: %.2f broke opening range %.2f-%.2f on %.1fx volume, NIFTY %s -> buy %s",
                     sym, q.ltp, lo, hi, volume_leaders.rvol(sym, now_ist) or 0, "up" if nifty_side > 0 else "down", side)
@@ -246,6 +272,16 @@ def pos_entry_price(pos_id: str) -> Optional[float]:
     return p["entry_price"] if p else None
 
 
+def _skip(strategy: str, symbol: str, reason: str, option_type: Optional[str] = None) -> None:
+    """An auto trade not taken: PDH/PDL also go to the Breakout Filters list; all go to the
+    combined Skipped Trades box."""
+    if strategy in ("PDH_BREAKOUT", "PDL_BREAKDOWN"):
+        _record_skip(symbol, f"PDL: {reason}" if strategy == "PDL_BREAKDOWN" else reason)
+    else:
+        from app.paper_trading.skip_log import skip_log
+        skip_log.record(strategy, symbol, reason, side={"CE": "CALL", "PE": "PUT"}.get(option_type or ""))
+
+
 async def _enter_options(provider, underlying: str, option_type: str, strategy: str, context: dict,
                          min_premium: float = 0.0, target_pct: Optional[float] = None,
                          spot_stop: Optional[float] = None, sl_pct: Optional[float] = None,
@@ -261,6 +297,7 @@ async def _enter_options(provider, underlying: str, option_type: str, strategy: 
     if not entry_window_open(now_ist):
         logger.info("%s %s %s signal at %s ignored: outside entry window %s-%s", strategy, underlying,
                     option_type, now_ist.strftime("%H:%M"), settings.ENTRY_START, settings.ENTRY_CUTOFF)
+        _skip(strategy, underlying, f"outside entry window {settings.ENTRY_START}-{settings.ENTRY_CUTOFF}", option_type)
         return 0
     steps = settings.strike_steps_for(option_type)
     opened = 0
@@ -269,12 +306,13 @@ async def _enter_options(provider, underlying: str, option_type: str, strategy: 
         if not opt:
             logger.info("%s %s: no tradable %s %s found", strategy, underlying,
                         "ATM" if otm == 0 else f"OTM{otm}", option_type)
+            _skip(strategy, underlying, f"no tradable {'ATM' if otm == 0 else f'OTM{otm}'} option found", option_type)
             continue
         premium = opt["premium"]
         if min_premium and premium < min_premium:
             logger.info("%s %s: %s premium %.2f below minimum %.2f, skipped", strategy, underlying,
                         opt["name"], premium, min_premium)
-            _record_skip(underlying, f"premium ₹{premium:.2f} < ₹{min_premium:.0f}")
+            _skip(strategy, underlying, f"{opt['name']}: premium ₹{premium:.2f} < ₹{min_premium:.0f}", option_type)
             continue
         # Every buy: stop OPTION_SL_PCT below entry (or the stock-based stop), book the whole position at target
         sl = 0.0 if spot_stop else round(premium * (1 - (settings.OPTION_SL_PCT if sl_pct is None else sl_pct) / 100.0), 2)
@@ -291,6 +329,8 @@ async def _enter_options(provider, underlying: str, option_type: str, strategy: 
         )
         logger.info("%s %s -> paper BUY %s (%s) @ %.2f: %s", strategy, underlying, opt["name"],
                     opt["moneyness"], premium, msg)
+        if not ok:
+            _skip(strategy, underlying, f"{opt['name']}: {msg}", option_type)
         if ok:
             opened += 1
             extra = {"spot_stop": spot_stop, "underlying": underlying} if spot_stop else {"underlying": underlying}
@@ -348,6 +388,7 @@ async def _enter_breakout_option(provider, symbol: str, event: str, spot: float)
     logger.info("%s %s @ %.2f crossed previous-day level %.2f", event, symbol, spot, level)
     now_ist = datetime.now(IST)
     if not entry_window_open(now_ist):
+        _skip(event, symbol, f"outside entry window {settings.ENTRY_START}-{settings.ENTRY_CUTOFF}")
         return
     if not (settings.ENABLE_AUTO_PAPER_TRADING and paper_engine.risk_manager.is_trading_allowed):
         why = "daily loss limit reached" if paper_engine.risk_manager._circuit_tripped else "auto trading paused"
@@ -520,7 +561,7 @@ async def live_broadcast_worker():
                         if settings.PDH_BUY_STOCK and not settings.OPTIONS_ONLY:
                             await _enter_breakout_stock(sym, event, q.ltp)
                 await _process_pending_breakouts(provider, now_ist, scan_quotes)
-                if settings.HV_ORB_ENABLED and settings.ENABLE_AUTO_PAPER_TRADING and paper_engine.risk_manager.is_trading_allowed:
+                if settings.HV_ORB_ENABLED:
                     await _hv_orb_check(provider, now_ist, scan_quotes)
             await _manage_option_positions(provider, now_ist)
             await _manage_option_positions(provider, now_ist, mcx_ce_engine)   # MCX Chandelier's own account
@@ -690,6 +731,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     # 4. Start Live WebSocket Broadcast Background Worker
     global stream_task
+    _seed_skip_log()
     stream_task = asyncio.create_task(live_broadcast_worker())
 
     # 5. Live news (NSE filings + market headlines), display only

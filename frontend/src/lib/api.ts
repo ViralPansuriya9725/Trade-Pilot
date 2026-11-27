@@ -283,6 +283,22 @@ export async function fetchMcxChandelier(): Promise<McxChandelier> {
   return res.json();
 }
 
+export interface SkippedTrade {
+  strategy: string;
+  symbol: string;
+  side: "CALL" | "PUT" | null;
+  reason: string;
+  first: string;
+  last: string;
+  count: number;
+}
+
+export async function fetchSkippedTrades(): Promise<{ day: string; total: number; by_strategy: Record<string, number>; rows: SkippedTrade[] }> {
+  const res = await fetch(`${API_BASE}/paper/skipped`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch skipped trades");
+  return res.json();
+}
+
 export interface NewsItem {
   id: string;
   source: string;

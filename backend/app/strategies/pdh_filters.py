@@ -63,6 +63,14 @@ def load_skips(path: Optional[Path]) -> None:
 
 
 def record_skip(symbol: str, reason: str) -> None:
+    """A PDH / PDL breakout turned down (reason starting "PDL: " for a breakdown). Also goes to the
+    combined skipped-trades list on the Paper Trading Terminal."""
+    try:
+        from app.paper_trading.skip_log import skip_log
+        is_pdl = reason.startswith("PDL: ")
+        skip_log.record("PDL_BREAKDOWN" if is_pdl else "PDH_BREAKOUT", symbol, reason[5:] if is_pdl else reason)
+    except Exception:
+        pass
     now = datetime.now(IST)
     today = now.date().isoformat()
     _skips[:] = [x for x in _skips if x["day"] == today]

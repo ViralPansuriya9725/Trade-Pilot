@@ -1,4 +1,4 @@
-"""Keep tests away from the real paper account files (trade history and carried positions)."""
+"""Keep tests away from the real paper account files (trade history, carried positions, skip lists, MCX account)."""
 
 import pytest
 
@@ -27,4 +27,11 @@ def _no_real_account_files(monkeypatch):
     monkeypatch.setattr(sizing, "mode", "AMOUNT")
     monkeypatch.setattr(sizing, "amount", 50000.0)
     monkeypatch.setattr(sizing, "lots", 1)
+    from app.paper_trading.skip_log import skip_log
+    monkeypatch.setattr(skip_log, "path", None)
+    monkeypatch.setattr(skip_log, "rows", {})
+    from app.api.v1.paper_trading import mcx_ce_engine, mcx_ce_settings
+    monkeypatch.setattr(mcx_ce_engine, "open_path", None)
+    monkeypatch.setattr(mcx_ce_engine.history, "path", None)
+    monkeypatch.setattr(mcx_ce_settings, "path", None)
     yield

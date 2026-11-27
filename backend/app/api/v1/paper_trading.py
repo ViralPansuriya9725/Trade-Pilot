@@ -516,6 +516,17 @@ async def mcx_chandelier_exit(position_id: str, portion: str = "all"):
     return {"status": "SUCCESS", "message": msg}
 
 
+@router.get("/skipped")
+async def get_skipped_trades():
+    """Today's auto-trade signals that were not bought (PDH, PDL, High Volume), newest first, with the reason."""
+    from app.paper_trading.skip_log import skip_log
+    rows = skip_log.today()
+    counts: dict = {}
+    for r in rows:
+        counts[r["strategy"]] = counts.get(r["strategy"], 0) + 1
+    return {"day": skip_log.day, "total": len(rows), "by_strategy": counts, "rows": rows}
+
+
 @router.get("/high-volume")
 async def get_high_volume():
     """F&O stocks trading well above normal volume now: calls side (stock up), puts side (stock down)."""
