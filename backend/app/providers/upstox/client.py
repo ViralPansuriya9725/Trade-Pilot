@@ -46,6 +46,7 @@ UPSTOX_V2_URL = "https://api.upstox.com/v2"
 TICK_STALE_SECONDS = 30.0
 REST_QUOTE_TTL_SECONDS = 5.0
 CHAIN_STRIKES_EACH_SIDE = 20
+DAY_FIELDS = ("open", "high", "low", "volume", "atp")      # tick fields that restart each session
 
 
 def _token_expiry(token: Optional[str]) -> Optional[datetime]:
@@ -83,7 +84,9 @@ class UpstoxProvider(MarketDataProvider):
         await self.ws.subscribe([str(INDEX_KEYS[s]["key"]) for s in DISPLAY_INDICES])   # Overview index charts
         if settings.PDH_UNIVERSE.upper() == "FNO":
             universe = await self.instruments.fno_stocks()
-            await self.ws.subscribe([i.id for i in universe], mode="ltpc")   # price-only for the scan
+            # full mode: price-only ("ltpc") carries no volume or day high/low, so every
+            # volume-based rule (HV_ORB, High Volume list) would see nothing while the feed is up
+            await self.ws.subscribe([i.id for i in universe], mode="full")
         self.ws.start()
         logged_in = self.auth.is_authenticated()
         logger.info("Upstox provider started: %d instruments; logged in=%s", len(instruments), logged_in)
@@ -109,8 +112,17 @@ class UpstoxProvider(MarketDataProvider):
         now = time.time()
         for key, tick in decoded.get("ticks", {}).items():
             merged = self._ticks.setdefault(key, {})
+            if self._is_new_day(merged.get("ltt"), tick.get("ltt")):
+                for field in DAY_FIELDS:         # yesterday's volume / OHLC must not carry into today
+                    merged.pop(field, None)
             merged.update(tick)
             self._tick_seen_at[key] = now
+
+    @staticmethod
+    def _is_new_day(old_ltt, new_ltt) -> bool:
+        if not old_ltt or not new_ltt:
+            return False
+        return datetime.fromtimestamp(new_ltt / 1000.0, IST).date() > datetime.fromtimestamp(old_ltt / 1000.0, IST).date()
 
     def _quote_from_tick(self, symbol: str, key: str) -> Optional[QuoteSchema]:
         tick = self._ticks.get(key)

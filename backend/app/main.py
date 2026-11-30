@@ -80,7 +80,7 @@ from app.paper_trading.trade_history import DEFAULT_HISTORY_FILE
 from app.paper_trading.sizing import sizing as trade_sizing
 from app.strategies.pdh_filters import record_skip as _record_skip, relative_volume, load_skips
 from app.strategies.volume_leaders import volume_leaders
-from app.strategies.hv_orb import hv_orb, opening_range, RANGE_END
+from app.strategies.hv_orb import hv_orb, opening_range, LAST_SIGNAL
 
 pdh_detector = PDHBreakoutDetector(
     entry_start=_hhmm(settings.ENTRY_START),
@@ -139,25 +139,18 @@ async def _process_pending_breakouts(provider, now_ist: datetime, quotes: dict) 
         await _enter_breakout_option(provider, sym, event, q.ltp)
 
 
-_hv_range_loader = None           # background task loading 09:15-09:30 ranges from candles (after a restart)
-_hv_range_snapshot_day = None
-
-
-def _hv_record_ranges_from_quotes(now_ist: datetime, quotes: dict) -> None:
-    """Right after 09:30 each quote's day high/low IS the opening range: record it for every stock."""
-    global _hv_range_snapshot_day
-    if _hv_range_snapshot_day == now_ist.date() or not (RANGE_END <= now_ist.time() < dt_time(9, 31)):
-        return
-    for sym, q in quotes.items():
-        if q is not None and not q.is_demo and q.high and q.low and not hv_orb.range_for(sym, now_ist.date()):
-            hv_orb.set_range(sym, now_ist.date(), q.high, q.low)
-    _hv_range_snapshot_day = now_ist.date()
+_hv_range_loader = None           # background task loading 09:15-09:30 ranges from candles
+_hv_range_tried: Dict[str, float] = {}   # symbol -> monotonic time of its last range load
+HV_RANGE_READY = dt_time(9, 30, 30)      # 09:25 bar is final and any older cached candles have expired
+HV_RANGE_RETRY_SECONDS = 60.0
+HV_RANGE_PRELOAD = 2 / 3                 # load ranges from this share of the volume limit, so they are ready in time
 
 
 async def _hv_load_ranges(provider, symbols: List[str], day) -> None:
     for sym in symbols:
         if getattr(getattr(provider, "historical", None), "rate_limited", False):
             return
+        _hv_range_tried[sym] = asyncio.get_running_loop().time()
         try:
             rng = opening_range(await provider.get_historical_candles(sym, timeframe="5m", limit=75), day)
             if rng:
@@ -167,17 +160,30 @@ async def _hv_load_ranges(provider, symbols: List[str], day) -> None:
         await asyncio.sleep(PDH_LOAD_PAUSE_SECONDS)
 
 
+def _hv_ensure_ranges(provider, now_ist: datetime, quotes: dict) -> None:
+    """Load the real 09:15-09:30 range (from 5-min candles) of stocks near or past the volume limit."""
+    global _hv_range_loader
+    if not (HV_RANGE_READY <= now_ist.time() <= LAST_SIGNAL):
+        return
+    if _hv_range_loader is not None and not _hv_range_loader.done():
+        return
+    day, t = now_ist.date(), asyncio.get_running_loop().time()
+    todo = [(rv, s) for s in quotes
+            if not hv_orb.range_for(s, day) and t - _hv_range_tried.get(s, -1e9) >= HV_RANGE_RETRY_SECONDS
+            and (rv := volume_leaders.rvol(s, now_ist)) is not None
+            and rv >= settings.HV_ORB_MIN_RVOL * HV_RANGE_PRELOAD]
+    if todo:
+        todo.sort(reverse=True)              # highest volume first
+        _hv_range_loader = asyncio.create_task(_hv_load_ranges(provider, [s for _, s in todo], day))
+
+
 async def _hv_orb_check(provider, now_ist: datetime, quotes: dict) -> None:
     """At each 5-min bar close: buy the ATM option of 3x-volume stocks breaking their opening range."""
-    global _hv_range_loader
-    _hv_record_ranges_from_quotes(now_ist, quotes)
+    _hv_ensure_ranges(provider, now_ist, quotes)
     if hv_orb.due(now_ist) is None:
         return
     day = now_ist.date()
     hot = [s for s in quotes if (rv := volume_leaders.rvol(s, now_ist)) is not None and rv >= settings.HV_ORB_MIN_RVOL]
-    missing = [s for s in hot if not hv_orb.range_for(s, day)]
-    if missing and (_hv_range_loader is None or _hv_range_loader.done()):
-        _hv_range_loader = asyncio.create_task(_hv_load_ranges(provider, missing, day))
     if not hot:
         return
     nq = (await provider.get_quotes(["NIFTY"])).get("NIFTY")

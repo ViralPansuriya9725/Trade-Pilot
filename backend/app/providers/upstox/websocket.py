@@ -5,9 +5,9 @@ Upstox Market Data Feed V3 WebSocket Streaming Client.
 2. Connect, send a binary JSON subscribe message ({"method": "sub", "mode": "full", ...})
 3. Every frame is a protobuf FeedResponse -> UpstoxProtobufDecoder -> callbacks
 
-The dashboard watchlist and option legs stream in "full" mode; the wider F&O stock
-universe (PDH breakout scan, ~200 stocks) streams in light "ltpc" mode (price only).
-Both stay well inside Upstox V3 per-user limits (full 1500 / ltpc 2000 when combined).
+The dashboard watchlist, option legs and the F&O stock universe (~220 stocks; the scans need
+their volume and day high/low) stream in "full" mode. "ltpc" (price only) is the fallback past
+the full-mode limit. Upstox V3 per-user limits: full 1500 / ltpc 2000 when combined.
 Reconnects with backoff.
 """
 
