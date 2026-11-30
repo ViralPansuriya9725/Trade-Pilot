@@ -16,7 +16,7 @@ import json
 import logging
 import time
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 import pytz
@@ -431,6 +431,27 @@ class UpstoxProvider(MarketDataProvider):
         tick = self._ticks.get(instrument_key) or {}
         cp = tick.get("cp")
         return float(cp) if cp else None
+
+    async def get_last_trade(self, instrument_key: str) -> Tuple[Optional[float], Optional[float]]:
+        """(last traded price, seconds since that trade) from Upstox now; (None, None) if unknown."""
+        token = self.auth.get_token()
+        if not token:
+            return None, None
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.get(f"{UPSTOX_V2_URL}/market-quote/quotes",
+                                        params={"instrument_key": instrument_key},
+                                        headers={"Accept": "application/json", "Authorization": f"Bearer {token}"})
+            if resp.status_code != 200:
+                logger.warning("Upstox last trade for %s: HTTP %s", instrument_key, resp.status_code)
+                return None, None
+            for item in resp.json().get("data", {}).values():
+                price, ltt = float(item.get("last_price") or 0), float(item.get("last_trade_time") or 0)
+                if price > 0 and ltt > 0:
+                    return price, max(0.0, time.time() - ltt / 1000.0)
+        except Exception as exc:
+            logger.warning("Upstox last trade for %s failed: %s", instrument_key, exc)
+        return None, None
 
     async def get_ltp_by_key(self, instrument_key: str) -> Optional[float]:
         """Live LTP for any instrument key (option premium): feed tick if fresh, else REST."""

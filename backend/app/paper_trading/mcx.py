@@ -213,6 +213,15 @@ async def buy_option(provider, engine, symbol: str, expiry: str, strike: float, 
     if row is None:
         raise ValueError(f"{symbol} {expiry} {strike:g} {option_type} not found on MCX")
     premium = await provider.get_ltp_by_key(row["key"])
+    max_age = getattr(settings, "MCX_MAX_PRICE_AGE", 0)
+    if strategy != "MANUAL" and max_age > 0 and hasattr(provider, "get_last_trade"):
+        # automatic buys never use an old price (a manual buy shows its price on screen first)
+        fresh, age = await provider.get_last_trade(row["key"])
+        if fresh is None or age is None:
+            raise ValueError("could not confirm when that option last traded")
+        if age > max_age:
+            raise ValueError(f"old price: last trade {age / 60:.0f} min ago (limit {max_age // 60} min)")
+        premium = fresh
     if not premium or premium <= 0:
         raise ValueError("no live price for that option right now")
     name = f"{symbol} {date.fromisoformat(expiry).strftime('%d%b').upper()} {int(strike) if float(strike).is_integer() else strike} {option_type}"

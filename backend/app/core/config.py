@@ -88,6 +88,11 @@ class Settings(BaseSettings):
     MCX_EOD_EXIT: str = "22:50"             # MCX, intraday only: square off all MCX trades at this IST time
                                             # (before brokers' own MCX intraday square-off, ~23:00)
     MCX_EXPIRY_EXIT: str = "23:00"          # MCX options expiring today are squared off at this IST time
+    OPTION_MAX_PRICE_AGE: int = 180         # auto buys: skip an option not traded in the last N seconds (0 = off)
+    MCX_MAX_PRICE_AGE: int = 300            # same for the MCX Chandelier's auto buys
+    KEEP_MAC_AWAKE: bool = True             # no idle sleep on weekdays between these IST times (lid must stay open)
+    KEEP_AWAKE_START: str = "08:55"
+    KEEP_AWAKE_END: str = "23:35"
     ENTRY_START: str = "09:15"              # no automatic entries before this IST time
     ENTRY_CUTOFF: str = "15:00"             # no automatic entries (any strategy) after this IST time
 

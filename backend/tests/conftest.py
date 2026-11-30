@@ -8,6 +8,9 @@ def _no_real_account_files(monkeypatch):
     from app.api.v1.paper_trading import paper_engine
     monkeypatch.setattr(paper_engine, "open_path", None)
     monkeypatch.setattr(paper_engine.history, "path", None)
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "KEEP_MAC_AWAKE", False)
+    monkeypatch.setattr(settings, "OPTION_MAX_PRICE_AGE", 0)      # no network: tested in test_stale_price_keep_awake
     from app.main import pdh_detector
     monkeypatch.setattr(pdh_detector, "state_path", None)
     import app.strategies.pdh_filters as pdh_filters

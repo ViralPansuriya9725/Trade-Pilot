@@ -5,7 +5,7 @@ Institutional-Grade Indian Financial Market Intelligence & Paper Trading Platfor
 
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, time as dt_time
-from typing import AsyncGenerator, Dict, List, Optional
+from typing import AsyncGenerator, Dict, List, Optional, Tuple
 import asyncio
 import logging
 import pytz
@@ -27,6 +27,7 @@ from app.api.v1.system import router as system_router
 from app.api.v1.news import router as news_router
 from app.api.v1.brokers import router as brokers_router
 from app.news.feed import news_feed
+from app.core.keep_awake import keep_awake
 from app.paper_trading.backup import daily_backup
 from app.api.websocket_router import router as ws_router, ws_hub
 from app.strategies.pdh_breakout import PDHBreakoutDetector
@@ -208,9 +209,12 @@ async def _hv_orb_check(provider, now_ist: datetime, quotes: dict) -> None:
         hv_orb.mark_traded(sym, day)
         logger.info("HV_ORB %s: %.2f broke opening range %.2f-%.2f on %.1fx volume, NIFTY %s -> buy %s",
                     sym, q.ltp, lo, hi, volume_leaders.rvol(sym, now_ist) or 0, "up" if nifty_side > 0 else "down", side)
+        stale: list = []
         await _enter_options(provider, sym, side, "HV_ORB", {"underlying": sym, "range_high": hi, "range_low": lo},
                              min_premium=settings.HV_ORB_MIN_PREMIUM, target_pct=settings.HV_ORB_TARGET_PCT,
-                             sl_pct=settings.HV_ORB_SL_PCT, trail=False)
+                             sl_pct=settings.HV_ORB_SL_PCT, trail=False, stale=stale)
+        if stale:
+            hv_orb.unmark_traded(sym)        # only the option's price was old: look again at the next bar
 
 
 PDH_LOAD_PAUSE_SECONDS = 0.3      # pause between daily-candle requests (Upstox rate-limits bursts)
@@ -288,10 +292,24 @@ def _skip(strategy: str, symbol: str, reason: str, option_type: Optional[str] = 
         skip_log.record(strategy, symbol, reason, side={"CE": "CALL", "PE": "PUT"}.get(option_type or ""))
 
 
+async def _stale_price(provider, instrument_key: str, max_age: int) -> Tuple[Optional[float], Optional[str]]:
+    """(fresh last price, None), or (None, why this option's price is too old to buy on)."""
+    get_last = getattr(provider, "get_last_trade", None)
+    if get_last is None or max_age <= 0:
+        return None, None
+    price, age = await get_last(instrument_key)
+    if price is None or age is None:
+        return None, "could not confirm when it last traded"
+    if age > max_age:
+        ago = f"{age / 60:.0f} min ago" if age < 5400 else "not in the last 90 min"
+        return None, f"old price: last trade {ago} (limit {max_age // 60} min)"
+    return price, None
+
+
 async def _enter_options(provider, underlying: str, option_type: str, strategy: str, context: dict,
                          min_premium: float = 0.0, target_pct: Optional[float] = None,
                          spot_stop: Optional[float] = None, sl_pct: Optional[float] = None,
-                         trail: bool = True) -> int:
+                         trail: bool = True, stale: Optional[list] = None) -> int:
     """
     Paper-buy the configured strikes (e.g. ATM + OTM1) of `underlying`, nearest expiry.
     The per-trade risk budget is split equally across the strikes. Returns positions opened.
@@ -314,7 +332,14 @@ async def _enter_options(provider, underlying: str, option_type: str, strategy: 
                         "ATM" if otm == 0 else f"OTM{otm}", option_type)
             _skip(strategy, underlying, f"no tradable {'ATM' if otm == 0 else f'OTM{otm}'} option found", option_type)
             continue
-        premium = opt["premium"]
+        fresh, why = await _stale_price(provider, opt["instrument_key"], settings.OPTION_MAX_PRICE_AGE)
+        if why:
+            logger.info("%s %s: %s skipped, %s", strategy, underlying, opt["name"], why)
+            _skip(strategy, underlying, f"{opt['name']}: {why}", option_type)
+            if stale is not None:
+                stale.append(opt["name"])
+            continue
+        premium = fresh or opt["premium"]
         if min_premium and premium < min_premium:
             logger.info("%s %s: %s premium %.2f below minimum %.2f, skipped", strategy, underlying,
                         opt["name"], premium, min_premium)
@@ -749,9 +774,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     if settings.ONEDRIVE_BACKUP_ENABLED:
         daily_backup.start(settings)
 
+    # 7. No idle sleep in market hours
+    if settings.KEEP_MAC_AWAKE:
+        keep_awake.start(settings)
+
     yield
 
     # Teardown
+    keep_awake.stop()
     if stream_task:
         stream_task.cancel()
     news_feed.stop()

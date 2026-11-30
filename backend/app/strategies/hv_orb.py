@@ -88,6 +88,13 @@ class HVOpeningRangeBreak:
             except OSError:
                 logger.warning("Could not save %s", self.state_path)
 
+    def unmark_traded(self, symbol: str) -> None:
+        if self._fired.pop(symbol, None) and self.state_path:
+            try:
+                self.state_path.write_text(json.dumps(self._fired))
+            except OSError:
+                logger.warning("Could not save %s", self.state_path)
+
     def signal(self, symbol: str, day: date, ltp: float, change_pct: float, rvol: Optional[float],
                nifty_side: int, min_rvol: float, require_nifty: bool = True) -> Optional[str]:
         """'CE', 'PE' or None. nifty_side: +1 NIFTY above its open, -1 below, 0 unknown/flat."""
