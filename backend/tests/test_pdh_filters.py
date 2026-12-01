@@ -114,15 +114,15 @@ def test_each_filter_can_block(monkeypatch):
     assert "NIFTY" in reasons and "volume 1.50x" in reasons and "premium" in reasons
 
 
-def test_default_minimum_premium_is_five(monkeypatch):
+def test_default_minimum_premium_is_10_for_pdh_pdl_and_5_for_high_volume(monkeypatch):
     defaults = type(settings).model_fields
-    assert defaults["PDH_MIN_PREMIUM"].default == 5.0 and defaults["HV_ORB_MIN_PREMIUM"].default == 5.0
+    assert defaults["PDH_MIN_PREMIUM"].default == 10.0 and defaults["HV_ORB_MIN_PREMIUM"].default == 5.0
     _setup(monkeypatch, "CHP")
     _now_mid_session(monkeypatch)
-    monkeypatch.setattr(settings, "PDH_MIN_PREMIUM", 5.0)
-    asyncio.run(m._enter_breakout_option(FakeProvider(premium=4.95), "CHP", "PDH_BREAKOUT", 1001.0))
+    monkeypatch.setattr(settings, "PDH_MIN_PREMIUM", 10.0)
+    asyncio.run(m._enter_breakout_option(FakeProvider(premium=9.95), "CHP", "PDH_BREAKOUT", 1001.0))
     assert _opened("CHP") == []
-    asyncio.run(m._enter_breakout_option(FakeProvider(premium=5.0), "CHP", "PDH_BREAKOUT", 1001.0))
+    asyncio.run(m._enter_breakout_option(FakeProvider(premium=10.0), "CHP", "PDH_BREAKOUT", 1001.0))
     assert len(_opened("CHP")) == 1
 
 
