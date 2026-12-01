@@ -171,21 +171,6 @@ export async function fetchHighVolume(): Promise<HighVolume> {
   return res.json();
 }
 
-export interface McxCeSymbol {
-  symbol: string;
-  future?: string;
-  timeframe?: string;
-  bar_close?: string;
-  price?: number;
-  direction?: "LONG" | "SHORT";
-  stop?: number | null;
-  error?: string | null;
-  signals: { at: string; signal: "BUY" | "SELL"; price: number; action: string }[];
-  positions: { symbol: string; expiry?: string | null; entry: number; ltp: number; pnl: number; quantity: number }[];
-  option_expiry?: string | null;      // the option expiry a new trade would use now
-  option_expiries?: string[];         // the next few on offer
-}
-
 export interface McxCeTrade {
   id: string;
   symbol: string;
@@ -232,17 +217,6 @@ export interface McxCeSettings {
   min_days: number;
 }
 
-export async function setMcxChandelierSettings(body: Partial<McxCeSettings>): Promise<McxCeSettings & { message: string }> {
-  const res = await fetch(`${API_BASE}/paper/mcx-chandelier/settings`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || "Could not save settings");
-  return data;
-}
-
 /** Set one open trade's own target / stop loss in a strategy account. */
 export async function setStrategyLevels(
   account: "mcx-chandelier" | "mcx-range" | "nifty-break",
@@ -274,34 +248,6 @@ export interface McxAccountData {
   };
   positions: McxCePosition[];
   history: McxCeTrade[];
-}
-
-export interface McxChandelier extends McxAccountData {
-  settings: McxCeSettings;
-  live?: { enabled: boolean; picked: boolean; real: boolean };
-  enabled: boolean;
-  timeframe: string;
-  atr_length: number;
-  atr_mult: number;
-  use_close: boolean;
-  lots: number;
-  sl_pct: number;
-  eod_exit: string;
-  market_open: boolean;
-  symbols: McxCeSymbol[];
-}
-
-export async function exitMcxChandelier(id: string): Promise<{ message: string }> {
-  const res = await fetch(`${API_BASE}/paper/mcx-chandelier/positions/${encodeURIComponent(id)}/exit`, { method: "POST" });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || "Exit failed");
-  return data;
-}
-
-export async function fetchMcxChandelier(): Promise<McxChandelier> {
-  const res = await fetch(`${API_BASE}/paper/mcx-chandelier`, { cache: "no-store" });
-  if (!res.ok) throw new Error("Failed to fetch MCX Chandelier Exit");
-  return res.json();
 }
 
 export interface McxRangeSymbol {
