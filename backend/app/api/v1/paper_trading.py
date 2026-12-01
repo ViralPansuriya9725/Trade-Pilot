@@ -59,6 +59,18 @@ mcx_rb_engine = PaperTradingEngine(
     history_path=MCX_RB_HISTORY_FILE,
 )
 
+# NIFTY break: its own paper account (data/nifty_break/). Paper only, never live.
+NIFTY_BK_HISTORY_FILE = DEFAULT_HISTORY_FILE.parent / "nifty_break" / "trade_history.jsonl"
+from app.strategies.nifty_break import default_settings as _nb_defaults, nifty_break as _nifty_bk
+
+nifty_bk_settings = McxSettings(NIFTY_BK_HISTORY_FILE.parent / "settings.json", _nb_defaults(settings), "NIFTY Break")
+_nifty_bk.cfg = nifty_bk_settings
+_nifty_bk.log_path = NIFTY_BK_HISTORY_FILE.parent / "oi_log.jsonl"
+nifty_bk_engine = PaperTradingEngine(
+    initial_capital=nifty_bk_settings.capital,
+    history_path=NIFTY_BK_HISTORY_FILE,
+)
+
 
 @router.get("/account", response_model=PaperAccountSummary)
 async def get_paper_account(source: str = "all"):
@@ -327,7 +339,7 @@ async def get_position_chart(position_id: str, view: str = "option", timeframe: 
                                                   _as_dt)
     from app.providers.factory import get_market_data_provider
     from app.strategies.hv_orb import IST
-    engine = {"mcx": mcx_ce_engine, "mcxrb": mcx_rb_engine}.get(account, paper_engine)
+    engine = {"mcx": mcx_ce_engine, "mcxrb": mcx_rb_engine, "nifty": nifty_bk_engine}.get(account, paper_engine)
     pos = engine.positions.get(position_id)
     if not pos or pos.get("status") != "OPEN":
         raise HTTPException(status_code=404, detail="Position not open")
@@ -564,6 +576,35 @@ async def set_mcx_range_settings(body: McxCeSettingsUpdate):
 @router.post("/mcx-range/positions/{position_id}/exit")
 async def mcx_range_exit(position_id: str, portion: str = "all"):
     ok, msg = mcx_rb_engine.manual_exit(position_id, portion)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"status": "SUCCESS", "message": msg}
+
+
+@router.get("/nifty-break")
+async def get_nifty_break():
+    """NIFTY break (paper only): today's levels and breaks, the OI log, its own account,
+    open positions and trade record."""
+    out = _nifty_bk.snapshot(settings, nifty_bk_engine)
+    out["account"] = _mcx_account(nifty_bk_engine)
+    out["positions"] = [_mcx_ce_position(p) for p in nifty_bk_engine.positions.values() if p["status"] == "OPEN"]
+    out["history"] = list(reversed(nifty_bk_engine.closed_trades))[:300]
+    return out
+
+
+@router.post("/nifty-break/settings")
+async def set_nifty_break_settings(body: McxCeSettingsUpdate):
+    try:
+        data = nifty_bk_settings.update(nifty_bk_engine, **body.model_dump())
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"status": "SUCCESS", "message": f"Saved: {nifty_bk_settings.describe()}, capital ₹{nifty_bk_settings.capital:,.0f}.",
+            **data}
+
+
+@router.post("/nifty-break/positions/{position_id}/exit")
+async def nifty_break_exit(position_id: str, portion: str = "all"):
+    ok, msg = nifty_bk_engine.manual_exit(position_id, portion)
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
     return {"status": "SUCCESS", "message": msg}

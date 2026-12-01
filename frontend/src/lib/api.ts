@@ -338,6 +338,73 @@ export async function exitMcxRange(id: string): Promise<{ message: string }> {
   return data;
 }
 
+export interface NiftyOiRow {
+  at: string;
+  side: "CE" | "PE";
+  price: number;
+  level: number;
+  action: string;
+  expiry?: string | null;
+  level_strike?: number | null;
+  oi_now?: number | null;
+  oi_30m_ago?: number | null;
+  oi_falling?: boolean | null;
+  premium_rising?: boolean | null;
+  call_wall?: number | null;
+  put_wall?: number | null;
+  pcr?: number | null;
+  oi_error?: string;
+  net_pnl: number | null;
+  pnl_pct: number | null;
+}
+
+/** NIFTY break of the opening range and the previous day: paper only, its own account. */
+export interface NiftyBreak extends McxAccountData {
+  settings: McxCeSettings;
+  enabled: boolean;
+  market_open: boolean;
+  range_end: string;
+  last_entry: string;
+  exit: string;
+  phase: "CLOSED" | "FORMING" | "WATCHING" | "DONE" | "NO_RANGE" | "ERROR";
+  error: string | null;
+  price: number | null;
+  bar_close: string | null;
+  pdh: number | null;
+  pdl: number | null;
+  orh: number | null;
+  orl: number | null;
+  upper: number | null;
+  lower: number | null;
+  breaks: { at: string; side: "CE" | "PE"; price: number; level: number; action: string }[];
+  option_expiry?: string | null;
+  oi_log: NiftyOiRow[];
+}
+
+export async function fetchNiftyBreak(): Promise<NiftyBreak> {
+  const res = await fetch(`${API_BASE}/paper/nifty-break`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch NIFTY Break");
+  return res.json();
+}
+
+export async function setNiftyBreakSettings(body: Partial<McxCeSettings>): Promise<McxCeSettings & { message: string }> {
+  const res = await fetch(`${API_BASE}/paper/nifty-break/settings`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Could not save settings");
+  return data;
+}
+
+export async function exitNiftyBreak(id: string): Promise<{ message: string }> {
+  const res = await fetch(`${API_BASE}/paper/nifty-break/positions/${encodeURIComponent(id)}/exit`, { method: "POST" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Exit failed");
+  return data;
+}
+
 export interface SkippedTrade {
   strategy: string;
   symbol: string;
@@ -410,7 +477,7 @@ export async function fetchPositionChart(
   id: string,
   view: "option" | "stock",
   timeframe: string,
-  account: "main" | "mcx" | "mcxrb" = "main"
+  account: "main" | "mcx" | "mcxrb" | "nifty" = "main"
 ): Promise<PositionChart> {
   const res = await fetch(`${API_BASE}/paper/positions/${encodeURIComponent(id)}/chart?view=${view}&timeframe=${timeframe}&account=${account}`, {
     cache: "no-store",

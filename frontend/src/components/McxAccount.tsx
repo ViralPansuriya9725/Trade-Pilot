@@ -67,7 +67,7 @@ export function McxAccountTables({
 }: {
   d: McxAccountData | null;
   label: string;
-  chartAccount: "mcx" | "mcxrb";
+  chartAccount: "mcx" | "mcxrb" | "nifty";
   exitFn: (id: string) => Promise<{ message: string }>;
   reload: () => void;
 }) {

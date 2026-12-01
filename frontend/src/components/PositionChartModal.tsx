@@ -33,9 +33,9 @@ export default function PositionChartModal({
   initialView: "option" | "stock";
   isOption: boolean;
   onClose: () => void;
-  account?: "main" | "mcx" | "mcxrb";      // which paper account the position is in (MCX Chandelier has its own)
+  account?: "main" | "mcx" | "mcxrb" | "nifty";      // which paper account the position is in (MCX Chandelier has its own)
 }) {
-  const underlyingName = account !== "main" ? "Future" : "Equity";
+  const underlyingName = account === "nifty" ? "Index" : account !== "main" ? "Future" : "Equity";
   const [view, setView] = useState<"option" | "stock">(isOption ? initialView : "stock");
   const [timeframe, setTimeframe] = useState("5m");
   const [data, setData] = useState<PositionChart | null>(null);

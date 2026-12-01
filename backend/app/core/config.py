@@ -172,6 +172,17 @@ class Settings(BaseSettings):
     MCX_RB_SL_PCT: float = 20.0             # on the premium; no target
     MCX_RB_MIN_DAYS_TO_EXPIRY: int = 2
 
+    # ---- NIFTY break (PAPER ONLY, its own account): a 15m close beyond both the opening range
+    # (09:15-10:15) and the previous day's high / low buys the ATM call / put; each side once a day.
+    NIFTY_BK_ENABLED: bool = True
+    NIFTY_BK_CAPITAL: float = 1_000_000.0
+    NIFTY_BK_RANGE_END: str = "10:15"
+    NIFTY_BK_LAST_ENTRY: str = "14:45"      # last candle close that may buy
+    NIFTY_BK_EXIT: str = "15:15"
+    NIFTY_BK_LOTS: int = 1
+    NIFTY_BK_SL_PCT: float = 20.0           # on the premium; no target
+    NIFTY_BK_MIN_DAYS_TO_EXPIRY: int = 3
+
     # SwiftTrend Parameters
     SWIFTTREND_PERIOD: int = 100
     SWIFTTREND_BAND_MULTIPLIER: float = 2.5
