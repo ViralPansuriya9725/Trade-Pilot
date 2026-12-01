@@ -12,6 +12,9 @@ export const MCX_NAMES: Record<string, string> = {
 export const inr = (v: number, sign = false) =>
   `${sign && v > 0 ? "+" : v < 0 ? "−" : ""}₹${Math.abs(v).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 export const tone = (v: number) => (v > 0 ? "text-bullish" : v < 0 ? "text-bearish" : "text-white");
+/** Signed percentage of `base`, e.g. +12.50%; a dash when there is nothing to divide by. */
+export const pct = (v: number, base: number) =>
+  base > 0 ? `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs((v / base) * 100).toFixed(2)}%` : "—";
 export const hhmm = (iso?: string) =>
   iso ? new Date(iso).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false }) : "—";
 export const when = (iso?: string) =>
@@ -45,11 +48,11 @@ export function McxAccountCards({ d }: { d: McxAccountData | null }) {
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         <Card label="Virtual capital" value={a ? inr(a.equity) : "…"} sub={a ? `Started with ${inr(a.capital)}` : undefined} />
         <Card label="Today's P&L" value={a ? inr(a.today_pnl, true) : "…"} cls={a ? tone(a.today_pnl) : undefined}
-              sub={a ? `Closed today: ${a.today_trades}` : undefined} />
+              sub={a ? `${pct(a.today_pnl, a.capital)} on capital · closed ${a.today_trades}` : undefined} />
         <Card label="Open P&L" value={a ? inr(a.open_pnl, true) : "…"} cls={a ? tone(a.open_pnl) : undefined}
-              sub={a ? `Invested ${inr(a.invested)} · Cash ${inr(a.cash)}` : undefined} />
+              sub={a ? `${a.invested > 0 ? `${pct(a.open_pnl, a.invested)} on invested · ` : ""}Invested ${inr(a.invested)} · Cash ${inr(a.cash)}` : undefined} />
         <Card label="Total P&L" value={a ? inr(a.total_pnl, true) : "…"} cls={a ? tone(a.total_pnl) : undefined}
-              sub={a ? `${((a.total_pnl / a.capital) * 100).toFixed(2)}% on capital` : undefined} />
+              sub={a ? `${pct(a.total_pnl, a.capital)} on capital` : undefined} />
         <Card label="Win rate" value={s ? `${s.win_rate_pct}%` : "…"}
               sub={s ? `${s.trades} trades (${s.wins}W / ${s.losses}L)${s.profit_factor ? ` · PF ${s.profit_factor}` : ""}` : undefined} />
       </div>
@@ -111,6 +114,7 @@ export function McxAccountTables({
                 <th className="py-1 px-2 text-right">Stop</th>
                 <th className="py-1 px-2 text-right">Invested</th>
                 <th className="py-1 px-2 text-right">P&amp;L</th>
+                <th className="py-1 px-2 text-right" title="Profit or loss as a % of the amount invested, before charges">P&amp;L %</th>
                 <th className="py-1 px-2"></th>
               </tr>
             </thead>
@@ -148,6 +152,7 @@ export function McxAccountTables({
                   <td className="py-1.5 px-2 text-right text-bearish">{p.stop_loss}</td>
                   <td className="py-1.5 px-2 text-right">{inr(p.invested)}</td>
                   <td className={`py-1.5 px-2 text-right font-bold ${tone(p.pnl)}`}>{inr(p.pnl, true)}</td>
+                  <td className={`py-1.5 px-2 text-right font-bold ${tone(p.pnl)}`}>{pct(p.pnl, p.invested)}</td>
                   <td className="py-1.5 px-2 text-right">
                     <button
                       disabled={busy === p.id}
@@ -161,7 +166,7 @@ export function McxAccountTables({
               ))}
               {(d?.positions.length ?? 0) === 0 && (
                 <tr>
-                  <td colSpan={11} className="py-4 text-center text-mutedText">No open {label} trades.</td>
+                  <td colSpan={12} className="py-4 text-center text-mutedText">No open {label} trades.</td>
                 </tr>
               )}
             </tbody>
@@ -196,6 +201,7 @@ export function McxAccountTables({
                 <th className="py-1 px-2">Reason</th>
                 <th className="py-1 px-2 text-right">Charges</th>
                 <th className="py-1 px-2 text-right">Net P&amp;L</th>
+                <th className="py-1 px-2 text-right" title="Net profit or loss, after charges, as a % of the amount invested">Net %</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-surfaceBorder/60">
@@ -211,13 +217,14 @@ export function McxAccountTables({
                   <td className="py-1.5 px-2 text-mutedText">{(t.exit_reason ?? "").replace(/_/g, " ")}</td>
                   <td className="py-1.5 px-2 text-right text-mutedText">{inr(t.charges)}</td>
                   <td className={`py-1.5 px-2 text-right font-bold ${tone(t.net_pnl)}`}>
-                    {inr(t.net_pnl, true)} <span className="font-normal text-[10px]">({t.pnl_pct}%)</span>
+                    {inr(t.net_pnl, true)}
                   </td>
+                  <td className={`py-1.5 px-2 text-right font-bold ${tone(t.net_pnl)}`}>{pct(t.pnl_pct, 100)}</td>
                 </tr>
               ))}
               {(d?.history.length ?? 0) === 0 && (
                 <tr>
-                  <td colSpan={10} className="py-4 text-center text-mutedText">No {label} trades yet.</td>
+                  <td colSpan={11} className="py-4 text-center text-mutedText">No {label} trades yet.</td>
                 </tr>
               )}
             </tbody>
