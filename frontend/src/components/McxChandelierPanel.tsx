@@ -330,7 +330,7 @@ export default function McxChandelierPanel() {
       )}
 
       <p className="text-[10px] text-mutedText">
-        Chandelier Exit (everget, GPL-3.0) on each commodity&apos;s near-month future, closed bars only. Its own ₹10 lakh paper account and
+        Chandelier Exit (everget, GPL-3.0) on the future each option follows; a bar counts about 50 seconds after it closes, once its final price is confirmed. Its own ₹10 lakh paper account and
         trade record (data/mcx_chandelier/), not counted in the main auto trades. Real orders only if Live Trading is ON with
         &quot;Automatic strategies&quot; ticked. Settings: MCX_CE_* in .env.
       </p>

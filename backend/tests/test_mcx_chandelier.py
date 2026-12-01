@@ -191,3 +191,102 @@ def test_pick_expiry_modes(monkeypatch):
     assert mod.pick_expiry("GOLDM", now, 0, "AUTO") == "2026-11-27"
     assert mod.pick_expiry("GOLDM", now, 2, "NEAREST") == "2026-11-27"
     assert mod.pick_expiry("GOLDM", now, 2, "NEXT") == "2026-12-24"
+
+
+def _live_setup(monkeypatch, reads, now):
+    """One commodity whose last bar is taken from `reads`, one per download. Returns (trader, run, acted)."""
+    from datetime import timedelta
+    close = mod.bar_close_now(now, 15)
+    base = [100.0] * 40
+    acted, clock = [], [1000.0]
+
+    class Hist:
+        n = 0
+
+        async def get_candles(self, key, timeframe, limit):
+            closes = base + [reads[min(self.n, len(reads) - 1)]]
+            self.n += 1
+            t0 = close - timedelta(minutes=15 * len(closes))
+            return [SimpleNamespace(timestamp=t0 + timedelta(minutes=15 * i), high=c + 1, low=c - 1, close=c)
+                    for i, c in enumerate(closes)]
+
+    async def ensure():
+        return None
+
+    async def act(provider, engine, settings, sym, side, when):
+        acted.append(side)
+        return "ok"
+    monkeypatch.setattr(mod.mcx_master, "ensure", ensure)
+    monkeypatch.setattr(mod.mcx_master, "near_future", lambda s, n: {"key": "F", "expiry": "2026-12-18"})
+    monkeypatch.setattr(mod.mcx_master, "options", {})
+    monkeypatch.setattr(mod.mcx_master, "expiries", lambda s, n: [])
+    monkeypatch.setattr(mod, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    trader = mod.McxChandelier()
+    monkeypatch.setattr(trader, "_act", act)
+    hist = Hist()
+    st = _settings(MCX_CE_ENABLED=True, MCX_CE_TIMEFRAME="15m", MCX_CE_SYMBOLS="CRUDEOIL", MCX_CE_ATR_LENGTH=22,
+                   MCX_CE_ATR_MULT=3.0, MCX_CE_USE_CLOSE=True)
+
+    def run(seconds):
+        clock[0] = 1000.0 + seconds
+        asyncio.run(trader.tick(SimpleNamespace(historical=hist), FakeEngine([]), st, close + timedelta(seconds=seconds)))
+    return trader, run, acted, hist
+
+
+NOW = IST.localize(datetime(2026, 12, 1, 13, 30))
+
+
+def test_bar_is_not_read_until_it_has_settled_and_two_reads_agree(monkeypatch):
+    _, run, acted, hist = _live_setup(monkeypatch, [80.0], NOW)
+    run(2); run(24)
+    assert hist.n == 0                               # its last trades are still arriving
+    run(26)
+    assert hist.n == 1 and acted == []               # one read is not enough
+    run(40)
+    assert hist.n == 1                               # too soon: would only be the cached candles
+    run(52)
+    assert acted == ["PE"]
+    run(80); run(200)
+    assert acted == ["PE"] and hist.n == 2           # handled once
+
+
+def test_signal_in_an_uncorrected_bar_is_not_traded(monkeypatch):
+    # 30 Nov 13:30: the first read crossed the line, the final bar did not
+    _, run, acted, _ = _live_setup(monkeypatch, [80.0, 99.0, 99.0], NOW)
+    for sec in (26, 52, 78, 104):
+        run(sec)
+    assert acted == []
+
+
+def test_signal_that_appears_only_in_the_corrected_bar_is_traded(monkeypatch):
+    _, run, acted, _ = _live_setup(monkeypatch, [99.0, 80.0, 80.0], NOW)
+    for sec in (26, 52, 78):
+        run(sec)
+    assert acted == ["PE"]
+
+
+def test_a_confirmed_signal_after_the_fresh_window_is_not_traded(monkeypatch):
+    trader, run, acted, _ = _live_setup(monkeypatch, [80.0], NOW)
+    run(290); run(320)
+    assert acted == [] and "too old" in trader.state["CRUDEOIL"].signals[0]["action"]
+
+
+def test_signals_follow_the_options_own_future(monkeypatch):
+    from datetime import timedelta
+    now = IST.localize(datetime(2026, 12, 1, 14, 0))
+    fut = {k: {"key": k, "expiry_at": now + timedelta(days=d)} for k, d in (("DEC", 3), ("JAN", 35), ("FEB", 66))}
+    opts = {e: [{"expiry_at": now + timedelta(days=d), "underlying_key": k}]
+            for e, d, k in (("2026-12-29", 28, "JAN"), ("2027-01-29", 59, "FEB"))}
+    monkeypatch.setattr(mod.mcx_master, "by_key", fut)
+    monkeypatch.setattr(mod.mcx_master, "options", {"GOLDM": opts})
+    monkeypatch.setattr(mod.mcx_master, "expiries", lambda s, n: sorted(opts))
+    monkeypatch.setattr(mod.mcx_master, "near_future", lambda s, n: fut["DEC"])
+    cfg = mod.McxSettings(None, _settings())
+    pick = lambda eng: mod.McxChandelier.signal_future("GOLDM", eng, now, cfg)["key"]
+    assert pick(FakeEngine([])) == "JAN"             # what the 29 Dec option settles into, not the 4 Dec future
+    held = {"id": "1", "status": "OPEN", "strategy": "MCX_CE", "underlying": "GOLDM", "symbol": "GOLDM 29JAN 125000 CE",
+            "expiry": "2027-01-29"}
+    assert pick(FakeEngine([held])) == "FEB"         # the open trade's own future
+    assert pick(FakeEngine([dict(held, strategy="MANUAL")])) == "JAN"
+    monkeypatch.setattr(mod.mcx_master, "by_key", {})
+    assert pick(FakeEngine([])) == "DEC"             # unknown underlying: nearest future

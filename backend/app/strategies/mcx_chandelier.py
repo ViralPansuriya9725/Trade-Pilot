@@ -1,14 +1,16 @@
 """
 MCX auto-trading on the Chandelier Exit signal (see chandelier.py), one commodity at a time.
 
-At each completed bar of MCX_CE_TIMEFRAME on the commodity's near-month future:
+At each completed bar of MCX_CE_TIMEFRAME on the future the traded option settles into (its own
+underlying, not just the nearest one to expire):
   Buy signal  -> exit any open put from this strategy, buy the ATM call
   Sell signal -> exit any open call from this strategy, buy the ATM put
 Options only (premium paid, risk limited to it), MCX_CE_LOTS lots, option expiry at least
 MCX_CE_MIN_DAYS_TO_EXPIRY days away, a safety stop of MCX_CE_SL_PCT on the premium, no target.
 Intraday only: no buys after MCX_EOD_EXIT, and the position manager squares off MCX at that time.
 A signal is acted on only within FRESH_SECONDS of its bar closing, so a restart never trades
-an old signal. Paper trades; copied to the broker only when Live Trading is ON with "auto".
+an old signal. Upstox keeps correcting a bar for some seconds after it closes, so a bar counts only
+after SETTLE_SECONDS and once two separate reads of it agree. Paper trades; copied to the broker only when Live Trading is ON with "auto".
 """
 
 import json
@@ -27,7 +29,8 @@ logger = logging.getLogger("tradepilot")
 STRATEGY = "MCX_CE"
 TF_MINUTES = {"5m": 5, "15m": 15, "30m": 30, "1h": 60}
 FRESH_SECONDS = 300          # act on a signal only within 5 min of its bar closing
-REFETCH_SECONDS = 20         # while waiting for the just-closed bar to appear in Upstox's candles
+SETTLE_SECONDS = 25          # first read of a just-closed bar (seen still changing 20s after its close)
+REFETCH_SECONDS = 25         # between reads of it; longer than the 20s candle cache, so each is a fresh download
 
 
 MODES = ("LOTS", "AMOUNT")
@@ -118,6 +121,7 @@ class McxSettings:
 class SymState:
     done_close: Optional[datetime] = None        # bar close already handled
     last_fetch: float = 0.0
+    first_read: Optional[tuple] = None           # (contract, bar close, high, low, close) awaiting a second read that agrees
     status: Dict = field(default_factory=dict)   # shown on the dashboard
     signals: List[Dict] = field(default_factory=list)
 
@@ -164,6 +168,8 @@ class McxChandelier:
             return
         minutes = TF_MINUTES.get(settings.MCX_CE_TIMEFRAME, 15)
         close = bar_close_now(now, minutes)
+        if now - close < timedelta(seconds=SETTLE_SECONDS):
+            return                              # the bar's last trades are still arriving
         await mcx_master.ensure()
         for sym in self.symbols(settings):
             st = self.state.setdefault(sym, SymState())
@@ -176,8 +182,23 @@ class McxChandelier:
                 logger.exception("MCX_CE %s check failed", sym)
                 st.status["error"] = str(exc)[:200]
 
+    @staticmethod
+    def signal_future(sym: str, engine, now: datetime, cfg: "McxSettings") -> Optional[dict]:
+        """The future to read signals from: the underlying of the option held, else of the option a
+        new trade would buy, so entries and exits follow the price the premium follows. Falls back
+        to the nearest future."""
+        held = next((p.get("expiry") for p in engine.positions.values()
+                     if p["status"] == "OPEN" and p.get("strategy") == STRATEGY
+                     and (p.get("underlying") or p["symbol"].split(" ")[0]) == sym), None)
+        for exp in (held, pick_expiry(sym, now, cfg.min_days, cfg.expiry_mode)):
+            rows = mcx_master.options.get(sym, {}).get(exp) if exp else None
+            fut = mcx_master.by_key.get(rows[0]["underlying_key"]) if rows else None
+            if fut and fut["expiry_at"] > now:
+                return fut
+        return mcx_master.near_future(sym, now)
+
     async def _check(self, provider, engine, settings, sym, st, now, close, minutes) -> None:
-        fut = mcx_master.near_future(sym, now)
+        fut = self.signal_future(sym, engine, now, self.cfg or McxSettings(None, settings))
         if fut is None:
             st.status = {"symbol": sym, "error": "no MCX future found"}
             st.done_close = close
@@ -204,6 +225,13 @@ class McxChandelier:
             if now - close > timedelta(seconds=FRESH_SECONDS):
                 st.done_close = close        # that bar never came (no trades in it): move on
             return                          # just-closed bar not in Upstox's candles yet: try again shortly
+        read = (fut["key"], last_close, last.high, last.low, last.close)
+        if st.first_read != read:
+            if st.first_read and st.first_read[:2] == read[:2]:
+                logger.info("MCX_CE %s: Upstox corrected the %s bar, close %.2f -> %.2f", sym,
+                            last_close.strftime("%H:%M"), st.first_read[4], last.close)
+            st.first_read = read
+            return                              # act only when the next read is the same
         st.done_close = close
         if not (pt.buy or pt.sell):
             return
