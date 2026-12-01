@@ -215,7 +215,8 @@ export default function LiveTradingPanel() {
           Orders are LIMIT orders 2% beyond the live price.{" "}
           {d?.carry_forward
             ? "Product NRML / D, so they can be carried overnight."
-            : `Intraday only (MIS on Zerodha, I on Upstox): nothing is carried overnight; TradePilot sells everything at ${d?.eod_exit ?? "15:15"} (MCX ${d?.mcx_eod_exit ?? "22:50"}).`}{" "}
+            : `Intraday only (MIS on Zerodha, I on Upstox): TradePilot sells everything at ${d?.eod_exit ?? "15:15"} (MCX ${d?.mcx_eod_exit ?? "22:50"}).`}{" "}
+          {!d?.carry_forward && d?.carry_runners && "Exception: High Volume trades of 2+ lots are bought as NRML / D so their runner can be carried to the next session; the broker won't square those off, only TradePilot will, so it must be running at 15:15. "}
           A buy over the max per order stays paper only.
           Sells are never blocked and always go to the broker the position was bought on. {picked.length > 1 && "With several accounts picked, each one buys the same quantity and sells only what it holds; if one account fails the others still trade. "}
           Under SEBI&apos;s API rules a broker may only accept orders from a static IP you have registered in each account&apos;s

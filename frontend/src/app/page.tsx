@@ -88,6 +88,7 @@ import {
 } from "@/types";
 
 import LiveNews, { isAlertWorthy } from "@/components/LiveNews";
+import HvBtstPanel from "@/components/HvBtstPanel";
 import McxChandelierPanel from "@/components/McxChandelierPanel";
 import SkippedTradesBox from "@/components/SkippedTradesBox";
 import { setTheme, useTheme } from "@/lib/theme";
@@ -111,6 +112,7 @@ export default function TradePilotDashboard() {
     | "options"
     | "active"
     | "mcx"
+    | "hvbtst"
     | "paper"
     | "manual"
     | "news"
@@ -1081,6 +1083,7 @@ export default function TradePilotDashboard() {
           { id: "options", label: "Options Scanner & Greeks", icon: Layers },
           { id: "active", label: "Most Active Options", icon: Flame },
           { id: "mcx", label: "MCX Chandelier", icon: Gem },
+          { id: "hvbtst", label: "High Volume BTST", icon: Zap },
           { id: "paper", label: "Paper Trading Terminal", icon: Shield },
           { id: "manual", label: "Manual Trading", icon: DollarSign },
           { id: "news", label: "Live News", icon: Radio },
@@ -1225,7 +1228,7 @@ export default function TradePilotDashboard() {
                   Carried Forward Positions ({autoPositions.filter((p) => p.carried_forward).length})
                 </h3>
                 <span className="text-xs text-mutedText font-mono">
-                  Intraday only: nothing is carried · any leftover closes at the next market open
+                  Only High Volume runners are carried · any other leftover closes at the next market open
                 </span>
               </div>
               <div className="overflow-x-auto">
@@ -1472,6 +1475,12 @@ export default function TradePilotDashboard() {
           </div>
         )}
 
+        {activeTab === "hvbtst" && (
+          <div className="max-w-7xl mx-auto">
+            <HvBtstPanel />
+          </div>
+        )}
+
         {activeTab === "active" && (
           <div className="max-w-7xl mx-auto">
             <MostActiveOptions
@@ -1667,6 +1676,11 @@ export default function TradePilotDashboard() {
                     {highVolume.auto_trade.require_nifty && <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">NIFTY same way</span>}
                     <span className="px-2 py-0.5 rounded bg-bearish/10 text-bearish border border-bearish/30">Stop loss −{highVolume.auto_trade.sl_pct}%</span>
                     <span className="px-2 py-0.5 rounded bg-bullish/10 text-bullish border border-bullish/30">Target +{highVolume.auto_trade.target_pct}%</span>
+                    {highVolume.auto_trade.runner && (
+                      <span className="px-2 py-0.5 rounded bg-warning/10 text-warning border border-warning/30">
+                        Book {highVolume.auto_trade.runner.book_pct}%, trail the rest{highVolume.auto_trade.runner.carry ? " (BTST)" : ""}
+                      </span>
+                    )}
                     <span className="text-mutedText">· 1 trade per stock per day</span>
                   </>
                 ) : (

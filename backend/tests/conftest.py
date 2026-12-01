@@ -33,6 +33,13 @@ def _no_real_account_files(monkeypatch):
     monkeypatch.setattr(sizing, "mode", "AMOUNT")
     monkeypatch.setattr(sizing, "amount", 50000.0)
     monkeypatch.setattr(sizing, "lots", 1)
+    from app.paper_trading.runner_settings import FIELDS, runner_settings
+    monkeypatch.setattr(runner_settings, "path", None)
+    defaults = type(settings).model_fields
+    for name, *_ in FIELDS.values():
+        monkeypatch.setattr(settings, name, defaults[name].default)
+    import app.main as app_main
+    monkeypatch.setitem(app_main._nse_session, "day", None)
     from app.paper_trading.skip_log import skip_log
     monkeypatch.setattr(skip_log, "path", None)
     monkeypatch.setattr(skip_log, "rows", {})

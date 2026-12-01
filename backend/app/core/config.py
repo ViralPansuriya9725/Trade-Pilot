@@ -135,7 +135,14 @@ class Settings(BaseSettings):
     HV_ORB_REQUIRE_NIFTY: bool = True       # calls only while NIFTY is above its open, puts only while below
     HV_ORB_MIN_PREMIUM: float = 10.0
     HV_ORB_SL_PCT: float = 20.0             # stop loss on the option premium
-    HV_ORB_TARGET_PCT: float = 40.0         # target on the option premium (no trailing for this strategy)
+    HV_ORB_TARGET_PCT: float = 40.0         # target on the option premium: books HV_RUNNER_BOOK_PCT of the lots
+    # After the target the rest is a "runner" (Dec 2026 backtest, see paper_trading/runner.py)
+    HV_RUNNER_ENABLED: bool = True          # False = sell everything at the target
+    HV_RUNNER_BOOK_PCT: float = 50.0        # share of the lots sold at the target (a 1-lot trade sells everything)
+    HV_RUNNER_SL_PCT: float = 20.0          # stop loss on the rest moves to this % above the buy price...
+    HV_RUNNER_TRAIL_PCT: float = 25.0       # ...then trails this % below the highest premium
+    HV_CARRY_RUNNERS: bool = True           # carry runners (only runners) overnight; closed by 15:15 next session
+    HV_CARRY_MIN_DAYS: int = 2              # no carry with this many calendar days or fewer to expiry
 
     # ---- MCX Chandelier Exit (ATR 22 x 3.0 on close, like the TradingView script) on the near-month
     # future of each commodity: Buy -> ATM call, Sell -> ATM put; the opposite signal exits (and

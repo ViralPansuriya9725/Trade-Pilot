@@ -104,6 +104,8 @@ async def get_paper_positions():
                 trailing_active=bool(p.get("trailing_active")),
                 peak_price=round(p["peak_price"], 2) if p.get("peak_price") else None,
                 entry_no=int(p.get("entry_no") or 1),
+                runner=bool(p.get("runner")),
+                runner_active=bool(p.get("runner_active")),
                 live_status=(p.get("live") or {}).get("status"),
                 live_filled=int((p.get("live") or {}).get("filled", 0)) - int((p.get("live") or {}).get("sold", 0)),
                 live_detail=_live_detail(p),
@@ -556,6 +558,9 @@ async def get_high_volume():
         "enabled": settings.HV_ORB_ENABLED, "min_rvol": settings.HV_ORB_MIN_RVOL,
         "require_nifty": settings.HV_ORB_REQUIRE_NIFTY, "sl_pct": settings.HV_ORB_SL_PCT,
         "target_pct": settings.HV_ORB_TARGET_PCT, "min_premium": settings.HV_ORB_MIN_PREMIUM,
+        "runner": {"book_pct": settings.HV_RUNNER_BOOK_PCT, "sl_pct": settings.HV_RUNNER_SL_PCT,
+                   "trail_pct": settings.HV_RUNNER_TRAIL_PCT, "carry": settings.HV_CARRY_RUNNERS}
+        if settings.HV_RUNNER_ENABLED else None,
     }
     return out
 
@@ -581,3 +586,81 @@ async def set_sizing(body: SizingUpdate):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"status": "SUCCESS", "message": f"New trades: {sizing.describe()}.", **data}
+
+
+# ---------- High Volume BTST panel: part booking, trailing and overnight carry of HV_ORB trades
+class HvBtstUpdate(BaseModel):
+    runner: Optional[bool] = None
+    carry: Optional[bool] = None
+    sl_pct: Optional[float] = None
+    target_pct: Optional[float] = None
+    book_pct: Optional[float] = None
+    runner_sl_pct: Optional[float] = None
+    trail_pct: Optional[float] = None
+    min_days: Optional[int] = None
+
+
+@router.get("/hv-btst")
+async def get_hv_btst():
+    """High Volume trades only: settings, open positions by stage, and their own P&L and record.
+    They use the main paper account's cash (not a separate account)."""
+    from datetime import datetime
+    import pytz
+    from app.paper_trading.manual import market_open
+    from app.paper_trading.runner import days_to_expiry, keep_overnight, lots_to_book
+    from app.paper_trading.runner_settings import runner_settings
+    is_hv = lambda t: t.get("strategy") == "HV_ORB"
+    now = datetime.now(pytz.timezone("Asia/Kolkata"))
+    today = now.date().isoformat()
+    rows = []
+    for p in paper_engine.positions.values():
+        if p["status"] != "OPEN" or not is_hv(p):
+            continue
+        lot = p.get("lot_size", 1) or 1
+        carried = paper_engine.is_carried_forward(p, now.date())
+        runner = p.get("runner")
+        if p.get("runner_active"):
+            stage = "CARRIED" if carried else "RUNNER"
+        else:
+            stage = "FULL" if runner else "NO_SPLIT"
+        left = days_to_expiry(p.get("expiry"), today)
+        entry = p["entry_price"]
+        rows.append({
+            "id": p["id"], "symbol": p["symbol"], "stage": stage, "quantity": p["quantity"],
+            "initial_quantity": p.get("initial_quantity", p["quantity"]), "lots": p["quantity"] // lot,
+            "book_lots": lots_to_book(p["quantity"] // lot, runner["book_pct"]) if runner and stage == "FULL" else 0,
+            "entry": round(entry, 2), "ltp": round(p["current_price"], 2),
+            "change_pct": round((p["current_price"] / entry - 1) * 100, 2) if entry else 0.0,
+            "stop_loss": round(p["stop_loss"], 2),
+            "target": round(p["target_1"], 2) if p["target_1"] < paper_engine.NO_TARGET else None,
+            "peak": round(p["peak_price"], 2) if p.get("peak_price") else None,
+            "trail_pct": p.get("trail_pct"), "expiry": p.get("expiry"), "days_to_expiry": left,
+            "carry_tonight": keep_overnight(p, today, settings), "carry_ok": bool(p.get("carry_ok")),
+            "exit_day": p.get("runner_exit_day"), "opened_at": p["opened_at"],
+            "booked": round(sum(x["net_realized_pnl"] for x in p.get("partial_exits") or []), 2),
+            "open_pnl": round(p["unrealized_pnl"], 2), "live": (p.get("live") or {}).get("status"),
+        })
+    closed = sorted((t for t in paper_engine.closed_trades if is_hv(t)),
+                    key=lambda t: str(t.get("closed_at") or ""), reverse=True)
+    return {
+        "enabled": settings.HV_ORB_ENABLED, "min_rvol": settings.HV_ORB_MIN_RVOL,
+        "require_nifty": settings.HV_ORB_REQUIRE_NIFTY, "eod_exit": settings.OPTION_EOD_EXIT,
+        "market_open": market_open(now), "settings": runner_settings.as_dict(),
+        "today": paper_engine.today_pnl(where=is_hv), "summary": paper_engine.history_summary(closed),
+        "invested": round(sum(r["entry"] * r["quantity"] for r in rows), 2),
+        "open_pnl": round(sum(r["open_pnl"] for r in rows), 2),
+        "booked_open": round(sum(r["booked"] for r in rows), 2),
+        "positions": sorted(rows, key=lambda r: ("CARRIED", "RUNNER", "FULL", "NO_SPLIT").index(r["stage"])),
+        "history": closed[:100],
+    }
+
+
+@router.post("/hv-btst/settings")
+async def set_hv_btst(body: HvBtstUpdate):
+    """Change the plan for new High Volume trades. Open trades keep the plan they were bought with."""
+    from app.paper_trading.runner_settings import runner_settings
+    try:
+        data = runner_settings.update(body.dict(exclude_none=True))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"status": "SUCCESS", "message": "Saved. Applies to new High Volume trades.", **data}

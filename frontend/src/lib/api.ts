@@ -162,7 +162,7 @@ export interface HighVolume {
   stocks_tracked: number;
   calls: HighVolumeRow[];
   puts: HighVolumeRow[];
-  auto_trade?: { enabled: boolean; min_rvol: number; require_nifty: boolean; sl_pct: number; target_pct: number; min_premium: number };
+  auto_trade?: { enabled: boolean; min_rvol: number; require_nifty: boolean; sl_pct: number; target_pct: number; min_premium: number; runner?: { book_pct: number; sl_pct: number; trail_pct: number; carry: boolean } | null };
 }
 
 export async function fetchHighVolume(): Promise<HighVolume> {
@@ -590,6 +590,7 @@ export interface LiveState {
   names?: Record<string, string>;
   orders: LiveOrder[];
   carry_forward?: boolean;
+  carry_runners?: boolean;
   eod_exit?: string;
   mcx_eod_exit?: string;
 }
@@ -809,4 +810,75 @@ export async function fetchMostActive(sort: string, limit = 20, refresh = false)
   });
   if (!res.ok) throw new Error("Failed to fetch most-active options");
   return res.json();
+}
+
+// ---- High Volume BTST panel
+export interface HvBtstSettings {
+  runner: boolean;
+  carry: boolean;
+  sl_pct: number;
+  target_pct: number;
+  book_pct: number;
+  runner_sl_pct: number;
+  trail_pct: number;
+  min_days: number;
+}
+
+export interface HvBtstRow {
+  id: string;
+  symbol: string;
+  stage: "CARRIED" | "RUNNER" | "FULL" | "NO_SPLIT";
+  quantity: number;
+  initial_quantity: number;
+  lots: number;
+  book_lots: number;
+  entry: number;
+  ltp: number;
+  change_pct: number;
+  stop_loss: number;
+  target: number | null;
+  peak: number | null;
+  trail_pct: number | null;
+  expiry: string | null;
+  days_to_expiry: number | null;
+  carry_tonight: boolean;
+  carry_ok: boolean;
+  exit_day: string | null;
+  opened_at: string;
+  booked: number;
+  open_pnl: number;
+  live: string | null;
+}
+
+export interface HvBtst {
+  enabled: boolean;
+  min_rvol: number;
+  require_nifty: boolean;
+  eod_exit: string;
+  market_open: boolean;
+  settings: HvBtstSettings;
+  today: { today_pnl: number; today_booked: number; today_open_mtm: number; today_closed_count: number };
+  summary: TradeHistorySummary;
+  invested: number;
+  open_pnl: number;
+  booked_open: number;
+  positions: HvBtstRow[];
+  history: ClosedTrade[];
+}
+
+export async function fetchHvBtst(): Promise<HvBtst> {
+  const res = await fetch(`${API_BASE}/paper/hv-btst`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch High Volume BTST");
+  return res.json();
+}
+
+export async function setHvBtstSettings(body: Partial<HvBtstSettings>): Promise<HvBtstSettings & { message: string }> {
+  const res = await fetch(`${API_BASE}/paper/hv-btst/settings`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Could not save settings");
+  return data;
 }

@@ -262,7 +262,8 @@ class LiveTrader:
             inst = await ex.find(pos)
             qty = self._order_qty(pos, units, inst["per_lot"])
             price = round_tick(float(pos["current_price"] or pos["entry_price"]) * (1 + BUY_BUFFER), inst["tick"], up=True)
-            intraday = not settings.CARRY_FORWARD          # intraday product (MIS / I) when nothing is carried
+            # intraday product (MIS / I) unless the trade may be held overnight (a High Volume runner)
+            intraday = not (settings.CARRY_FORWARD or (settings.HV_CARRY_RUNNERS and pos.get("carry_ok")))
             oid = await ex.place(inst["symbol"], inst["exchange"], "BUY", qty, price, intraday=intraday)
             leg["orders"].append(oid)
             leg.update(broker=broker, intraday=intraday, tradingsymbol=inst["symbol"], exchange=inst["exchange"],

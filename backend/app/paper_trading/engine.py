@@ -151,7 +151,9 @@ class PaperTradingEngine:
 
         keep = where or (lambda _t: True)     # e.g. only manual trades
         closed = [t for t in self.closed_trades if closed_today(t) and keep(t)]
-        booked = sum(t["net_pnl"] for t in closed)
+        # parts booked on an earlier day were counted that day
+        booked = sum(t["net_pnl"] - sum(v for d, v in (t.get("booked_by_day") or {}).items() if d != iso)
+                     for t in closed)
         open_mtm = 0.0
         for p in self.positions.values():
             if p["status"] != "OPEN" or not keep(p):
@@ -365,11 +367,20 @@ class PaperTradingEngine:
             # 1. Stop Loss Hit Check (Conservative first check)
             if (is_long and low <= pos["stop_loss"]) or ((not is_long) and high >= pos["stop_loss"]):
                 reason = "TRAIL_STOP" if pos.get("trailing_active") else "STOP_LOSS"
-                self._close_position(pid, pos["stop_loss"], exit_reason=reason)
+                fill = pos["stop_loss"]
+                if is_long and self.is_carried_forward(pos):
+                    fill = min(fill, current_price)      # held overnight: a gap below the stop fills at the market
+                self._close_position(pid, fill, exit_reason=reason)
                 continue
 
             # 1b. Trailing stop (long): once up trail_start_pct, keep the stop trail_pct below the peak
             self._trail_stop(pos, high)
+
+            # 2. Book part at the target and let the rest run (High Volume trades)
+            if pos.get("runner") and not pos.get("runner_active"):
+                if is_long and high >= pos["target_1"]:
+                    self._start_runner(pid, high)
+                continue
 
             # 2a. Single profit-booking target: exit the whole position
             if pos.get("book_full_at_target"):
@@ -403,6 +414,22 @@ class PaperTradingEngine:
             if pos["target_2_hit"]:
                 if (is_long and high >= pos["target_3"]) or ((not is_long) and low <= pos["target_3"]):
                     self._close_position(pid, pos["target_3"], exit_reason="TARGET_3")
+
+    def _start_runner(self, position_id: str, high: float) -> None:
+        """Target hit: sell part of the lots, move the stop on the rest into profit and trail it."""
+        pos = self.positions[position_id]
+        plan, lot = pos["runner"], pos.get("lot_size", 1) or 1
+        book = int(pos["quantity"] // lot * plan["book_pct"] / 100.0) * lot
+        if book <= 0:                       # only 1 lot (left): it can't be split
+            self._close_position(position_id, pos["target_1"], exit_reason="TARGET")
+            return
+        price = pos["target_1"]
+        # state first: _book_partial saves the position, so a crash can't book the half twice
+        pos.update(runner_active=True, target_1_hit=True, target_1=self.NO_TARGET, trail_pct=plan["trail_pct"],
+                   trail_start_pct=0.0, trailing_active=True, peak_price=max(high, price),
+                   stop_loss=max(pos["stop_loss"], round(pos["entry_price"] * (1 + plan["sl_pct"] / 100.0), 2)))
+        self._book_partial(position_id, price, book, "TARGET_PARTIAL")
+        self._trail_stop(pos, high)
 
     def _trail_stop(self, pos: Dict, high: float) -> None:
         trail, start = pos.get("trail_pct") or 0.0, pos.get("trail_start_pct") or 0.0
@@ -471,6 +498,11 @@ class PaperTradingEngine:
         day = self._today_ist_iso()
         by_day[day] = by_day.get(day, 0.0) + net_pnl
 
+        # kept on the position (the audit log is in memory only), so the final trade record is
+        # complete even when TradePilot restarts between the part booking and the last exit
+        pos.setdefault("partial_exits", []).append({
+            "price": exit_price, "quantity": qty_to_book, "net_realized_pnl": net_pnl, "exit_reason": reason})
+
         self.trade_counter += 1
         self.audit_log.append({
             "id": self.trade_counter,
@@ -532,7 +564,8 @@ class PaperTradingEngine:
 
     def _record_closed_trade(self, pos: Dict) -> None:
         """One history row per finished trade: entry, average exit, invested, net P&L."""
-        exits = [a for a in self.audit_log if a["position_id"] == pos["id"]]
+        final = [a for a in self.audit_log if a["position_id"] == pos["id"]][-1:]
+        exits = list(pos.get("partial_exits") or []) + final
         qty = pos.get("initial_quantity") or sum(e["quantity"] for e in exits)
         exit_qty = sum(e["quantity"] for e in exits) or qty
         avg_exit = sum(e["price"] * e["quantity"] for e in exits) / exit_qty if exits else pos["current_price"]
@@ -560,6 +593,7 @@ class PaperTradingEngine:
             "exits": [{"reason": e["exit_reason"], "quantity": e["quantity"], "price": round(e["price"], 2)}
                       for e in exits],
             "expiry": pos.get("expiry"),
+            "booked_by_day": dict(pos.get("realized_by_day") or {}),
             "opened_at": _iso(pos["opened_at"]),
             "closed_at": _iso(pos.get("closed_at")),
         }
@@ -693,6 +727,8 @@ class PaperTradingEngine:
             return False, "Nothing to change."
         parts = []
         if new_t is not None:
+            if not pos.get("runner_active"):
+                pos.pop("runner", None)      # your own target replaces the part-booking plan
             pos["target_1"] = new_t
             if pos.get("book_full_at_target") is not True:
                 pos["book_full_at_target"] = True  # a manual target books the whole trade

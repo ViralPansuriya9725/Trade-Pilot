@@ -84,6 +84,8 @@ class PaperPositionSchema(BaseModel):
     trail_start_pct: Optional[float] = None
     trailing_active: bool = False         # stop has started trailing
     peak_price: Optional[float] = None
+    runner: bool = False                  # High Volume: books part at the target, trails the rest
+    runner_active: bool = False           # part already booked; the rest may be carried overnight
     entry_no: int = 1                     # 2, 3... = re-entry after a stop loss today
     live_status: Optional[str] = None      # LIVE TRADING: FILLED / PARTIAL / BLOCKED / FAILED ... (None = paper only)
     live_filled: int = 0                   # quantity actually held, all live accounts together

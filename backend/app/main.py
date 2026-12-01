@@ -365,6 +365,11 @@ async def _enter_options(provider, underlying: str, option_type: str, strategy: 
         if ok:
             opened += 1
             extra = {"spot_stop": spot_stop, "underlying": underlying} if spot_stop else {"underlying": underlying}
+            if strategy == "HV_ORB":
+                from app.paper_trading.runner import entry_fields
+                p = paper_engine.positions[pos_id]
+                extra.update(entry_fields(p["quantity"], p.get("lot_size", 1), opt.get("expiry"),
+                                          now_ist.date().isoformat(), settings))
             extra["entry_spot"] = opt.get("spot")      # stock price at the buy, for the position's stock chart
             extra["entry_no"] = max(1, pdh_detector.entries_today(underlying, now_ist.date())) if strategy in ("PDH_BREAKOUT", "PDL_BREAKDOWN") else 1
             if trail and settings.OPTION_TRAIL_SL_PCT > 0:
@@ -477,6 +482,24 @@ async def _enter_breakout_stock(symbol: str, event: str, ltp: float) -> None:
         })
 
 
+_nse_session: dict = {"day": None, "open": False, "checked": -1e9}
+
+
+async def _nse_session_today(provider, now_ist: datetime) -> bool:
+    """True once NSE is confirmed to be trading today (a weekday can still be an exchange holiday)."""
+    from app.paper_trading.manual import market_open as nse_open
+    if not nse_open(now_ist):
+        return False
+    day, t = now_ist.date(), asyncio.get_running_loop().time()
+    if _nse_session["day"] != day:
+        _nse_session.update(day=day, open=False, checked=-1e9)
+    if not _nse_session["open"] and t - _nse_session["checked"] >= 60:
+        _nse_session["checked"] = t
+        get_status = getattr(provider, "get_market_status", None)
+        _nse_session["open"] = True if get_status is None else (await get_status()).status == "OPEN"
+    return _nse_session["open"]
+
+
 async def _manage_option_positions(provider, now_ist: datetime, engine=None) -> None:
     """Mark open option positions to their live premium; square off breakout trades at EOD.
     `engine`: the paper account to manage (default: the main one)."""
@@ -509,6 +532,8 @@ async def _manage_option_positions(provider, now_ist: datetime, engine=None) -> 
         lambda p: p.get("is_option") and p.get("expiry") and p["expiry"] < today, "EXPIRED")
     if expired:
         logger.info("Closed %d option position(s) past expiry", expired)
+    from app.paper_trading import runner
+    from app.paper_trading.engine import opened_before
     nse = lambda p: p.get("exchange") != "MCX"     # MCX trades until 23:30, so it has its own close time
     if not settings.CARRY_FORWARD:
         # Intraday only: anything still open from an earlier day (e.g. TradePilot was off at the
@@ -516,11 +541,20 @@ async def _manage_option_positions(provider, now_ist: datetime, engine=None) -> 
         from app.paper_trading.manual import market_open as nse_open
         from app.paper_trading.mcx import market_open as mcx_open
 
-        from app.paper_trading.engine import opened_before
+        # A carried runner is held through the next session and closed at its square-off time
+        waiting = [p for p in engine.positions.values() if p["status"] == "OPEN" and p.get("runner_active")
+                   and not p.get("runner_exit_day") and opened_before(p, today)]
+        if waiting and await _nse_session_today(provider, now_ist):
+            for p in waiting:
+                engine.set_position_fields(p["id"], runner_exit_day=today)
 
         def leftover(p):
             if not opened_before(p, today):
                 return False
+            if runner.keep_overnight(p, today, settings):
+                return False
+            if p.get("runner_active") and p.get("carry_ok") and p.get("runner_exit_day") == today:
+                return False         # its exit session: sold by its stop or at the square-off below
             return mcx_open(now_ist) if p.get("exchange") == "MCX" else nse_open(now_ist)
 
         closed = engine.close_positions_where(leftover, "NOT_CARRIED")
@@ -537,7 +571,9 @@ async def _manage_option_positions(provider, now_ist: datetime, engine=None) -> 
                 lambda p: nse(p) and p.get("is_option") and (not p.get("expiry") or p["expiry"] <= today), "EXPIRY_CLOSE")
         else:
             # Intraday only: every NSE trade (auto and manual, options and stocks) is closed
-            closed = engine.close_positions_where(nse, "EOD_CLOSE")
+            # except High Volume runners, which may be carried to the next session
+            closed = engine.close_positions_where(
+                lambda p: nse(p) and not runner.keep_overnight(p, today, settings), "EOD_CLOSE")
         if closed:
             logger.info("EOD square-off: closed %d position(s)", closed)
     if now_ist.time() >= _hhmm(settings.MCX_EXPIRY_EXIT):
@@ -756,6 +792,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     provider = get_market_data_provider()
     connected = await provider.connect()
     logger.info("Market data provider: %s (connected=%s)", type(provider).__name__, connected)
+
+    from app.paper_trading import runner_settings  # noqa: F401  (applies the saved High Volume BTST settings)
 
     # 3. Start Market Scheduler
     scheduler.start()

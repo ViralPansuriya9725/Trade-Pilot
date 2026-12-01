@@ -197,6 +197,8 @@ export interface PaperPosition {
   trail_start_pct?: number | null;
   trailing_active?: boolean;
   peak_price?: number | null;
+  runner?: boolean;
+  runner_active?: boolean;
   entry_no?: number;
   live_status?: string | null;
   live_filled?: number;

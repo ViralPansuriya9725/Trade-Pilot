@@ -193,7 +193,8 @@ async def get_live():
             "upstox2_user": (broker_hub.get("upstox2").session() or {}).get("user_name"),
             "names": broker_hub.names(),
             "orders": live_trader.recent(100),
-            "carry_forward": settings.CARRY_FORWARD, "eod_exit": settings.OPTION_EOD_EXIT,
+            "carry_forward": settings.CARRY_FORWARD,
+            "carry_runners": settings.HV_RUNNER_ENABLED and settings.HV_CARRY_RUNNERS, "eod_exit": settings.OPTION_EOD_EXIT,
             "mcx_eod_exit": settings.MCX_EOD_EXIT}
 
 
