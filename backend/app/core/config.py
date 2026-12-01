@@ -104,7 +104,7 @@ class Settings(BaseSettings):
     PDH_STOCK_SL_PCT: float = 0.5
     # Entry filters + exit for PDH option buys (from the Nov 2026 no-look-ahead backtest)
     PDH_MIN_RVOL: float = 1.75              # volume so far today >= this x normal for the time of day (0 = off)
-    PDH_MIN_PREMIUM: float = 10.0           # skip options cheaper than this (0 = off)
+    PDH_MIN_PREMIUM: float = 0.01           # skip options cheaper than this (0 = off)
     PDH_REQUIRE_NIFTY_UP: bool = True       # only buy calls while NIFTY is above its day open
     PDH_STOP_MODE: str = "PREMIUM"             # "SPOT": exit when the stock falls back below PDH; "PREMIUM": OPTION_SL_PCT
     PDH_SPOT_STOP_PCT: float = 0.2          # SPOT stop: stock below previous-day high minus this %
@@ -133,7 +133,7 @@ class Settings(BaseSettings):
     HV_ORB_ENABLED: bool = True             # buy ATM call/put when a 3x-volume stock breaks its 09:15-09:30 range
     HV_ORB_MIN_RVOL: float = 3.0            # volume so far today >= this x normal for the time of day
     HV_ORB_REQUIRE_NIFTY: bool = True       # calls only while NIFTY is above its open, puts only while below
-    HV_ORB_MIN_PREMIUM: float = 10.0
+    HV_ORB_MIN_PREMIUM: float = 0.01        # skip options cheaper than this (0 = off)
     HV_ORB_SL_PCT: float = 20.0             # stop loss on the option premium
     HV_ORB_TARGET_PCT: float = 40.0         # target on the option premium: books HV_RUNNER_BOOK_PCT of the lots
     # After the target the rest is a "runner" (Dec 2026 backtest, see paper_trading/runner.py)

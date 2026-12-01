@@ -343,7 +343,7 @@ async def _enter_options(provider, underlying: str, option_type: str, strategy: 
         if min_premium and premium < min_premium:
             logger.info("%s %s: %s premium %.2f below minimum %.2f, skipped", strategy, underlying,
                         opt["name"], premium, min_premium)
-            _skip(strategy, underlying, f"{opt['name']}: premium ₹{premium:.2f} < ₹{min_premium:.0f}", option_type)
+            _skip(strategy, underlying, f"{opt['name']}: premium ₹{premium:.2f} < ₹{min_premium:g}", option_type)
             continue
         # Every buy: stop OPTION_SL_PCT below entry (or the stock-based stop), book the whole position at target
         sl = 0.0 if spot_stop else round(premium * (1 - (settings.OPTION_SL_PCT if sl_pct is None else sl_pct) / 100.0), 2)
