@@ -499,10 +499,35 @@ def _mcx_ce_position(p: dict) -> dict:
         "quantity": p["quantity"],
         "lots": p["quantity"] // max(1, int(p.get("lot_size") or 1)), "entry": round(p["entry_price"], 2),
         "ltp": round(p.get("current_price") or 0.0, 2), "stop_loss": round(p.get("stop_loss") or 0.0, 2),
+        "target": round(p["target_1"], 2) if p["target_1"] < paper_engine.NO_TARGET else None,
+        "own_levels": bool(p.get("manual_levels")),
         "invested": round(p["entry_price"] * p["quantity"], 2), "pnl": round(p.get("unrealized_pnl") or 0.0, 2),
         "opened_at": p["opened_at"].isoformat() if hasattr(p.get("opened_at"), "isoformat") else p.get("opened_at"),
         "live": (p.get("live") or {}).get("status"),
     }
+
+
+def _set_levels(engine, position_id: str, body: ExitLevels) -> dict:
+    ok, msg = engine.set_exit_levels(position_id, body.target, body.stop_loss, body.no_target)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"status": "SUCCESS", "message": msg}
+
+
+@router.post("/mcx-chandelier/positions/{position_id}/levels")
+async def mcx_chandelier_levels(position_id: str, body: ExitLevels):
+    """This open trade's own target / stop loss, in place of the account's percentages."""
+    return _set_levels(mcx_ce_engine, position_id, body)
+
+
+@router.post("/mcx-range/positions/{position_id}/levels")
+async def mcx_range_levels(position_id: str, body: ExitLevels):
+    return _set_levels(mcx_rb_engine, position_id, body)
+
+
+@router.post("/nifty-break/positions/{position_id}/levels")
+async def nifty_break_levels(position_id: str, body: ExitLevels):
+    return _set_levels(nifty_bk_engine, position_id, body)
 
 
 @router.get("/mcx-chandelier")

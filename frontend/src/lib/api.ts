@@ -213,6 +213,8 @@ export interface McxCePosition {
   entry: number;
   ltp: number;
   stop_loss: number;
+  target: number | null;
+  own_levels: boolean;
   invested: number;
   pnl: number;
   opened_at: string;
@@ -238,6 +240,22 @@ export async function setMcxChandelierSettings(body: Partial<McxCeSettings>): Pr
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.detail || "Could not save settings");
+  return data;
+}
+
+/** Set one open trade's own target / stop loss in a strategy account. */
+export async function setStrategyLevels(
+  account: "mcx-chandelier" | "mcx-range" | "nifty-break",
+  id: string,
+  levels: { target?: number; stop_loss?: number; no_target?: boolean }
+): Promise<{ message: string }> {
+  const res = await fetch(`${API_BASE}/paper/${account}/positions/${encodeURIComponent(id)}/levels`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(levels),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Could not update levels");
   return data;
 }
 

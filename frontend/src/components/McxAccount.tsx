@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useState } from "react";
-import { CandlestickChart, LineChart } from "lucide-react";
-import { McxAccountData } from "@/lib/api";
+import { CandlestickChart, LineChart, Pencil } from "lucide-react";
+import { McxAccountData, McxCePosition, setStrategyLevels } from "@/lib/api";
 import PositionChartModal from "@/components/PositionChartModal";
+import PositionLevelsModal from "@/components/PositionLevelsModal";
 
 export const MCX_NAMES: Record<string, string> = {
   GOLD: "Gold", GOLDM: "Gold Mini", SILVER: "Silver", SILVERM: "Silver Mini", CRUDEOIL: "Crude Oil", CRUDEOILM: "Crude Oil Mini",
@@ -60,6 +61,8 @@ export function McxAccountCards({ d }: { d: McxAccountData | null }) {
   );
 }
 
+const LEVELS_PATH = { mcx: "mcx-chandelier", mcxrb: "mcx-range", nifty: "nifty-break" } as const;
+
 /** Open positions (with Exit and charts) and the trade record of one MCX strategy's own paper account. */
 export function McxAccountTables({
   d,
@@ -77,6 +80,7 @@ export function McxAccountTables({
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [posChart, setPosChart] = useState<{ id: string; view: "option" | "stock" } | null>(null);
+  const [editing, setEditing] = useState<McxCePosition | null>(null);
   const s = d?.account.summary;
 
   const exit = async (id: string, symbol: string) => {
@@ -112,6 +116,7 @@ export function McxAccountTables({
                 <th className="py-1 px-2 text-right">Entry</th>
                 <th className="py-1 px-2 text-right">LTP</th>
                 <th className="py-1 px-2 text-right">Stop</th>
+                <th className="py-1 px-2 text-right">Target</th>
                 <th className="py-1 px-2 text-right">Invested</th>
                 <th className="py-1 px-2 text-right">P&amp;L</th>
                 <th className="py-1 px-2 text-right" title="Profit or loss as a % of the amount invested, before charges">P&amp;L %</th>
@@ -149,11 +154,30 @@ export function McxAccountTables({
                   <td className="py-1.5 px-2 text-right">{p.lots}</td>
                   <td className="py-1.5 px-2 text-right">{p.entry}</td>
                   <td className="py-1.5 px-2 text-right text-white">{p.ltp}</td>
-                  <td className="py-1.5 px-2 text-right text-bearish">{p.stop_loss}</td>
+                  <td className="py-1.5 px-2 text-right text-bearish whitespace-nowrap">
+                    {p.stop_loss > 0 ? p.stop_loss : "none"} <span className="text-[10px]">{p.stop_loss > 0 && `(${pct(p.stop_loss - p.entry, p.entry)})`}</span>
+                  </td>
+                  <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                    {p.target ? (
+                      <span className="text-bullish">
+                        {p.target} <span className="text-[10px]">({pct(p.target - p.entry, p.entry)})</span>
+                      </span>
+                    ) : (
+                      <span className="text-mutedText">none</span>
+                    )}
+                  </td>
                   <td className="py-1.5 px-2 text-right">{inr(p.invested)}</td>
-                  <td className={`py-1.5 px-2 text-right font-bold ${tone(p.pnl)}`}>{inr(p.pnl, true)}</td>
-                  <td className={`py-1.5 px-2 text-right font-bold ${tone(p.pnl)}`}>{pct(p.pnl, p.invested)}</td>
-                  <td className="py-1.5 px-2 text-right">
+                  <td className={`py-1.5 px-2 text-right whitespace-nowrap font-bold ${tone(p.pnl)}`}>{inr(p.pnl, true)}</td>
+                  <td className={`py-1.5 px-2 text-right whitespace-nowrap font-bold ${tone(p.pnl)}`}>{pct(p.pnl, p.invested)}</td>
+                  <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                    <button
+                      onClick={() => setEditing(p)}
+                      title="Set your own stop loss and target for this trade"
+                      className="px-2 py-0.5 mr-1 rounded text-[10px] font-bold border border-surfaceBorder text-mutedText hover:text-white"
+                    >
+                      <Pencil className="inline w-3 h-3 mr-1" />
+                      SL / Target
+                    </button>
                     <button
                       disabled={busy === p.id}
                       onClick={() => exit(p.id, p.symbol)}
@@ -166,7 +190,7 @@ export function McxAccountTables({
               ))}
               {(d?.positions.length ?? 0) === 0 && (
                 <tr>
-                  <td colSpan={12} className="py-4 text-center text-mutedText">No open {label} trades.</td>
+                  <td colSpan={13} className="py-4 text-center text-mutedText">No open {label} trades.</td>
                 </tr>
               )}
             </tbody>
@@ -216,10 +240,10 @@ export function McxAccountTables({
                   <td className="py-1.5 px-2 text-right">{t.exit_price}</td>
                   <td className="py-1.5 px-2 text-mutedText">{(t.exit_reason ?? "").replace(/_/g, " ")}</td>
                   <td className="py-1.5 px-2 text-right text-mutedText">{inr(t.charges)}</td>
-                  <td className={`py-1.5 px-2 text-right font-bold ${tone(t.net_pnl)}`}>
+                  <td className={`py-1.5 px-2 text-right whitespace-nowrap font-bold ${tone(t.net_pnl)}`}>
                     {inr(t.net_pnl, true)}
                   </td>
-                  <td className={`py-1.5 px-2 text-right font-bold ${tone(t.net_pnl)}`}>{pct(t.pnl_pct, 100)}</td>
+                  <td className={`py-1.5 px-2 text-right whitespace-nowrap font-bold ${tone(t.net_pnl)}`}>{pct(t.pnl_pct, 100)}</td>
                 </tr>
               ))}
               {(d?.history.length ?? 0) === 0 && (
@@ -231,6 +255,22 @@ export function McxAccountTables({
           </table>
         </div>
       </div>
+
+      {editing && (
+        <PositionLevelsModal
+          key={editing.id}
+          pos={editing}
+          ltp={d?.positions.find((p) => p.id === editing.id)?.ltp ?? editing.ltp}
+          save={(levels) => setStrategyLevels(LEVELS_PATH[chartAccount], editing.id, levels)}
+          onClose={() => setEditing(null)}
+          onSaved={(m) => {
+            setEditing(null);
+            setMsg(m);
+            setTimeout(() => setMsg(""), 6000);
+            reload();
+          }}
+        />
+      )}
 
       {posChart && (
         <PositionChartModal
