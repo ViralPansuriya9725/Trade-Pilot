@@ -41,8 +41,9 @@ class McxSettings:
     the dashboard and saved in data/mcx_chandelier/settings.json (the .env MCX_CE_* values are
     only the starting defaults)."""
 
-    def __init__(self, path: Optional[Path], defaults):
+    def __init__(self, path: Optional[Path], defaults, label: str = "MCX Chandelier"):
         self.path = path
+        self.label = label
         self.mode = "LOTS"
         self.lots = max(1, int(defaults.MCX_CE_LOTS))
         self.amount = 50_000.0
@@ -106,7 +107,7 @@ class McxSettings:
         if self.path:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps(self.as_dict()), encoding="utf-8")
-        logger.info("MCX Chandelier settings: %s", self.as_dict())
+        logger.info("%s settings: %s", self.label, self.as_dict())
         return self.as_dict()
 
     def describe(self) -> str:
@@ -183,12 +184,12 @@ class McxChandelier:
                 st.status["error"] = str(exc)[:200]
 
     @staticmethod
-    def signal_future(sym: str, engine, now: datetime, cfg: "McxSettings") -> Optional[dict]:
+    def signal_future(sym: str, engine, now: datetime, cfg: "McxSettings", strategy: str = STRATEGY) -> Optional[dict]:
         """The future to read signals from: the underlying of the option held, else of the option a
         new trade would buy, so entries and exits follow the price the premium follows. Falls back
         to the nearest future."""
         held = next((p.get("expiry") for p in engine.positions.values()
-                     if p["status"] == "OPEN" and p.get("strategy") == STRATEGY
+                     if p["status"] == "OPEN" and p.get("strategy") == strategy
                      and (p.get("underlying") or p["symbol"].split(" ")[0]) == sym), None)
         for exp in (held, pick_expiry(sym, now, cfg.min_days, cfg.expiry_mode)):
             rows = mcx_master.options.get(sym, {}).get(exp) if exp else None

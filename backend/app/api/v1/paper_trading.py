@@ -48,6 +48,17 @@ mcx_ce_engine = PaperTradingEngine(
     history_path=MCX_CE_HISTORY_FILE,
 )
 
+# MCX evening range break: its own paper account too (data/mcx_range/). Paper only, never live.
+MCX_RB_HISTORY_FILE = DEFAULT_HISTORY_FILE.parent / "mcx_range" / "trade_history.jsonl"
+from app.strategies.mcx_range import default_settings as _rb_defaults, mcx_range as _mcx_rb
+
+mcx_rb_settings = McxSettings(MCX_RB_HISTORY_FILE.parent / "settings.json", _rb_defaults(settings), "MCX Range Break")
+_mcx_rb.cfg = mcx_rb_settings
+mcx_rb_engine = PaperTradingEngine(
+    initial_capital=mcx_rb_settings.capital,
+    history_path=MCX_RB_HISTORY_FILE,
+)
+
 
 @router.get("/account", response_model=PaperAccountSummary)
 async def get_paper_account(source: str = "all"):
@@ -316,7 +327,7 @@ async def get_position_chart(position_id: str, view: str = "option", timeframe: 
                                                   _as_dt)
     from app.providers.factory import get_market_data_provider
     from app.strategies.hv_orb import IST
-    engine = mcx_ce_engine if account == "mcx" else paper_engine
+    engine = {"mcx": mcx_ce_engine, "mcxrb": mcx_rb_engine}.get(account, paper_engine)
     pos = engine.positions.get(position_id)
     if not pos or pos.get("status") != "OPEN":
         raise HTTPException(status_code=404, detail="Position not open")
@@ -444,11 +455,10 @@ async def manual_overview():
     }
 
 
-def _mcx_ce_account() -> dict:
-    """The MCX Chandelier paper account on its own: capital, cash, open P&L, today, all-time."""
+def _mcx_account(e) -> dict:
+    """An MCX strategy's paper account on its own: capital, cash, open P&L, today, all-time."""
     from datetime import datetime
     import pytz
-    e = mcx_ce_engine
     today = datetime.now(pytz.timezone("Asia/Kolkata")).date().isoformat()
     open_pos = [p for p in e.positions.values() if p["status"] == "OPEN"]
     invested = sum(p["entry_price"] * p["quantity"] for p in open_pos)
@@ -489,7 +499,7 @@ async def get_mcx_chandelier():
     direction / stop and signals, the account, its open positions and its own trade record."""
     from app.strategies.mcx_chandelier import mcx_chandelier
     out = mcx_chandelier.snapshot(settings, mcx_ce_engine)
-    out["account"] = _mcx_ce_account()
+    out["account"] = _mcx_account(mcx_ce_engine)
     out["positions"] = [_mcx_ce_position(p) for p in mcx_ce_engine.positions.values() if p["status"] == "OPEN"]
     out["history"] = list(reversed(mcx_ce_engine.closed_trades))[:300]
     from app.brokers.live import live_trader
@@ -525,6 +535,35 @@ async def set_mcx_chandelier_settings(body: McxCeSettingsUpdate):
 async def mcx_chandelier_exit(position_id: str, portion: str = "all"):
     """Exit one MCX Chandelier position by hand (all, or half in whole lots)."""
     ok, msg = mcx_ce_engine.manual_exit(position_id, portion)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"status": "SUCCESS", "message": msg}
+
+
+@router.get("/mcx-range")
+async def get_mcx_range():
+    """MCX evening range break (paper only): each commodity's range and breaks, its own account,
+    open positions and trade record."""
+    out = _mcx_rb.snapshot(settings, mcx_rb_engine)
+    out["account"] = _mcx_account(mcx_rb_engine)
+    out["positions"] = [_mcx_ce_position(p) for p in mcx_rb_engine.positions.values() if p["status"] == "OPEN"]
+    out["history"] = list(reversed(mcx_rb_engine.closed_trades))[:300]
+    return out
+
+
+@router.post("/mcx-range/settings")
+async def set_mcx_range_settings(body: McxCeSettingsUpdate):
+    try:
+        data = mcx_rb_settings.update(mcx_rb_engine, **body.model_dump())
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"status": "SUCCESS", "message": f"Saved: {mcx_rb_settings.describe()}, capital ₹{mcx_rb_settings.capital:,.0f}.",
+            **data}
+
+
+@router.post("/mcx-range/positions/{position_id}/exit")
+async def mcx_range_exit(position_id: str, portion: str = "all"):
+    ok, msg = mcx_rb_engine.manual_exit(position_id, portion)
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
     return {"status": "SUCCESS", "message": msg}

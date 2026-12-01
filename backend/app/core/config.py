@@ -158,6 +158,20 @@ class Settings(BaseSettings):
     MCX_CE_SL_PCT: float = 30.0             # safety stop on the option premium; the opposite signal is the main exit
     MCX_CE_MIN_DAYS_TO_EXPIRY: int = 2      # skip option expiries closer than this (theta)
 
+    # ---- MCX evening range break (PAPER ONLY, its own account): after the 15:00-18:00 range, a 15m
+    # close above it and above the EMA buys the ATM call, below both the ATM put; one trade a day each.
+    MCX_RB_ENABLED: bool = True
+    MCX_RB_CAPITAL: float = 1_000_000.0
+    MCX_RB_SYMBOLS: str = "GOLDM,SILVERM,CRUDEOIL"
+    MCX_RB_RANGE_START: str = "15:00"
+    MCX_RB_RANGE_END: str = "18:00"
+    MCX_RB_LAST_ENTRY: str = "21:30"        # last candle close that may buy
+    MCX_RB_EXIT: str = "22:30"
+    MCX_RB_EMA: int = 200                   # on 15m candles
+    MCX_RB_LOTS: int = 1
+    MCX_RB_SL_PCT: float = 20.0             # on the premium; no target
+    MCX_RB_MIN_DAYS_TO_EXPIRY: int = 2
+
     # SwiftTrend Parameters
     SWIFTTREND_PERIOD: int = 100
     SWIFTTREND_BAND_MULTIPLIER: float = 2.5

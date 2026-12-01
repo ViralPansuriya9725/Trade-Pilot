@@ -47,4 +47,8 @@ def _no_real_account_files(monkeypatch):
     monkeypatch.setattr(mcx_ce_engine, "open_path", None)
     monkeypatch.setattr(mcx_ce_engine.history, "path", None)
     monkeypatch.setattr(mcx_ce_settings, "path", None)
+    from app.api.v1.paper_trading import mcx_rb_engine, mcx_rb_settings
+    monkeypatch.setattr(mcx_rb_engine, "open_path", None)
+    monkeypatch.setattr(mcx_rb_engine.history, "path", None)
+    monkeypatch.setattr(mcx_rb_settings, "path", None)
     yield

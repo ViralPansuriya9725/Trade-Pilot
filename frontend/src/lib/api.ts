@@ -241,7 +241,7 @@ export async function setMcxChandelierSettings(body: Partial<McxCeSettings>): Pr
   return data;
 }
 
-export interface McxChandelier {
+export interface McxAccountData {
   account: {
     capital: number;
     cash: number;
@@ -256,6 +256,9 @@ export interface McxChandelier {
   };
   positions: McxCePosition[];
   history: McxCeTrade[];
+}
+
+export interface McxChandelier extends McxAccountData {
   settings: McxCeSettings;
   live?: { enabled: boolean; picked: boolean; real: boolean };
   enabled: boolean;
@@ -281,6 +284,58 @@ export async function fetchMcxChandelier(): Promise<McxChandelier> {
   const res = await fetch(`${API_BASE}/paper/mcx-chandelier`, { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to fetch MCX Chandelier Exit");
   return res.json();
+}
+
+export interface McxRangeSymbol {
+  symbol: string;
+  phase: "WAITING" | "FORMING" | "WATCHING" | "SIGNAL" | "TRADED" | "DONE" | "NO_RANGE" | "ERROR";
+  error: string | null;
+  future?: string | null;
+  price: number | null;
+  bar_close: string | null;
+  high: number | null;
+  low: number | null;
+  ema: number | null;
+  breaks: { at: string; side: "CE" | "PE"; price: number; agrees: boolean; action: string }[];
+  option_expiry?: string | null;
+  option_expiries?: string[];
+}
+
+/** MCX evening range break: paper only, its own account. */
+export interface McxRange extends McxAccountData {
+  settings: McxCeSettings;
+  enabled: boolean;
+  market_open: boolean;
+  range_start: string;
+  range_end: string;
+  last_entry: string;
+  exit: string;
+  ema: number;
+  symbols: McxRangeSymbol[];
+}
+
+export async function fetchMcxRange(): Promise<McxRange> {
+  const res = await fetch(`${API_BASE}/paper/mcx-range`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch MCX Range Break");
+  return res.json();
+}
+
+export async function setMcxRangeSettings(body: Partial<McxCeSettings>): Promise<McxCeSettings & { message: string }> {
+  const res = await fetch(`${API_BASE}/paper/mcx-range/settings`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Could not save settings");
+  return data;
+}
+
+export async function exitMcxRange(id: string): Promise<{ message: string }> {
+  const res = await fetch(`${API_BASE}/paper/mcx-range/positions/${encodeURIComponent(id)}/exit`, { method: "POST" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Exit failed");
+  return data;
 }
 
 export interface SkippedTrade {
@@ -355,7 +410,7 @@ export async function fetchPositionChart(
   id: string,
   view: "option" | "stock",
   timeframe: string,
-  account: "main" | "mcx" = "main"
+  account: "main" | "mcx" | "mcxrb" = "main"
 ): Promise<PositionChart> {
   const res = await fetch(`${API_BASE}/paper/positions/${encodeURIComponent(id)}/chart?view=${view}&timeframe=${timeframe}&account=${account}`, {
     cache: "no-store",
