@@ -661,7 +661,8 @@ async def get_high_volume():
         row["traded"] = hv_orb.traded_today(row["symbol"], now.date())
     out["auto_trade"] = {
         "enabled": settings.HV_ORB_ENABLED, "min_rvol": settings.HV_ORB_MIN_RVOL,
-        "require_nifty": settings.HV_ORB_REQUIRE_NIFTY, "sl_pct": settings.HV_ORB_SL_PCT,
+        "require_nifty": settings.HV_ORB_NIFTY_CALLS or settings.HV_ORB_NIFTY_PUTS,
+        "nifty_calls": settings.HV_ORB_NIFTY_CALLS, "nifty_puts": settings.HV_ORB_NIFTY_PUTS, "sl_pct": settings.HV_ORB_SL_PCT,
         "target_pct": settings.HV_ORB_TARGET_PCT, "min_premium": settings.HV_ORB_MIN_PREMIUM,
         "runner": {"book_pct": settings.HV_RUNNER_BOOK_PCT, "sl_pct": settings.HV_RUNNER_SL_PCT,
                    "trail_pct": settings.HV_RUNNER_TRAIL_PCT, "carry": settings.HV_CARRY_RUNNERS}
@@ -749,7 +750,8 @@ async def get_hv_btst():
                     key=lambda t: str(t.get("closed_at") or ""), reverse=True)
     return {
         "enabled": settings.HV_ORB_ENABLED, "min_rvol": settings.HV_ORB_MIN_RVOL,
-        "require_nifty": settings.HV_ORB_REQUIRE_NIFTY, "eod_exit": settings.OPTION_EOD_EXIT,
+        "require_nifty": settings.HV_ORB_NIFTY_CALLS or settings.HV_ORB_NIFTY_PUTS,
+        "nifty_calls": settings.HV_ORB_NIFTY_CALLS, "nifty_puts": settings.HV_ORB_NIFTY_PUTS, "eod_exit": settings.OPTION_EOD_EXIT,
         "market_open": market_open(now), "settings": runner_settings.as_dict(),
         "today": paper_engine.today_pnl(where=is_hv), "summary": paper_engine.history_summary(closed),
         "invested": round(sum(r["entry"] * r["quantity"] for r in rows), 2),

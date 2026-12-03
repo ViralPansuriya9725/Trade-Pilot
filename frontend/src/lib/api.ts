@@ -162,7 +162,7 @@ export interface HighVolume {
   stocks_tracked: number;
   calls: HighVolumeRow[];
   puts: HighVolumeRow[];
-  auto_trade?: { enabled: boolean; min_rvol: number; require_nifty: boolean; sl_pct: number; target_pct: number; min_premium: number; runner?: { book_pct: number; sl_pct: number; trail_pct: number; carry: boolean } | null };
+  auto_trade?: { enabled: boolean; min_rvol: number; require_nifty: boolean; nifty_calls?: boolean; nifty_puts?: boolean; sl_pct: number; target_pct: number; min_premium: number; runner?: { book_pct: number; sl_pct: number; trail_pct: number; carry: boolean } | null };
 }
 
 export async function fetchHighVolume(): Promise<HighVolume> {
@@ -940,6 +940,8 @@ export interface HvBtst {
   enabled: boolean;
   min_rvol: number;
   require_nifty: boolean;
+  nifty_calls?: boolean;
+  nifty_puts?: boolean;
   eod_exit: string;
   market_open: boolean;
   settings: HvBtstSettings;

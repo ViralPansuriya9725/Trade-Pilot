@@ -132,7 +132,9 @@ class Settings(BaseSettings):
     # High-volume opening-range break: auto option buys (Nov 2026 backtest: +Rs 19.6L/yr, PF 1.20)
     HV_ORB_ENABLED: bool = True             # buy ATM call/put when a 3x-volume stock breaks its 09:15-09:30 range
     HV_ORB_MIN_RVOL: float = 3.0            # volume so far today >= this x normal for the time of day
-    HV_ORB_REQUIRE_NIFTY: bool = True       # calls only while NIFTY is above its open, puts only while below
+    # NIFTY rule per side (Oct 2025 - Oct 2026 backtest: calls only +Rs 22.8L, both +Rs 19.3L, off +Rs 18.7L)
+    HV_ORB_NIFTY_CALLS: bool = True         # calls only while NIFTY is above its open
+    HV_ORB_NIFTY_PUTS: bool = False         # puts only while NIFTY is below its open
     HV_ORB_MIN_PREMIUM: float = 5.0         # skip options cheaper than this (0 = off)
     HV_ORB_SL_PCT: float = 20.0             # stop loss on the option premium
     HV_ORB_TARGET_PCT: float = 40.0         # target on the option premium: books HV_RUNNER_BOOK_PCT of the lots

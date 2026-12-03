@@ -96,17 +96,18 @@ class HVOpeningRangeBreak:
                 logger.warning("Could not save %s", self.state_path)
 
     def signal(self, symbol: str, day: date, ltp: float, change_pct: float, rvol: Optional[float],
-               nifty_side: int, min_rvol: float, require_nifty: bool = True) -> Optional[str]:
-        """'CE', 'PE' or None. nifty_side: +1 NIFTY above its open, -1 below, 0 unknown/flat."""
+               nifty_side: int, min_rvol: float, nifty_calls: bool = True, nifty_puts: bool = True) -> Optional[str]:
+        """'CE', 'PE' or None. nifty_side: +1 NIFTY above its open, -1 below, 0 unknown/flat.
+        nifty_calls: calls only while NIFTY is above its open; nifty_puts: puts only while below."""
         if self.traded_today(symbol, day) or rvol is None or rvol < min_rvol or not ltp:
             return None
         rng = self.range_for(symbol, day)
         if rng is None:
             return None
         high, low = rng
-        if ltp > high and change_pct > 0 and (not require_nifty or nifty_side > 0):
+        if ltp > high and change_pct > 0 and (not nifty_calls or nifty_side > 0):
             return "CE"
-        if ltp < low and change_pct < 0 and (not require_nifty or nifty_side < 0):
+        if ltp < low and change_pct < 0 and (not nifty_puts or nifty_side < 0):
             return "PE"
         return None
 

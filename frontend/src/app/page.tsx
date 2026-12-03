@@ -1682,7 +1682,13 @@ export default function TradePilotDashboard() {
                   <>
                     <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">Volume ≥ {highVolume.auto_trade.min_rvol}×</span>
                     <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">Breaks 09:15–09:30 high (call) / low (put)</span>
-                    {highVolume.auto_trade.require_nifty && <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">NIFTY same way</span>}
+                    {highVolume.auto_trade.require_nifty && (
+                      <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">
+                        {highVolume.auto_trade.nifty_calls === false ? "Puts: NIFTY below open"
+                          : highVolume.auto_trade.nifty_puts === false ? "Calls: NIFTY above open"
+                          : "NIFTY same way"}
+                      </span>
+                    )}
                     <span className="px-2 py-0.5 rounded bg-bearish/10 text-bearish border border-bearish/30">Stop loss −{highVolume.auto_trade.sl_pct}%</span>
                     <span className="px-2 py-0.5 rounded bg-bullish/10 text-bullish border border-bullish/30">Target +{highVolume.auto_trade.target_pct}%</span>
                     {highVolume.auto_trade.runner && (

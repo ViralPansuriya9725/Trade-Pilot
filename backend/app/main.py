@@ -194,7 +194,7 @@ async def _hv_orb_check(provider, now_ist: datetime, quotes: dict) -> None:
         if q is None or q.is_demo or q.freshness == "STALE":
             continue
         side = hv_orb.signal(sym, day, q.ltp, q.change_pct or 0.0, volume_leaders.rvol(sym, now_ist), nifty_side,
-                             settings.HV_ORB_MIN_RVOL, settings.HV_ORB_REQUIRE_NIFTY)
+                             settings.HV_ORB_MIN_RVOL, settings.HV_ORB_NIFTY_CALLS, settings.HV_ORB_NIFTY_PUTS)
         if not side:
             continue
         hi, lo = hv_orb.range_for(sym, day)

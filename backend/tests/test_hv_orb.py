@@ -48,6 +48,18 @@ def test_signal_rules_and_one_trade_per_day():
     assert sig(1405, 2.0, 3.5, +1) is None
 
 
+def test_nifty_rule_per_side():
+    s = HVOpeningRangeBreak()
+    s.set_range("AXISBANK", DAY, 1400.0, 1380.0)
+    calls_only = lambda ltp, chg, nifty: s.signal("AXISBANK", DAY, ltp, chg, 3.5, nifty, 3.0, True, False)
+    assert calls_only(1405, 2.0, -1) is None                # call still needs NIFTY above its open
+    assert calls_only(1405, 2.0, +1) == "CE"
+    assert calls_only(1375, -1.0, +1) == "PE"               # put taken whatever NIFTY does
+    assert calls_only(1375, -1.0, 0) == "PE"
+    off = lambda ltp, chg, nifty: s.signal("AXISBANK", DAY, ltp, chg, 3.5, nifty, 3.0, False, False)
+    assert off(1405, 2.0, -1) == "CE"
+
+
 class Prov:
     def __init__(self):
         self.bought = []
