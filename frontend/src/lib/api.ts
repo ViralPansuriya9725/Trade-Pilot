@@ -274,6 +274,7 @@ export interface McxRange extends McxAccountData {
   range_end: string;
   last_entry: string;
   exit: string;
+  carry_symbols?: string[];
   ema: number;
   symbols: McxRangeSymbol[];
 }
@@ -848,6 +849,7 @@ export async function fetchTradeHistory(
   daily: DailyPnl[];
   account: HistoryAccountPnl;
   by_source?: { auto: SourceSummary; manual: SourceSummary };
+  by_strategy?: StrategySideSummary[];
 }> {
   const res = await fetch(`${API_BASE}/paper/history?days=${days}&source=${source}`, { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to fetch trade history");
@@ -969,4 +971,16 @@ export async function setHvBtstSettings(body: Partial<HvBtstSettings>): Promise<
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Could not save settings");
   return data;
+}
+
+export interface StrategySideSummary {
+  strategy: string;
+  side: string;
+  label: string;
+  trades: number;
+  wins: number;
+  losses: number;
+  win_rate_pct: number;
+  net_pnl: number;
+  profit_factor: number | null;
 }

@@ -70,6 +70,7 @@ import {
   fetchTradeHistory,
   ClosedTrade,
   SourceSummary,
+  StrategySideSummary,
   TradeHistorySummary,
   DailyPnl,
   HistoryAccountPnl,
@@ -144,6 +145,7 @@ export default function TradePilotDashboard() {
     daily?: DailyPnl[];
     account?: HistoryAccountPnl;
     by_source?: { auto: SourceSummary; manual: SourceSummary };
+    by_strategy?: StrategySideSummary[];
   } | null>(null);
   const [historySource, setHistorySource] = useState<"all" | "auto" | "manual">("all");
 
@@ -1978,6 +1980,28 @@ export default function TradePilotDashboard() {
                     </div>
                   </button>
                 ))}
+              </div>
+            )}
+
+            {/* ---- Each strategy, calls and puts apart, for the selected period ---- */}
+            {!!history?.by_strategy?.length && (
+              <div className="bg-surface border border-surfaceBorder rounded-lg p-3">
+                <div className="text-xs font-mono uppercase text-mutedText mb-2">By strategy · calls vs puts</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                  {history.by_strategy.map((r) => (
+                    <div key={`${r.strategy}-${r.side}`} className="border border-surfaceBorder rounded p-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-mono">{r.label}</span>
+                        <span className={`text-sm font-bold tabular-nums ${pnlCls(r.net_pnl)}`}>{signedInr(r.net_pnl)}</span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap gap-x-3 text-[11px] font-mono text-mutedText">
+                        <span>{r.trades} trades</span>
+                        <span>Win {r.win_rate_pct.toFixed(1)}%</span>
+                        <span>PF {r.profit_factor ?? "–"}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
 

@@ -8,7 +8,9 @@ Live Trading, and brokers/live.py refuses the strategy as well.
   Put        after the range, a candle closes below the range low, and below the EMA
 Only the first close beyond each side counts (if the EMA disagrees that side is used up), no signal
 after MCX_RB_LAST_ENTRY, one trade per commodity per day. Exits: the stop loss on the premium, an
-optional target, else MCX_RB_EXIT.
+optional target, else MCX_RB_EXIT. A commodity in MCX_RB_CARRY_SYMBOLS is held overnight instead: it
+ends at its stop loss or target, on a later day's opposite signal (closed and the new side bought), or
+on the option's expiry day; a later day's same-side signal keeps the trade already held.
 
 The day's signal is worked out from the candles alone, so a restart never trades an old one or
 takes a second trade. A candle counts only once its final price is confirmed (see mcx_chandelier).
@@ -110,6 +112,18 @@ class McxRange:
     def _mine(p: dict, sym: Optional[str] = None) -> bool:
         return p.get("strategy") == STRATEGY and (sym is None or (p.get("underlying") or p["symbol"].split(" ")[0]) == sym)
 
+    @staticmethod
+    def carry_symbols(settings) -> List[str]:
+        return [s.strip().upper() for s in getattr(settings, "MCX_RB_CARRY_SYMBOLS", "").split(",") if s.strip()]
+
+    @classmethod
+    def carried(cls, p: dict, settings) -> bool:
+        """An MCX_RB position whose commodity is carried overnight."""
+        return p.get("strategy") == STRATEGY and (p.get("underlying") or p["symbol"].split(" ")[0]) in cls.carry_symbols(settings)
+
+    def held(self, engine, sym: str) -> List[dict]:
+        return [p for p in engine.positions.values() if p["status"] == "OPEN" and self._mine(p, sym)]
+
     def traded_today(self, engine, sym: str, now: datetime) -> bool:
         rows = list(engine.positions.values()) + list(engine.closed_trades)
         return any(self._mine(p, sym) and engine.opened_on_ist(p) == now.date() for p in rows)
@@ -121,7 +135,8 @@ class McxRange:
         # Exits first, so trades still close when the strategy is switched off
         today = now.date().isoformat()
         closed = engine.close_positions_where(
-            lambda p: self._mine(p) and (now.time() >= hhmm(settings.MCX_RB_EXIT) or opened_before(p, today)), "EOD_CLOSE")
+            lambda p: self._mine(p) and not self.carried(p, settings)
+            and (now.time() >= hhmm(settings.MCX_RB_EXIT) or opened_before(p, today)), "EOD_CLOSE")
         if closed:
             logger.info("MCX_RB square-off: closed %d position(s)", closed)
         if not settings.MCX_RB_ENABLED or now.time() < hhmm(settings.MCX_RB_RANGE_START) or now.time() >= hhmm(settings.MCX_RB_EXIT):
@@ -182,6 +197,14 @@ class McxRange:
             return "already traded today"
         if not (settings.ENABLE_AUTO_PAPER_TRADING and engine.risk_manager.is_trading_allowed):
             return "not bought: auto trading is paused"
+        held = self.held(engine, sym)
+        if any(p["symbol"].endswith(side) for p in held):
+            return f"holding the {side} carried from an earlier day"
+        reversed_ = ""
+        if held:                                 # a carried trade on the other side: the new signal closes it
+            ids = {p["id"] for p in held}
+            engine.close_positions_where(lambda p: p["id"] in ids, "REVERSE")
+            reversed_ = f"closed the carried {'PE' if side == 'CE' else 'CE'}, "
         exp = pick_expiry(sym, now, cfg.min_days, cfg.expiry_mode)
         if exp is None:
             return f"not bought: no option expiry for the {cfg.expiry_mode.lower()} setting"
@@ -196,8 +219,8 @@ class McxRange:
                                    False, settings, now=now, strategy=STRATEGY,
                                    capital_per_trade=cfg.amount if cfg.mode == "AMOUNT" else None)
         except ValueError as exc:
-            return f"not bought: {exc}"
-        return f"bought {res['symbol']} x{res['lots']} lot(s) @ {res['fill_price']}"
+            return f"{reversed_}not bought: {exc}"
+        return f"{reversed_}bought {res['symbol']} x{res['lots']} lot(s) @ {res['fill_price']}"
 
     def _symbol(self, sym: str, settings, engine, cfg, now: datetime) -> dict:
         st = self.state.get(sym, SymState())
@@ -238,6 +261,7 @@ class McxRange:
         return {"enabled": settings.MCX_RB_ENABLED, "market_open": market_open(now), "settings": cfg.as_dict(),
                 "range_start": settings.MCX_RB_RANGE_START, "range_end": settings.MCX_RB_RANGE_END,
                 "last_entry": settings.MCX_RB_LAST_ENTRY, "exit": settings.MCX_RB_EXIT, "ema": settings.MCX_RB_EMA,
+                "carry_symbols": self.carry_symbols(settings),
                 "symbols": [self._symbol(s, settings, engine, cfg, now) for s in self.symbols(settings)]}
 
 

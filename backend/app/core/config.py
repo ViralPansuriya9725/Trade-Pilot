@@ -168,7 +168,11 @@ class Settings(BaseSettings):
     MCX_RB_RANGE_START: str = "15:00"
     MCX_RB_RANGE_END: str = "18:00"
     MCX_RB_LAST_ENTRY: str = "21:30"        # last candle close that may buy
-    MCX_RB_EXIT: str = "22:30"
+    MCX_RB_EXIT: str = "22:30"              # intraday square-off (commodities not in MCX_RB_CARRY_SYMBOLS)
+    # Carried overnight instead: exits are the stop loss, target, the opposite signal on a later day, or the
+    # option's expiry day (MCX_EXPIRY_EXIT). Dec 2026 backtest: carry GOLDM +2.0L / SILVERM +4.4L vs intraday
+    # +7k / +37k; CRUDEOIL better intraday (+28k vs -2k). Empty = every commodity intraday.
+    MCX_RB_CARRY_SYMBOLS: str = "GOLDM,SILVERM"
     MCX_RB_EMA: int = 200                   # on 15m candles
     MCX_RB_LOTS: int = 1
     MCX_RB_SL_PCT: float = 20.0             # on the premium; no target

@@ -548,8 +548,13 @@ async def _manage_option_positions(provider, now_ist: datetime, engine=None) -> 
             for p in waiting:
                 engine.set_position_fields(p["id"], runner_exit_day=today)
 
+        def carried_mcx_rb(p):
+            # MCX range break commodities in MCX_RB_CARRY_SYMBOLS carry overnight; their expiry close still applies
+            from app.strategies.mcx_range import McxRange
+            return McxRange.carried(p, settings)
+
         def leftover(p):
-            if not opened_before(p, today):
+            if not opened_before(p, today) or carried_mcx_rb(p):
                 return False
             if runner.keep_overnight(p, today, settings):
                 return False
@@ -561,7 +566,7 @@ async def _manage_option_positions(provider, now_ist: datetime, engine=None) -> 
         if closed:
             logger.info("Intraday only: closed %d position(s) left over from an earlier day", closed)
         if now_ist.time() >= _hhmm(settings.MCX_EOD_EXIT):
-            closed = engine.close_positions_where(lambda p: p.get("exchange") == "MCX", "EOD_CLOSE")
+            closed = engine.close_positions_where(lambda p: p.get("exchange") == "MCX" and not carried_mcx_rb(p), "EOD_CLOSE")
             if closed:
                 logger.info("MCX intraday square-off: closed %d position(s)", closed)
     if now_ist.time() >= _hhmm(settings.OPTION_EOD_EXIT):

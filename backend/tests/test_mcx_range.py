@@ -170,6 +170,52 @@ def test_squared_off_at_2230_even_when_switched_off(monkeypatch, tmp_path):
     assert b.eng.closed_trades[-1]["exit_reason"] == "EOD_CLOSE"
 
 
+def test_carry_forward_holds_overnight(monkeypatch, tmp_path):
+    b = setup(monkeypatch, tmp_path, [100, 101.5])
+    b.cfg.MCX_RB_CARRY_SYMBOLS = "GOLDM,CRUDEOIL"
+    b.run(at(18, 30, 26)); b.run(at(18, 30, 52))
+    for t in (at(22, 30), at(23, 0), at(23, 29)):
+        b.run(t)
+    b.run(at(9, 5) + timedelta(days=1))                    # next morning: still held
+    assert len([p for p in b.eng.positions.values() if p["status"] == "OPEN"]) == 1
+    assert b.trader.snapshot(b.cfg, b.eng, at(18, 34))["carry_symbols"] == ["GOLDM", "CRUDEOIL"]
+
+
+def test_default_carries_metals_only():
+    assert CFG.MCX_RB_CARRY_SYMBOLS == "GOLDM,SILVERM"
+    pos = lambda s: {"strategy": "MCX_RB", "symbol": f"{s} 16DEC 100 CE"}
+    assert mod.McxRange.carried(pos("SILVERM"), CFG) and mod.McxRange.carried(pos("GOLDM"), CFG)
+    assert not mod.McxRange.carried(pos("CRUDEOIL"), CFG)
+    assert not mod.McxRange.carried({"strategy": "MCX_CE", "symbol": "GOLDM 29DEC 100 CE"}, CFG)
+
+
+def _next_day_signal(b, side):
+    from app.strategies.mcx_chandelier import McxSettings
+    cfg = McxSettings(None, mod.default_settings(b.cfg))
+    prov = SimpleNamespace(auth=SimpleNamespace(get_token=lambda: "t"))
+    return asyncio.run(b.trader._act(prov, b.eng, b.cfg, cfg, "CRUDEOIL", side, at(18, 30) + timedelta(days=1)))
+
+
+def test_carried_trade_kept_on_same_side_signal(monkeypatch, tmp_path):
+    b = setup(monkeypatch, tmp_path, [100, 101.5])
+    b.cfg.MCX_RB_CARRY_SYMBOLS = "CRUDEOIL"
+    b.run(at(18, 30, 26)); b.run(at(18, 30, 52))
+    msg = _next_day_signal(b, "CE")
+    assert "holding the CE" in msg and len(b.acted) == 1
+    assert len([p for p in b.eng.positions.values() if p["status"] == "OPEN"]) == 1
+
+
+def test_carried_trade_reversed_on_opposite_signal(monkeypatch, tmp_path):
+    b = setup(monkeypatch, tmp_path, [100, 101.5])
+    b.cfg.MCX_RB_CARRY_SYMBOLS = "CRUDEOIL"
+    b.run(at(18, 30, 26)); b.run(at(18, 30, 52))
+    msg = _next_day_signal(b, "PE")
+    assert msg.startswith("closed the carried CE, bought")
+    assert b.eng.closed_trades[-1]["exit_reason"] == "REVERSE"
+    open_ = [p for p in b.eng.positions.values() if p["status"] == "OPEN"]
+    assert len(open_) == 1 and open_[0]["symbol"].endswith("PE")
+
+
 def test_phases(monkeypatch, tmp_path):
     b = setup(monkeypatch, tmp_path, [100])
     phase = lambda h, m: b.trader.snapshot(b.cfg, b.eng, at(h, m))["symbols"][0]["phase"]

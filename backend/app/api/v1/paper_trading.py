@@ -173,6 +173,20 @@ async def get_trade_history(days: int = 0, source: str = "all"):
         opn = [p for p in open_pos if pick(p)]
         by_source[name] = dict(paper_engine.history_summary(part), open_count=len(opn),
                                open_pnl=round(sum(p["unrealized_pnl"] for p in opn), 2))
+    # Each auto strategy split into calls and puts, for the same period (e.g. PDH calls vs PDL puts)
+    names = {"PDH_BREAKOUT": "PDH", "PDL_BREAKDOWN": "PDL", "HV_ORB": "High Volume"}
+    groups = {}
+    for t in trades:
+        if is_manual(t):
+            continue
+        sym = str(t.get("symbol") or "")
+        side = "calls" if sym.endswith("CE") else "puts" if sym.endswith("PE") else "stock"
+        strat = t.get("strategy") or "OTHER"
+        groups.setdefault((strat, side), []).append(t)
+    by_strategy = sorted(
+        ({"strategy": strat, "side": side, "label": f"{names.get(strat, strat)} {side}",
+          **paper_engine.history_summary(part)} for (strat, side), part in groups.items()),
+        key=lambda r: -r["trades"])
     source = (source or "all").lower()
     if source == "manual":
         trades = [t for t in trades if is_manual(t)]
@@ -208,7 +222,7 @@ async def get_trade_history(days: int = 0, source: str = "all"):
         **paper_engine.today_pnl(),
     }
     return {"summary": paper_engine.history_summary(trades), "trades": trades, "daily": daily, "account": account,
-            "by_source": by_source, "source": source}
+            "by_source": by_source, "by_strategy": by_strategy, "source": source}
 
 
 @router.get("/trades", response_model=List[PaperTradeAuditSchema])
