@@ -180,7 +180,7 @@ class Settings(BaseSettings):
 
     # ---- NIFTY break (PAPER ONLY, its own account): a 15m close beyond both the opening range
     # (09:15-10:15) and the previous day's high / low buys the ATM call / put; each side once a day.
-    NIFTY_BK_ENABLED: bool = True
+    NIFTY_BK_ENABLED: bool = False          # switched off 4 Dec 2026 (tab removed from the dashboard)
     NIFTY_BK_CAPITAL: float = 1_000_000.0
     NIFTY_BK_RANGE_END: str = "10:15"
     NIFTY_BK_LAST_ENTRY: str = "14:45"      # last candle close that may buy

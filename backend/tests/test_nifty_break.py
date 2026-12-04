@@ -108,7 +108,7 @@ def setup(monkeypatch, tmp_path, rest, reads=None, oi=(5e6, 4e6), real_buy=False
     if not real_buy:
         monkeypatch.setattr(mod, "buy_option", buy)
     monkeypatch.setattr(mod, "time", SimpleNamespace(monotonic=lambda: clock[0]))
-    cfg = CFG.model_copy(update={"ENABLE_AUTO_PAPER_TRADING": True})
+    cfg = CFG.model_copy(update={"ENABLE_AUTO_PAPER_TRADING": True, "NIFTY_BK_ENABLED": True})
 
     async def sub(keys, mode=""):
         return None
