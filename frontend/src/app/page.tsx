@@ -93,6 +93,7 @@ import HvBtstPanel from "@/components/HvBtstPanel";
 import McxRangePanel from "@/components/McxRangePanel";
 import NiftyBreakPanel from "@/components/NiftyBreakPanel";
 import NiftyCrossPanel from "@/components/NiftyCrossPanel";
+import SkippedResultPanel from "@/components/SkippedResultPanel";
 import SkippedTradesBox from "@/components/SkippedTradesBox";
 import { setTheme, useTheme } from "@/lib/theme";
 import MostActiveOptions from "@/components/MostActiveOptions";
@@ -117,6 +118,7 @@ export default function TradePilotDashboard() {
     | "mcxrb"
     | "niftybk"
     | "niftyxo"
+    | "skipped"
     | "hvbtst"
     | "paper"
     | "manual"
@@ -1096,6 +1098,7 @@ export default function TradePilotDashboard() {
           { id: "manual", label: "Manual Trading", icon: DollarSign },
           { id: "news", label: "Live News", icon: Radio },
           { id: "history", label: "Trade History & P&L", icon: History },
+          { id: "skipped", label: "Skipped Trades Result", icon: XCircle },
           { id: "brokers", label: "Brokers", icon: Briefcase },
           { id: "settings", label: "API & Daily Routine", icon: ExternalLink },
         ].map((tab) => {
@@ -1492,6 +1495,12 @@ export default function TradePilotDashboard() {
         {activeTab === "niftyxo" && (
           <div className="max-w-7xl mx-auto">
             <NiftyCrossPanel />
+          </div>
+        )}
+
+        {activeTab === "skipped" && (
+          <div className="max-w-7xl mx-auto">
+            <SkippedResultPanel />
           </div>
         )}
 

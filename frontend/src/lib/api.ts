@@ -432,6 +432,43 @@ export async function fetchSkippedTrades(): Promise<{ day: string; total: number
   return res.json();
 }
 
+/** One skipped signal replayed on the real option prices it would have bought. */
+export interface SkipReplay {
+  status: "DONE" | "OPEN" | "REFUSED" | "NOT_TRADED" | "NO_DATA" | "ERROR";
+  note?: string;
+  option?: string;
+  spot?: number;
+  entry?: number;
+  exit?: number;
+  exit_reason?: string;
+  exit_time?: string;
+  lots?: number;
+  quantity?: number;
+  net_pnl?: number;
+  pnl_pct?: number;
+}
+
+export interface SkippedReplayRow extends SkippedTrade {
+  key: string;
+  group: string;
+  replay: SkipReplay | null;
+}
+
+export interface SkippedReplay {
+  day: string;
+  updated: string | null;
+  running: boolean;
+  total: { signals: number; priced: number; wins: number; net_pnl: number; open: number; not_priced: number };
+  groups: { group: string; trades: number; wins: number; net_pnl: number; open: number }[];
+  rows: SkippedReplayRow[];
+}
+
+export async function fetchSkippedReplay(refresh = false): Promise<SkippedReplay> {
+  const res = await fetch(`${API_BASE}/paper/skipped/replay${refresh ? "?refresh=true" : ""}`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch skipped trade results");
+  return res.json();
+}
+
 export interface NewsItem {
   id: string;
   source: string;

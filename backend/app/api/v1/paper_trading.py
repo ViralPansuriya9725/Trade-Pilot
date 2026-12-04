@@ -706,6 +706,22 @@ async def get_skipped_trades():
     return {"day": skip_log.day, "total": len(rows), "by_strategy": counts, "rows": rows}
 
 
+@router.get("/skipped/replay")
+async def get_skipped_replay(refresh: bool = False):
+    """What today's skipped trades would have made, replayed on real 1-minute option prices. Works out
+    in the background (every few minutes, or now with refresh=true) and returns the latest result."""
+    import asyncio
+    from app.paper_trading.skip_log import skip_log
+    from app.paper_trading.skip_replay import skip_replay
+    from app.providers.factory import get_market_data_provider
+    rows = skip_log.today()
+    if refresh or skip_replay.due():
+        charges = lambda side, price, qty: paper_engine.calculate_charges(side, price, qty, True)["total_charges"]
+        asyncio.create_task(skip_replay.refresh(get_market_data_provider(), rows, settings, charges))
+        await asyncio.sleep(0)
+    return skip_replay.report(rows)
+
+
 @router.get("/high-volume")
 async def get_high_volume():
     """F&O stocks trading well above normal volume now: calls side (stock up), puts side (stock down)."""
