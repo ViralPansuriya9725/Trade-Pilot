@@ -219,7 +219,7 @@ export interface McxCeSettings {
 
 /** Set one open trade's own target / stop loss in a strategy account. */
 export async function setStrategyLevels(
-  account: "mcx-chandelier" | "mcx-range" | "nifty-break",
+  account: "mcx-chandelier" | "mcx-range" | "nifty-break" | "nifty-cross",
   id: string,
   levels: { target?: number; stop_loss?: number; no_target?: boolean }
 ): Promise<{ message: string }> {
@@ -370,6 +370,52 @@ export async function exitNiftyBreak(id: string): Promise<{ message: string }> {
   return data;
 }
 
+/** NIFTY EMA / SMA crossover: paper only, its own account. */
+export interface NiftyCross extends McxAccountData {
+  settings: McxCeSettings;
+  enabled: boolean;
+  market_open: boolean;
+  timeframe: string;
+  fast: number;
+  slow: number;
+  first_entry: string;
+  last_entry: string;
+  exit: string;
+  phase: "CLOSED" | "WATCHING" | "DONE" | "ERROR";
+  error: string | null;
+  price: number | null;
+  ema: number | null;
+  sma: number | null;
+  trend: "UP" | "DOWN" | null;
+  bar_close: string | null;
+  crosses: { at: string; side: "CE" | "PE"; price: number; ema: number; sma: number; action: string }[];
+  option_expiry?: string | null;
+}
+
+export async function fetchNiftyCross(): Promise<NiftyCross> {
+  const res = await fetch(`${API_BASE}/paper/nifty-cross`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch NIFTY EMA/SMA Cross");
+  return res.json();
+}
+
+export async function setNiftyCrossSettings(body: Partial<McxCeSettings>): Promise<McxCeSettings & { message: string }> {
+  const res = await fetch(`${API_BASE}/paper/nifty-cross/settings`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Could not save settings");
+  return data;
+}
+
+export async function exitNiftyCross(id: string): Promise<{ message: string }> {
+  const res = await fetch(`${API_BASE}/paper/nifty-cross/positions/${encodeURIComponent(id)}/exit`, { method: "POST" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Exit failed");
+  return data;
+}
+
 export interface SkippedTrade {
   strategy: string;
   symbol: string;
@@ -442,7 +488,7 @@ export async function fetchPositionChart(
   id: string,
   view: "option" | "stock",
   timeframe: string,
-  account: "main" | "mcx" | "mcxrb" | "nifty" = "main"
+  account: "main" | "mcx" | "mcxrb" | "nifty" | "niftyxo" = "main"
 ): Promise<PositionChart> {
   const res = await fetch(`${API_BASE}/paper/positions/${encodeURIComponent(id)}/chart?view=${view}&timeframe=${timeframe}&account=${account}`, {
     cache: "no-store",

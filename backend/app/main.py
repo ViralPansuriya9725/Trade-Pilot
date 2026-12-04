@@ -20,7 +20,8 @@ from app.providers.factory import get_market_data_provider
 from app.api.v1.market import router as market_router
 from app.api.v1.swifttrend import router as swifttrend_router, _st_engine, _signal_engine
 from app.api.v1.options import router as options_router
-from app.api.v1.paper_trading import router as paper_router, paper_engine, mcx_ce_engine, mcx_rb_engine, nifty_bk_engine
+from app.api.v1.paper_trading import router as paper_router, paper_engine, mcx_ce_engine, mcx_rb_engine, nifty_bk_engine, \
+    nifty_xo_engine
 from app.api.v1.charts import router as charts_router
 from app.api.v1.backtest import router as backtest_router
 from app.api.v1.system import router as system_router
@@ -639,6 +640,7 @@ async def live_broadcast_worker():
             await _manage_option_positions(provider, now_ist, mcx_ce_engine)   # MCX Chandelier's own account
             await _manage_option_positions(provider, now_ist, mcx_rb_engine)   # MCX range break's own account (paper only)
             await _manage_option_positions(provider, now_ist, nifty_bk_engine)   # NIFTY break's own account (paper only)
+            await _manage_option_positions(provider, now_ist, nifty_xo_engine)   # NIFTY EMA/SMA cross's own account (paper only)
             if getattr(provider, "historical", None) is not None:
                 from app.strategies.mcx_chandelier import mcx_chandelier
                 from app.strategies.mcx_range import mcx_range
@@ -646,6 +648,8 @@ async def live_broadcast_worker():
                 await mcx_chandelier.tick(provider, mcx_ce_engine, settings, now_ist)
                 await mcx_range.tick(provider, mcx_rb_engine, settings, now_ist)
                 await nifty_break.tick(provider, nifty_bk_engine, settings, now_ist)
+                from app.strategies.nifty_cross import nifty_cross
+                await nifty_cross.tick(provider, nifty_xo_engine, settings, now_ist)
 
             if loop.time() - last_refresh >= SIGNAL_REFRESH_SECONDS:
                 await _refresh_signal_timeframe(provider, symbols)
@@ -769,7 +773,7 @@ from app.brokers.live import live_trader
 from app.news.feed import _desktop_notify
 live_trader.notify = _desktop_notify
 live_trader.attach(paper_engine)
-live_trader.attach(mcx_ce_engine)      # mcx_rb_engine and nifty_bk_engine are never attached: paper only
+live_trader.attach(mcx_ce_engine)      # mcx_rb, nifty_bk and nifty_xo engines are never attached: paper only
 
 
 def _seed_fired_from_todays_trades(now_ist: datetime) -> int:

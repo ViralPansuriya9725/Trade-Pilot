@@ -189,6 +189,21 @@ class Settings(BaseSettings):
     NIFTY_BK_SL_PCT: float = 20.0           # on the premium; no target
     NIFTY_BK_MIN_DAYS_TO_EXPIRY: int = 3
 
+    # ---- NIFTY EMA / SMA crossover (PAPER ONLY, its own account): EMA 9 crossing above the SMA 18
+    # on NIFTY candles buys the ATM call (closing a put), crossing below buys the ATM put (closing a call).
+    # Oct 2025 - Oct 2026 backtest: 15m +Rs 88k, PF 1.41; 5m and 3m lost money (whipsaws).
+    NIFTY_XO_ENABLED: bool = True
+    NIFTY_XO_CAPITAL: float = 1_000_000.0
+    NIFTY_XO_TIMEFRAME: str = "15m"         # 5m or 15m
+    NIFTY_XO_FAST: int = 9                  # EMA length
+    NIFTY_XO_SLOW: int = 18                 # SMA length
+    NIFTY_XO_FIRST_ENTRY: str = "10:00"     # first candle close that may buy (a cross still closes a trade before it)
+    NIFTY_XO_LAST_ENTRY: str = "15:00"      # last candle close that may buy
+    NIFTY_XO_EXIT: str = "15:15"            # intraday square-off
+    NIFTY_XO_LOTS: int = 1
+    NIFTY_XO_SL_PCT: float = 30.0           # safety stop on the premium; the opposite cross is the main exit
+    NIFTY_XO_MIN_DAYS_TO_EXPIRY: int = 3
+
     # SwiftTrend Parameters
     SWIFTTREND_PERIOD: int = 100
     SWIFTTREND_BAND_MULTIPLIER: float = 2.5

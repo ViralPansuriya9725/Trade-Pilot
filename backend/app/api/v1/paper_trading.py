@@ -71,6 +71,17 @@ nifty_bk_engine = PaperTradingEngine(
     history_path=NIFTY_BK_HISTORY_FILE,
 )
 
+# NIFTY EMA / SMA crossover: its own paper account too (data/nifty_cross/). Paper only, never live.
+NIFTY_XO_HISTORY_FILE = DEFAULT_HISTORY_FILE.parent / "nifty_cross" / "trade_history.jsonl"
+from app.strategies.nifty_cross import default_settings as _xo_defaults, nifty_cross as _nifty_xo
+
+nifty_xo_settings = McxSettings(NIFTY_XO_HISTORY_FILE.parent / "settings.json", _xo_defaults(settings), "NIFTY EMA/SMA Cross")
+_nifty_xo.cfg = nifty_xo_settings
+nifty_xo_engine = PaperTradingEngine(
+    initial_capital=nifty_xo_settings.capital,
+    history_path=NIFTY_XO_HISTORY_FILE,
+)
+
 
 @router.get("/account", response_model=PaperAccountSummary)
 async def get_paper_account(source: str = "all"):
@@ -353,7 +364,8 @@ async def get_position_chart(position_id: str, view: str = "option", timeframe: 
                                                   _as_dt)
     from app.providers.factory import get_market_data_provider
     from app.strategies.hv_orb import IST
-    engine = {"mcx": mcx_ce_engine, "mcxrb": mcx_rb_engine, "nifty": nifty_bk_engine}.get(account, paper_engine)
+    engine = {"mcx": mcx_ce_engine, "mcxrb": mcx_rb_engine, "nifty": nifty_bk_engine,
+              "niftyxo": nifty_xo_engine}.get(account, paper_engine)
     pos = engine.positions.get(position_id)
     if not pos or pos.get("status") != "OPEN":
         raise HTTPException(status_code=404, detail="Position not open")
@@ -544,6 +556,11 @@ async def nifty_break_levels(position_id: str, body: ExitLevels):
     return _set_levels(nifty_bk_engine, position_id, body)
 
 
+@router.post("/nifty-cross/positions/{position_id}/levels")
+async def nifty_cross_levels(position_id: str, body: ExitLevels):
+    return _set_levels(nifty_xo_engine, position_id, body)
+
+
 @router.get("/mcx-chandelier")
 async def get_mcx_chandelier():
     """MCX Chandelier Exit auto-trader in its own paper account: settings, each commodity's
@@ -644,6 +661,35 @@ async def set_nifty_break_settings(body: McxCeSettingsUpdate):
 @router.post("/nifty-break/positions/{position_id}/exit")
 async def nifty_break_exit(position_id: str, portion: str = "all"):
     ok, msg = nifty_bk_engine.manual_exit(position_id, portion)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"status": "SUCCESS", "message": msg}
+
+
+@router.get("/nifty-cross")
+async def get_nifty_cross():
+    """NIFTY EMA / SMA crossover (paper only): the lines, today's crosses, its own account, open positions
+    and trade record."""
+    out = _nifty_xo.snapshot(settings, nifty_xo_engine)
+    out["account"] = _mcx_account(nifty_xo_engine)
+    out["positions"] = [_mcx_ce_position(p) for p in nifty_xo_engine.positions.values() if p["status"] == "OPEN"]
+    out["history"] = list(reversed(nifty_xo_engine.closed_trades))[:300]
+    return out
+
+
+@router.post("/nifty-cross/settings")
+async def set_nifty_cross_settings(body: McxCeSettingsUpdate):
+    try:
+        data = nifty_xo_settings.update(nifty_xo_engine, **body.model_dump())
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"status": "SUCCESS", "message": f"Saved: {nifty_xo_settings.describe()}, capital ₹{nifty_xo_settings.capital:,.0f}.",
+            **data}
+
+
+@router.post("/nifty-cross/positions/{position_id}/exit")
+async def nifty_cross_exit(position_id: str, portion: str = "all"):
+    ok, msg = nifty_xo_engine.manual_exit(position_id, portion)
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
     return {"status": "SUCCESS", "message": msg}
