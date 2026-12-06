@@ -63,8 +63,12 @@ function EditableName({ id, name, defaultName, onDone, notify }: { id: string; n
     return (
       <span className="inline-flex items-center gap-1.5">
         {name}
-        <button onClick={() => (setVal(name), setEditing(true))} title="Rename" className="text-mutedText hover:text-white text-xs font-normal">
-          ✎
+        <button
+          onClick={() => (setVal(name), setEditing(true))}
+          title="Give this broker your own name"
+          className="px-1.5 py-0.5 rounded border border-surfaceBorder text-mutedText hover:text-white hover:border-bullish/50 text-[10px] font-normal"
+        >
+          ✎ Rename
         </button>
         {defaultName && name !== defaultName && <span className="text-[10px] text-mutedText font-normal">({defaultName})</span>}
       </span>
