@@ -8,9 +8,9 @@ Live Trading, and brokers/live.py refuses the strategy as well.
   Put        after the range, a candle closes below the range low, and below the EMA
 Only the first close beyond each side counts (if the EMA disagrees that side is used up), no signal
 after MCX_RB_LAST_ENTRY, one trade per commodity per day. Exits: the stop loss on the premium, an
-optional target, else MCX_RB_EXIT. A commodity in MCX_RB_CARRY_SYMBOLS is held overnight instead: it
-ends at its stop loss or target, on a later day's opposite signal (closed and the new side bought), or
-on the option's expiry day; a later day's same-side signal keeps the trade already held.
+optional target, else MCX_RB_EXIT. A commodity in MCX_RB_CARRY_SYMBOLS is held overnight instead, until
+its stop loss (or target, if one is set), or the option's expiry day. A later day's opposite signal
+never closes it: the new side is bought alongside; a same-side signal keeps the trade already held.
 
 The day's signal is worked out from the candles alone, so a restart never trades an old one or
 takes a second trade. A candle counts only once its final price is confirmed (see mcx_chandelier).
@@ -200,11 +200,8 @@ class McxRange:
         held = self.held(engine, sym)
         if any(p["symbol"].endswith(side) for p in held):
             return f"holding the {side} carried from an earlier day"
-        reversed_ = ""
-        if held:                                 # a carried trade on the other side: the new signal closes it
-            ids = {p["id"] for p in held}
-            engine.close_positions_where(lambda p: p["id"] in ids, "REVERSE")
-            reversed_ = f"closed the carried {'PE' if side == 'CE' else 'CE'}, "
+        # A carried trade on the other side stays until its own stop loss; the new side is bought alongside
+        reversed_ = f"kept the carried {'PE' if side == 'CE' else 'CE'} until its stop loss, " if held else ""
         exp = pick_expiry(sym, now, cfg.min_days, cfg.expiry_mode)
         if exp is None:
             return f"not bought: no option expiry for the {cfg.expiry_mode.lower()} setting"

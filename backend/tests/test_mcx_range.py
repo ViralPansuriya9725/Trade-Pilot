@@ -205,15 +205,15 @@ def test_carried_trade_kept_on_same_side_signal(monkeypatch, tmp_path):
     assert len([p for p in b.eng.positions.values() if p["status"] == "OPEN"]) == 1
 
 
-def test_carried_trade_reversed_on_opposite_signal(monkeypatch, tmp_path):
+def test_carried_trade_kept_until_stop_on_opposite_signal(monkeypatch, tmp_path):
     b = setup(monkeypatch, tmp_path, [100, 101.5])
     b.cfg.MCX_RB_CARRY_SYMBOLS = "CRUDEOIL"
     b.run(at(18, 30, 26)); b.run(at(18, 30, 52))
     msg = _next_day_signal(b, "PE")
-    assert msg.startswith("closed the carried CE, bought")
-    assert b.eng.closed_trades[-1]["exit_reason"] == "REVERSE"
+    assert msg.startswith("kept the carried CE until its stop loss, bought")
+    assert not b.eng.closed_trades
     open_ = [p for p in b.eng.positions.values() if p["status"] == "OPEN"]
-    assert len(open_) == 1 and open_[0]["symbol"].endswith("PE")
+    assert sorted(p["symbol"][-2:] for p in open_) == ["CE", "PE"]
 
 
 def test_phases(monkeypatch, tmp_path):

@@ -62,7 +62,7 @@ export default function McxRangePanel() {
             <span className={`${chip} bg-surfaceHover border-surfaceBorder`}>
               {d.settings.target_pct > 0 ? `Target +${d.settings.target_pct}%` : "No target"} ·{" "}
               {d.carry_symbols?.length
-                ? `${d.carry_symbols.join(", ")} carried overnight (until stop, opposite signal or expiry day) · others squared off ${d.exit}`
+                ? `${d.carry_symbols.join(", ")} carried overnight until the stop loss or expiry day (an opposite signal buys alongside) · others squared off ${d.exit}`
                 : `squared off ${d.exit}`}
             </span>
           </div>
