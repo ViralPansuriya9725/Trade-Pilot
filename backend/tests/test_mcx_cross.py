@@ -158,7 +158,7 @@ def test_timeframe_and_ranges_are_saved_and_checked(tmp_path):
     with pytest.raises(ValueError):
         t.set_range(cfg, "GOLDM", 200, 100)
     with pytest.raises(ValueError):
-        t.set_range(cfg, "CRUDEOIL", 1, 2)                          # not traded by default
+        t.set_range(cfg, "NATURALGAS", 1, 2)                        # not traded
     fresh, t2 = CFG.model_copy(), mod.McxCross()
     t2.load_prefs(fresh, t.prefs_path)
     assert fresh.MCX_XO_TIMEFRAME == "30m" and t2.ranges == {"SILVERM": {"low": None, "high": 250000.0}}
@@ -175,5 +175,5 @@ def test_can_never_go_live_and_has_its_own_account():
     assert not lt.wanted({"strategy": "MCX_XO"})
     out = asyncio.run(api.get_mcx_cross())
     assert (out["fast"], out["slow"]) == (9, 18) and out["carry"] is True
-    assert [s["symbol"] for s in out["symbols"]] == ["GOLDM", "SILVERM"]
+    assert [s["symbol"] for s in out["symbols"]] == ["GOLDM", "SILVERM", "CRUDEOIL"]
     assert api.MCX_XO_HISTORY_FILE.parent.name == "mcx_cross"

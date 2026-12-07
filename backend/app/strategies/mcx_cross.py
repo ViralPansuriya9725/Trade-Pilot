@@ -17,7 +17,7 @@ MCX_XO_EXIT the same night.
 
 Dec 2026 backtest on futures (Apr/Jun - Dec 2026, premiums modelled), GOLDM + SILVERM held overnight:
 1h +Rs 5.2L (PF ~1.9), 30m +Rs 3.9L, 15m +Rs 3.3L; squared off each night every timeframe lost; CRUDEOIL
-lost every way. A guide only: most of the profit came from a few big trends.
+lost every way (traded anyway by choice). A guide only: most of the profit came from a few big trends.
 
 The crosses come from the candles alone, so a restart never trades an old one, and a candle counts only
 once its final price is confirmed (see mcx_chandelier).

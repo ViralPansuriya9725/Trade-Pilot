@@ -143,7 +143,7 @@ export default function McxCrossPanel() {
             </span>
           </div>
         )}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           {d?.symbols.map((c) => {
             const up = c.trend === "UP";
             return (
@@ -202,7 +202,7 @@ export default function McxCrossPanel() {
         Paper only: this strategy never places real orders, even with Live Trading ON. It reads the future each option follows; a candle counts about 50
         seconds after it closes, once its final price is confirmed. The price range is checked on the cross candle&apos;s close (blank = no limit); an
         opposite cross closes a trade held even outside the range. Its own ₹10 lakh paper account and trade record (data/mcx_cross/). Backtest Apr – Dec
-        2026, gold + silver held overnight: 1h +₹5.2L, 30m +₹3.9L, 15m +₹3.3L; squared off each night every timeframe lost; crude oil lost every way. Most
+        2026, gold + silver held overnight: 1h +₹5.2L, 30m +₹3.9L, 15m +₹3.3L; squared off each night every timeframe lost; crude oil lost every way (traded by your choice). Most
         of the profit came from a few big trends: a guide, not a promise.
       </p>
     </div>
