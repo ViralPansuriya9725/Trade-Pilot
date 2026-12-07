@@ -91,3 +91,36 @@ def test_live_check_buys_call_with_20_40_exits_and_no_trailing(monkeypatch):
     assert not pos[0].get("trail_pct")
     asyncio.run(m._hv_orb_check(Prov(), at(9, 45, 3), quotes))              # same stock, later bar: no 2nd buy
     assert len([p for p in m.paper_engine.positions.values() if p["symbol"].startswith("HVX")]) == 1
+
+
+def test_one_buy_per_candle_highest_volume_first(monkeypatch):
+    s = HVOpeningRangeBreak()
+    monkeypatch.setattr(m, "hv_orb", s)
+    monkeypatch.setattr(m, "entry_window_open", lambda _now: True)
+    rv = {"AAA": 3.2, "BBB": 5.0, "CCC": 4.0}
+    monkeypatch.setattr(m.volume_leaders, "rvol", lambda sym, now: rv.get(sym))
+    monkeypatch.setattr(settings, "OPTION_STRIKES", "ATM")
+    monkeypatch.setattr(settings, "OPTION_STRIKES_CE", None)
+    skipped = []
+    monkeypatch.setattr(m, "_skip", lambda strat, sym, reason, side=None: skipped.append((sym, reason)))
+    m.paper_engine.positions.clear()
+    m.paper_engine.risk_manager._active_symbols.clear()
+    quotes = {}
+    for sym in rv:
+        s.set_range(sym, DAY, 1400.0, 1380.0)
+        quotes[sym] = NS(ltp=1408.0, change_pct=2.1, is_demo=False, freshness="LIVE", high=1410, low=1379)
+    asyncio.run(m._hv_orb_check(Prov(), at(9, 40, 3), quotes))
+    held = sorted(p["symbol"].split(" ")[0] for p in m.paper_engine.positions.values() if p.get("strategy") == "HV_ORB")
+    assert held == ["BBB"]                                                    # 5x volume beats 4x and 3.2x
+    assert [x[0] for x in skipped] == ["CCC", "AAA"] and all("this candle" in x[1] for x in skipped)
+    from app.paper_trading.skip_replay import reason_group
+    assert reason_group(skipped[0][1]) == "one per candle"
+    asyncio.run(m._hv_orb_check(Prov(), at(9, 45, 3), quotes))              # skipped ones stay done for the day
+    assert len([p for p in m.paper_engine.positions.values() if p.get("strategy") == "HV_ORB"]) == 1
+    monkeypatch.setattr(settings, "HV_ORB_MAX_PER_BAR", 0)                   # 0 = no limit
+    m.paper_engine.positions.clear(); m.paper_engine.risk_manager._active_symbols.clear()
+    s2 = HVOpeningRangeBreak(); monkeypatch.setattr(m, "hv_orb", s2)
+    for sym in rv:
+        s2.set_range(sym, DAY, 1400.0, 1380.0)
+    asyncio.run(m._hv_orb_check(Prov(), at(9, 40, 3), quotes))
+    assert len([p for p in m.paper_engine.positions.values() if p.get("strategy") == "HV_ORB"]) == 3

@@ -39,7 +39,7 @@ def mn(hm: str) -> int:
 
 def reason_group(reason: str) -> str:
     r = reason.lower()
-    return ("NIFTY rule" if "nifty" in r else "opening break faded" if "faded" in r else "low volume" if "volume" in r
+    return ("one per candle" if "this candle" in r else "NIFTY rule" if "nifty" in r else "opening break faded" if "faded" in r else "low volume" if "volume" in r
             else "old option price" if "old price" in r else "premium too low" if "premium" in r
             else "already holding" if "duplicate" in r else "other")
 

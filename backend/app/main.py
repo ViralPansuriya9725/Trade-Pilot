@@ -190,6 +190,10 @@ async def _hv_orb_check(provider, now_ist: datetime, quotes: dict) -> None:
         return
     nq = (await provider.get_quotes(["NIFTY"])).get("NIFTY")
     nifty_side = 0 if not nq or not nq.open else (1 if nq.ltp > nq.open else -1 if nq.ltp < nq.open else 0)
+    hot.sort(key=lambda s: volume_leaders.rvol(s, now_ist) or 0, reverse=True)     # highest volume first
+    cap = settings.HV_ORB_MAX_PER_BAR
+    hv_count = lambda: sum(1 for p in paper_engine.positions.values() if p.get("strategy") == "HV_ORB")
+    bought = 0
     for sym in hot:
         q = quotes.get(sym)
         if q is None or q.is_demo or q.freshness == "STALE":
@@ -207,15 +211,23 @@ async def _hv_orb_check(provider, now_ist: datetime, quotes: dict) -> None:
             _skip("HV_ORB", sym, f"broke opening range {lo:.2f}-{hi:.2f} on {settings.HV_ORB_MIN_RVOL:g}x+ volume, "
                   f"but {blocked}", side)
             continue
+        if cap and bought >= cap:
+            # one bet per candle: a cluster of signals in the same minute is mostly one market move
+            hv_orb.mark_traded(sym, day)
+            _skip("HV_ORB", sym, f"broke opening range {lo:.2f}-{hi:.2f}, but {bought} bought already this candle "
+                  f"(limit {cap} a candle)", side)
+            continue
         hv_orb.mark_traded(sym, day)
         logger.info("HV_ORB %s: %.2f broke opening range %.2f-%.2f on %.1fx volume, NIFTY %s -> buy %s",
                     sym, q.ltp, lo, hi, volume_leaders.rvol(sym, now_ist) or 0, "up" if nifty_side > 0 else "down", side)
         stale: list = []
+        before = hv_count()
         await _enter_options(provider, sym, side, "HV_ORB", {"underlying": sym, "range_high": hi, "range_low": lo},
                              min_premium=settings.HV_ORB_MIN_PREMIUM, target_pct=settings.HV_ORB_TARGET_PCT,
                              sl_pct=settings.HV_ORB_SL_PCT, trail=False, stale=stale)
         if stale:
             hv_orb.unmark_traded(sym)        # only the option's price was old: look again at the next bar
+        bought += hv_count() > before
 
 
 PDH_LOAD_PAUSE_SECONDS = 0.3      # pause between daily-candle requests (Upstox rate-limits bursts)

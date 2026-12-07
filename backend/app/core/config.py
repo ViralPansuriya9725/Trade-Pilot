@@ -136,6 +136,10 @@ class Settings(BaseSettings):
     HV_ORB_NIFTY_CALLS: bool = True         # calls only while NIFTY is above its open
     HV_ORB_NIFTY_PUTS: bool = False         # puts only while NIFTY is below its open
     HV_ORB_MIN_PREMIUM: float = 5.0         # skip options cheaper than this (0 = off)
+    # New High Volume buys per 5-min candle (0 = no limit); the highest-volume stock goes first and the
+    # rest of that candle's signals are skipped for the day. Year backtest: 1 a candle +19.7L, drawdown
+    # -2.1L vs no limit +22.8L, -3.4L (7 Dec 2026: four IT calls bought at 09:40, three stopped out).
+    HV_ORB_MAX_PER_BAR: int = 1
     HV_ORB_SL_PCT: float = 20.0             # stop loss on the option premium
     HV_ORB_TARGET_PCT: float = 40.0         # target on the option premium: books HV_RUNNER_BOOK_PCT of the lots
     # After the target the rest is a "runner" (Dec 2026 backtest, see paper_trading/runner.py)
