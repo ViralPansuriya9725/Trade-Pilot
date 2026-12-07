@@ -21,7 +21,7 @@ from app.api.v1.market import router as market_router
 from app.api.v1.swifttrend import router as swifttrend_router, _st_engine, _signal_engine
 from app.api.v1.options import router as options_router
 from app.api.v1.paper_trading import router as paper_router, paper_engine, mcx_ce_engine, mcx_rb_engine, nifty_bk_engine, \
-    nifty_xo_engine
+    nifty_xo_engine, mcx_xo_engine
 from app.api.v1.charts import router as charts_router
 from app.api.v1.backtest import router as backtest_router
 from app.api.v1.system import router as system_router
@@ -551,8 +551,10 @@ async def _manage_option_positions(provider, now_ist: datetime, engine=None) -> 
 
         def carried_mcx_rb(p):
             # MCX range break commodities in MCX_RB_CARRY_SYMBOLS carry overnight; their expiry close still applies
+            # and so do MCX EMA cross trades while MCX_XO_CARRY is on
+            from app.strategies.mcx_cross import McxCross
             from app.strategies.mcx_range import McxRange
-            return McxRange.carried(p, settings)
+            return McxRange.carried(p, settings) or McxCross.carried(p, settings)
 
         def leftover(p):
             if not opened_before(p, today) or carried_mcx_rb(p):
@@ -641,6 +643,7 @@ async def live_broadcast_worker():
             await _manage_option_positions(provider, now_ist, mcx_rb_engine)   # MCX range break's own account (paper only)
             await _manage_option_positions(provider, now_ist, nifty_bk_engine)   # NIFTY break's own account (paper only)
             await _manage_option_positions(provider, now_ist, nifty_xo_engine)   # NIFTY EMA/SMA cross's own account (paper only)
+            await _manage_option_positions(provider, now_ist, mcx_xo_engine)   # MCX EMA cross's own account (paper only)
             if getattr(provider, "historical", None) is not None:
                 from app.strategies.mcx_chandelier import mcx_chandelier
                 from app.strategies.mcx_range import mcx_range
@@ -650,6 +653,8 @@ async def live_broadcast_worker():
                 await nifty_break.tick(provider, nifty_bk_engine, settings, now_ist)
                 from app.strategies.nifty_cross import nifty_cross
                 await nifty_cross.tick(provider, nifty_xo_engine, settings, now_ist)
+                from app.strategies.mcx_cross import mcx_cross
+                await mcx_cross.tick(provider, mcx_xo_engine, settings, now_ist)
 
             if loop.time() - last_refresh >= SIGNAL_REFRESH_SECONDS:
                 await _refresh_signal_timeframe(provider, symbols)
@@ -773,7 +778,7 @@ from app.brokers.live import live_trader
 from app.news.feed import _desktop_notify
 live_trader.notify = _desktop_notify
 live_trader.attach(paper_engine)
-live_trader.attach(mcx_ce_engine)      # mcx_rb, nifty_bk and nifty_xo engines are never attached: paper only
+live_trader.attach(mcx_ce_engine)      # mcx_rb, nifty_bk, nifty_xo and mcx_xo engines are never attached: paper only
 
 
 def _seed_fired_from_todays_trades(now_ist: datetime) -> int:

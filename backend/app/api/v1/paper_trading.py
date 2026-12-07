@@ -85,6 +85,18 @@ nifty_xo_engine = PaperTradingEngine(
     history_path=NIFTY_XO_HISTORY_FILE,
 )
 
+# MCX EMA 9 / EMA 18 crossover in a price range: its own paper account (data/mcx_cross/). Paper only, never live.
+MCX_XO_HISTORY_FILE = DEFAULT_HISTORY_FILE.parent / "mcx_cross" / "trade_history.jsonl"
+from app.strategies.mcx_cross import default_settings as _mxo_defaults, mcx_cross as _mcx_xo
+
+mcx_xo_settings = McxSettings(MCX_XO_HISTORY_FILE.parent / "settings.json", _mxo_defaults(settings), "MCX EMA Cross")
+_mcx_xo.cfg = mcx_xo_settings
+_mcx_xo.load_prefs(settings, MCX_XO_HISTORY_FILE.parent / "prefs.json")
+mcx_xo_engine = PaperTradingEngine(
+    initial_capital=mcx_xo_settings.capital,
+    history_path=MCX_XO_HISTORY_FILE,
+)
+
 
 @router.get("/account", response_model=PaperAccountSummary)
 async def get_paper_account(source: str = "all"):
@@ -368,7 +380,7 @@ async def get_position_chart(position_id: str, view: str = "option", timeframe: 
     from app.providers.factory import get_market_data_provider
     from app.strategies.hv_orb import IST
     engine = {"mcx": mcx_ce_engine, "mcxrb": mcx_rb_engine, "nifty": nifty_bk_engine,
-              "niftyxo": nifty_xo_engine}.get(account, paper_engine)
+              "niftyxo": nifty_xo_engine, "mcxxo": mcx_xo_engine}.get(account, paper_engine)
     pos = engine.positions.get(position_id)
     if not pos or pos.get("status") != "OPEN":
         raise HTTPException(status_code=404, detail="Position not open")
@@ -710,6 +722,68 @@ async def nifty_cross_exit(position_id: str, portion: str = "all"):
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
     return {"status": "SUCCESS", "message": msg}
+
+
+class McxXoRange(BaseModel):
+    symbol: str
+    low: Optional[float] = None         # blank / 0 = no lower limit
+    high: Optional[float] = None        # blank / 0 = no upper limit
+
+
+@router.get("/mcx-cross")
+async def get_mcx_cross():
+    """MCX EMA / EMA crossover in a price range (paper only): lines, crosses and range per commodity, its own
+    account, open positions and trade record."""
+    out = _mcx_xo.snapshot(settings, mcx_xo_engine)
+    out["account"] = _mcx_account(mcx_xo_engine)
+    out["positions"] = [_mcx_ce_position(p) for p in mcx_xo_engine.positions.values() if p["status"] == "OPEN"]
+    out["history"] = list(reversed(mcx_xo_engine.closed_trades))[:300]
+    return out
+
+
+@router.post("/mcx-cross/settings")
+async def set_mcx_cross_settings(body: McxCeSettingsUpdate):
+    try:
+        data = mcx_xo_settings.update(mcx_xo_engine, **body.model_dump())
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"status": "SUCCESS", "message": f"Saved: {mcx_xo_settings.describe()}, capital ₹{mcx_xo_settings.capital:,.0f}.",
+            **data}
+
+
+@router.post("/mcx-cross/timeframe")
+async def set_mcx_cross_timeframe(body: TimeframeBody):
+    try:
+        _mcx_xo.set_timeframe(settings, body.timeframe)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"status": "SUCCESS", "message": f"MCX cross now on {body.timeframe} candles.", "timeframe": body.timeframe}
+
+
+@router.post("/mcx-cross/range")
+async def set_mcx_cross_range(body: McxXoRange):
+    """Buy only while the commodity's future is inside low-high (either may be blank). New trades only."""
+    try:
+        rng = _mcx_xo.set_range(settings, body.symbol, body.low, body.high)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    lo, hi = rng.get("low"), rng.get("high")
+    text = "no range: every cross trades" if lo is None and hi is None else \
+        f"{lo if lo is not None else 'any'} to {hi if hi is not None else 'any'}"
+    return {"status": "SUCCESS", "message": f"{body.symbol.upper()}: {text}.", "range": rng}
+
+
+@router.post("/mcx-cross/positions/{position_id}/exit")
+async def mcx_cross_exit(position_id: str, portion: str = "all"):
+    ok, msg = mcx_xo_engine.manual_exit(position_id, portion)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"status": "SUCCESS", "message": msg}
+
+
+@router.post("/mcx-cross/positions/{position_id}/levels")
+async def mcx_cross_levels(position_id: str, body: ExitLevels):
+    return _set_levels(mcx_xo_engine, position_id, body)
 
 
 @router.get("/skipped")

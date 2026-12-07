@@ -1,0 +1,290 @@
+"""
+MCX EMA 9 / EMA 18 crossover, one commodity at a time, inside a price range you set. PAPER ONLY: this
+account is never attached to Live Trading, and brokers/live.py refuses the strategy as well.
+
+Candles (MCX_XO_TIMEFRAME, 1h by default; 15m or 30m from the panel) of the future the option follows:
+  Bullish cross   a candle closes with EMA MCX_XO_FAST above EMA MCX_XO_SLOW, the one before at or below
+                  -> close a put held by this strategy, buy the ATM call
+  Bearish cross   the fast EMA closes below the slow one after being at or above it
+                  -> close a call held, buy the ATM put
+Price range     a new trade is bought only while the cross candle's close is inside the commodity's
+                range (low / high set on the panel; blank = no limit). An opposite cross still closes
+                a trade held, inside the range or not.
+A cross closes the opposite trade at any time; it buys only between MCX_XO_FIRST_ENTRY and
+MCX_XO_LAST_ENTRY (candle close). A same-side trade already held is kept. Other exits: the stop loss on
+the premium, an optional target, the option's expiry day (MCX_EXPIRY_EXIT) and, with MCX_XO_CARRY off,
+MCX_XO_EXIT the same night.
+
+Dec 2026 backtest on futures (Apr/Jun - Dec 2026, premiums modelled), GOLDM + SILVERM held overnight:
+1h +Rs 5.2L (PF ~1.9), 30m +Rs 3.9L, 15m +Rs 3.3L; squared off each night every timeframe lost; CRUDEOIL
+lost every way. A guide only: most of the profit came from a few big trends.
+
+The crosses come from the candles alone, so a restart never trades an old one, and a candle counts only
+once its final price is confirmed (see mcx_chandelier).
+"""
+
+import json
+import logging
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from typing import Dict, List, Optional
+
+from app.paper_trading.engine import opened_before
+from app.paper_trading.mcx import IST, buy_option, fetch_quotes, market_open, mcx_master
+from app.strategies.mcx_chandelier import (FRESH_SECONDS, REFETCH_SECONDS, SETTLE_SECONDS, McxChandelier, McxSettings,
+                                           bar_close_now, pick_expiry)
+from app.strategies.mcx_range import hhmm
+from app.strategies.nifty_cross import ema
+
+logger = logging.getLogger("tradepilot")
+
+STRATEGY = "MCX_XO"
+TIMEFRAMES = {"15m": 15, "30m": 30, "1h": 60}          # MCX candles start at 09:00, on the clock
+BACKTEST = {"15m": "+₹3.3L", "30m": "+₹3.9L", "1h": "+₹5.2L (best)"}
+CANDLES = 200
+
+
+def default_settings(settings) -> SimpleNamespace:
+    """This account's starting values, in the names McxSettings expects."""
+    return SimpleNamespace(MCX_CE_LOTS=settings.MCX_XO_LOTS, MCX_CE_CAPITAL=settings.MCX_XO_CAPITAL,
+                           MCX_CE_SL_PCT=settings.MCX_XO_SL_PCT,
+                           MCX_CE_MIN_DAYS_TO_EXPIRY=settings.MCX_XO_MIN_DAYS_TO_EXPIRY)
+
+
+def minutes(settings) -> int:
+    return TIMEFRAMES.get(settings.MCX_XO_TIMEFRAME, 60)
+
+
+def in_range(price: float, rng: Optional[dict]) -> bool:
+    rng = rng or {}
+    lo, hi = rng.get("low"), rng.get("high")
+    return (lo is None or price >= lo) and (hi is None or price <= hi)
+
+
+def evaluate(bars, settings) -> Optional[dict]:
+    """The fast / slow EMA now and the crosses of the latest day, from completed bars (oldest first)."""
+    fast, slow = settings.MCX_XO_FAST, settings.MCX_XO_SLOW
+    if len(bars) < slow + 1:
+        return None
+    tf = timedelta(minutes=minutes(settings))
+    closes = [b.close for b in bars]
+    f, s = ema(closes, fast), ema(closes, slow)
+    at = [b.timestamp.astimezone(IST) for b in bars]
+    day = at[-1].date()
+    out = {"day": day.isoformat(), "price": closes[-1], "bar_close": at[-1] + tf, "fast": f[-1], "slow": s[-1],
+           "trend": "UP" if f[-1] > s[-1] else "DOWN" if f[-1] < s[-1] else None, "crosses": []}
+    for i in range(slow, len(bars)):
+        if at[i].date() != day:
+            continue
+        before, now = f[i - 1] - s[i - 1], f[i] - s[i]
+        side = "CE" if before <= 0 < now else "PE" if before >= 0 > now else None
+        if side:
+            out["crosses"].append({"at": at[i] + tf, "side": side, "price": closes[i], "fast": f[i], "slow": s[i]})
+    return out
+
+
+@dataclass
+class SymState:
+    done_close: Optional[datetime] = None
+    last_fetch: float = 0.0
+    first_read: Optional[tuple] = None
+    status: Dict = field(default_factory=dict)
+    actions: Dict[str, str] = field(default_factory=dict)     # cross candle close -> what was done
+
+
+class McxCross:
+    def __init__(self):
+        self.state: Dict[str, SymState] = {}
+        self.cfg: Optional[McxSettings] = None
+        self.ranges: Dict[str, dict] = {}                        # symbol -> {"low": x | None, "high": y | None}
+        self.prefs_path = None
+
+    # ---- what you pick on the panel (timeframe and price ranges), kept across restarts
+    def load_prefs(self, settings, path) -> None:
+        self.prefs_path = path
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return
+        if data.get("timeframe") in TIMEFRAMES:
+            settings.MCX_XO_TIMEFRAME = data["timeframe"]
+        self.ranges = {k: v for k, v in (data.get("ranges") or {}).items() if isinstance(v, dict)}
+
+    def _save_prefs(self, settings) -> None:
+        if self.prefs_path is not None:
+            self.prefs_path.parent.mkdir(parents=True, exist_ok=True)
+            self.prefs_path.write_text(json.dumps({"timeframe": settings.MCX_XO_TIMEFRAME, "ranges": self.ranges}))
+
+    def set_timeframe(self, settings, tf: str) -> None:
+        if tf not in TIMEFRAMES:
+            raise ValueError(f"timeframe must be one of {', '.join(TIMEFRAMES)}")
+        settings.MCX_XO_TIMEFRAME = tf
+        self.state = {}
+        self._save_prefs(settings)
+
+    def set_range(self, settings, sym: str, low: Optional[float], high: Optional[float]) -> dict:
+        sym = sym.upper()
+        if sym not in self.symbols(settings):
+            raise ValueError(f"{sym} is not traded by this strategy ({', '.join(self.symbols(settings))})")
+        low = float(low) if low not in (None, "", 0) else None
+        high = float(high) if high not in (None, "", 0) else None
+        if low is not None and high is not None and low >= high:
+            raise ValueError("the low must be below the high")
+        if low is None and high is None:
+            self.ranges.pop(sym, None)
+        else:
+            self.ranges[sym] = {"low": low, "high": high}
+        self._save_prefs(settings)
+        return self.ranges.get(sym, {"low": None, "high": None})
+
+    # ---- positions
+    def symbols(self, settings) -> List[str]:
+        return [s.strip().upper() for s in settings.MCX_XO_SYMBOLS.split(",") if s.strip()]
+
+    @staticmethod
+    def _mine(p: dict, sym: Optional[str] = None) -> bool:
+        return p.get("strategy") == STRATEGY and (sym is None or (p.get("underlying") or p["symbol"].split(" ")[0]) == sym)
+
+    @staticmethod
+    def carried(p: dict, settings) -> bool:
+        """An MCX_XO position held overnight (MCX_XO_CARRY)."""
+        return p.get("strategy") == STRATEGY and bool(getattr(settings, "MCX_XO_CARRY", False))
+
+    def held(self, engine, sym: str) -> List[dict]:
+        return [p for p in engine.positions.values() if p["status"] == "OPEN" and self._mine(p, sym)]
+
+    async def tick(self, provider, engine, settings, now: Optional[datetime] = None) -> None:
+        now = (now or datetime.now(IST)).astimezone(IST)
+        if not market_open(now):
+            return
+        if not settings.MCX_XO_CARRY:            # exits first, so trades still close when switched off
+            today = now.date().isoformat()
+            closed = engine.close_positions_where(
+                lambda p: self._mine(p) and (now.time() >= hhmm(settings.MCX_XO_EXIT) or opened_before(p, today)),
+                "EOD_CLOSE")
+            if closed:
+                logger.info("MCX_XO square-off: closed %d position(s)", closed)
+            if now.time() >= hhmm(settings.MCX_XO_EXIT):
+                return
+        if not settings.MCX_XO_ENABLED:
+            return
+        close = bar_close_now(now, minutes(settings))
+        if now - close < timedelta(seconds=SETTLE_SECONDS):
+            return
+        await mcx_master.ensure()
+        for sym in self.symbols(settings):
+            st = self.state.setdefault(sym, SymState())
+            if st.done_close == close or time.monotonic() - st.last_fetch < REFETCH_SECONDS:
+                continue
+            st.last_fetch = time.monotonic()
+            try:
+                await self._check(provider, engine, settings, sym, st, now, close)
+            except Exception as exc:
+                logger.exception("MCX_XO %s check failed", sym)
+                st.status["error"] = str(exc)[:200]
+
+    async def _check(self, provider, engine, settings, sym, st, now, close) -> None:
+        cfg = self.cfg or McxSettings(None, default_settings(settings))
+        fut = McxChandelier.signal_future(sym, engine, now, cfg, STRATEGY)
+        if fut is None:
+            st.status, st.done_close = {"error": "no MCX future found"}, close
+            return
+        tf = timedelta(minutes=minutes(settings))
+        candles = await provider.historical.get_candles(fut["key"], timeframe=settings.MCX_XO_TIMEFRAME, limit=CANDLES)
+        bars = sorted((c for c in candles if c.timestamp.astimezone(IST) + tf <= now), key=lambda c: c.timestamp)
+        ev = evaluate(bars, settings)
+        if ev is None:
+            st.status, st.done_close = {"error": "not enough candles yet"}, close
+            return
+        st.status = {**ev, "future": fut["expiry"], "error": None}
+        if ev["bar_close"] < close:
+            if now - close > timedelta(seconds=FRESH_SECONDS):
+                st.done_close = close        # that bar never came (no trades in it): move on
+            return
+        b = bars[-1]
+        read = (fut["key"], ev["bar_close"], b.high, b.low, b.close)
+        if st.first_read != read:
+            st.first_read = read
+            return                           # act only when the next read is the same
+        st.done_close = close
+        for x in ev["crosses"]:
+            if x["at"] != ev["bar_close"]:
+                continue
+            key = x["at"].isoformat()
+            if now - x["at"] > timedelta(seconds=FRESH_SECONDS):
+                st.actions[key] = "too old to trade (TradePilot was busy or restarting)"
+            else:
+                st.actions[key] = await self._act(provider, engine, settings, cfg, sym, x, now)
+            logger.info("MCX_XO %s %s cross at %.2f: %s", sym, x["side"], x["price"], st.actions[key])
+
+    async def _act(self, provider, engine, settings, cfg, sym, x, now) -> str:
+        side = x["side"]
+        held = self.held(engine, sym)
+        if any(p["symbol"].endswith(side) for p in held):
+            return f"already holding a {side}"
+        done = ""
+        if held:                                 # the opposite trade ends at this cross
+            ids = {p["id"] for p in held}
+            engine.close_positions_where(lambda p: p["id"] in ids, "CROSS")
+            done = f"closed the {'PE' if side == 'CE' else 'CE'}, "
+        t = x["at"].time()
+        if t < hhmm(settings.MCX_XO_FIRST_ENTRY) or t > hhmm(settings.MCX_XO_LAST_ENTRY):
+            return f"{done}no buy: outside {settings.MCX_XO_FIRST_ENTRY}-{settings.MCX_XO_LAST_ENTRY}"
+        rng = self.ranges.get(sym)
+        if not in_range(x["price"], rng):
+            lo, hi = (rng or {}).get("low"), (rng or {}).get("high")
+            return f"{done}no buy: {x['price']:g} is outside your range {lo if lo is not None else '…'}-{hi if hi is not None else '…'}"
+        if not (settings.ENABLE_AUTO_PAPER_TRADING and engine.risk_manager.is_trading_allowed):
+            return f"{done}not bought: auto trading is paused"
+        exp = pick_expiry(sym, now, cfg.min_days, cfg.expiry_mode)
+        if exp is None:
+            return f"{done}not bought: no option expiry for the {cfg.expiry_mode.lower()} setting"
+        rows = mcx_master.options[sym][exp]
+        q = await fetch_quotes(provider.auth.get_token(), [rows[0]["underlying_key"]])
+        spot = (q.get(rows[0]["underlying_key"]) or {}).get("ltp")
+        if not spot:
+            return f"{done}not bought: no live futures price"
+        strike = min({r["strike"] for r in rows if r["type"] == side}, key=lambda k: abs(k - spot))
+        try:
+            res = await buy_option(provider, engine, sym, exp, strike, side, cfg.lots, cfg.sl_pct, cfg.target_pct or None,
+                                   False, settings, now=now, strategy=STRATEGY,
+                                   capital_per_trade=cfg.amount if cfg.mode == "AMOUNT" else None)
+        except ValueError as exc:
+            return f"{done}not bought: {exc}"
+        return f"{done}bought {res['symbol']} x{res['lots']} lot(s) @ {res['fill_price']}"
+
+    def _symbol(self, sym: str, settings, engine, cfg, now: datetime) -> dict:
+        st = self.state.get(sym, SymState())
+        s = st.status
+        r2 = lambda v: round(v, 2) if v is not None else None
+        rng = self.ranges.get(sym) or {"low": None, "high": None}
+        price = s.get("price")
+        crosses = []
+        for x in s.get("crosses", []):
+            key = x["at"].isoformat()
+            if key not in st.actions and now - x["at"] < timedelta(seconds=120):
+                continue                     # still being confirmed
+            crosses.append({"at": key, "side": x["side"], "price": r2(x["price"]), "fast": r2(x["fast"]),
+                            "slow": r2(x["slow"]), "action": st.actions.get(key)
+                            or "came while TradePilot was not running or the Mac was asleep"})
+        return {"symbol": sym, "error": s.get("error"), "future": s.get("future"), "price": r2(price),
+                "fast": r2(s.get("fast")), "slow": r2(s.get("slow")), "trend": s.get("trend"),
+                "bar_close": s["bar_close"].isoformat() if s.get("bar_close") else None,
+                "range": rng, "in_range": in_range(price, rng) if price is not None else None,
+                "crosses": crosses, **McxChandelier._expiry_info(sym, cfg)}
+
+    def snapshot(self, settings, engine, now: Optional[datetime] = None) -> dict:
+        now = (now or datetime.now(IST)).astimezone(IST)
+        cfg = self.cfg or McxSettings(None, default_settings(settings))
+        return {"enabled": settings.MCX_XO_ENABLED, "market_open": market_open(now), "settings": cfg.as_dict(),
+                "timeframe": settings.MCX_XO_TIMEFRAME,
+                "timeframes": [{"value": k, "backtest": BACKTEST[k]} for k in TIMEFRAMES],
+                "fast": settings.MCX_XO_FAST, "slow": settings.MCX_XO_SLOW, "carry": settings.MCX_XO_CARRY,
+                "first_entry": settings.MCX_XO_FIRST_ENTRY, "last_entry": settings.MCX_XO_LAST_ENTRY,
+                "exit": settings.MCX_XO_EXIT,
+                "symbols": [self._symbol(s, settings, engine, cfg, now) for s in self.symbols(settings)]}
+
+
+mcx_cross = McxCross()

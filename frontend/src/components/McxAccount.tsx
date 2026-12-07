@@ -61,7 +61,7 @@ export function McxAccountCards({ d }: { d: McxAccountData | null }) {
   );
 }
 
-const LEVELS_PATH = { mcx: "mcx-chandelier", mcxrb: "mcx-range", nifty: "nifty-break", niftyxo: "nifty-cross" } as const;
+const LEVELS_PATH = { mcx: "mcx-chandelier", mcxrb: "mcx-range", nifty: "nifty-break", niftyxo: "nifty-cross", mcxxo: "mcx-cross" } as const;
 
 /** Open positions (with Exit and charts) and the trade record of one MCX strategy's own paper account. */
 export function McxAccountTables({
@@ -73,7 +73,7 @@ export function McxAccountTables({
 }: {
   d: McxAccountData | null;
   label: string;
-  chartAccount: "mcx" | "mcxrb" | "nifty" | "niftyxo";
+  chartAccount: "mcx" | "mcxrb" | "nifty" | "niftyxo" | "mcxxo";
   exitFn: (id: string) => Promise<{ message: string }>;
   reload: () => void;
 }) {

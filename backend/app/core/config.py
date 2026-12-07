@@ -205,6 +205,23 @@ class Settings(BaseSettings):
     NIFTY_XO_SL_PCT: float = 30.0           # safety stop on the premium; the opposite cross is the main exit
     NIFTY_XO_MIN_DAYS_TO_EXPIRY: int = 3
 
+    # MCX EMA 9 / EMA 18 crossover inside a price range (paper only, its own account, data/mcx_cross/).
+    # Dec 2026 backtest, GOLDM + SILVERM held overnight: 1h +5.2L, 30m +3.9L, 15m +3.3L; squared off each
+    # night every timeframe lost; CRUDEOIL lost every way. Timeframe and price ranges are picked on the panel.
+    MCX_XO_ENABLED: bool = True
+    MCX_XO_CAPITAL: float = 1_000_000.0
+    MCX_XO_SYMBOLS: str = "GOLDM,SILVERM"
+    MCX_XO_TIMEFRAME: str = "1h"            # 15m, 30m or 1h (the panel choice wins)
+    MCX_XO_FAST: int = 9                    # EMA lengths
+    MCX_XO_SLOW: int = 18
+    MCX_XO_FIRST_ENTRY: str = "09:30"       # first candle close that may buy (a cross still closes a trade before it)
+    MCX_XO_LAST_ENTRY: str = "22:00"        # last candle close that may buy
+    MCX_XO_CARRY: bool = True               # hold overnight until the opposite cross, stop loss or expiry day
+    MCX_XO_EXIT: str = "22:50"              # same-night square-off when MCX_XO_CARRY is off
+    MCX_XO_LOTS: int = 1
+    MCX_XO_SL_PCT: float = 30.0             # safety stop on the premium; the opposite cross is the main exit
+    MCX_XO_MIN_DAYS_TO_EXPIRY: int = 2
+
     # SwiftTrend Parameters
     SWIFTTREND_PERIOD: int = 100
     SWIFTTREND_BAND_MULTIPLIER: float = 2.5

@@ -219,7 +219,7 @@ export interface McxCeSettings {
 
 /** Set one open trade's own target / stop loss in a strategy account. */
 export async function setStrategyLevels(
-  account: "mcx-chandelier" | "mcx-range" | "nifty-break" | "nifty-cross",
+  account: "mcx-chandelier" | "mcx-range" | "nifty-break" | "nifty-cross" | "mcx-cross",
   id: string,
   levels: { target?: number; stop_loss?: number; no_target?: boolean }
 ): Promise<{ message: string }> {
@@ -302,6 +302,63 @@ export async function exitMcxRange(id: string): Promise<{ message: string }> {
   if (!res.ok) throw new Error(data.detail || "Exit failed");
   return data;
 }
+
+export interface McxCrossSymbol {
+  symbol: string;
+  error: string | null;
+  future: string | null;
+  price: number | null;
+  fast: number | null;
+  slow: number | null;
+  trend: "UP" | "DOWN" | null;
+  bar_close: string | null;
+  range: { low: number | null; high: number | null };
+  in_range: boolean | null;
+  crosses: { at: string; side: "CE" | "PE"; price: number; fast: number; slow: number; action: string }[];
+  option_expiry: string | null;
+  option_expiries: string[];
+}
+
+export interface McxCross extends McxAccountData {
+  settings: McxCeSettings;
+  enabled: boolean;
+  market_open: boolean;
+  timeframe: string;
+  timeframes: { value: string; backtest: string }[];
+  fast: number;
+  slow: number;
+  carry: boolean;
+  first_entry: string;
+  last_entry: string;
+  exit: string;
+  symbols: McxCrossSymbol[];
+}
+
+async function postJson<T>(path: string, body: unknown, fail: string): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || fail);
+  return data;
+}
+
+export async function fetchMcxCross(): Promise<McxCross> {
+  const res = await fetch(`${API_BASE}/paper/mcx-cross`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch MCX EMA Cross");
+  return res.json();
+}
+
+export const setMcxCrossSettings = (body: Partial<McxCeSettings>) =>
+  postJson<McxCeSettings & { message: string }>("/paper/mcx-cross/settings", body, "Could not save settings");
+export const setMcxCrossTimeframe = (timeframe: string) =>
+  postJson<{ message: string }>("/paper/mcx-cross/timeframe", { timeframe }, "Could not change the timeframe");
+export const setMcxCrossRange = (symbol: string, low: number | null, high: number | null) =>
+  postJson<{ message: string }>("/paper/mcx-cross/range", { symbol, low, high }, "Could not save the range");
+export const exitMcxCross = (id: string) =>
+  postJson<{ message: string }>(`/paper/mcx-cross/positions/${encodeURIComponent(id)}/exit`, undefined, "Exit failed");
 
 export interface NiftyOiRow {
   at: string;
@@ -536,7 +593,7 @@ export async function fetchPositionChart(
   id: string,
   view: "option" | "stock",
   timeframe: string,
-  account: "main" | "mcx" | "mcxrb" | "nifty" | "niftyxo" = "main"
+  account: "main" | "mcx" | "mcxrb" | "nifty" | "niftyxo" | "mcxxo" = "main"
 ): Promise<PositionChart> {
   const res = await fetch(`${API_BASE}/paper/positions/${encodeURIComponent(id)}/chart?view=${view}&timeframe=${timeframe}&account=${account}`, {
     cache: "no-store",

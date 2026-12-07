@@ -98,6 +98,7 @@ import { setTheme, useTheme } from "@/lib/theme";
 import MostActiveOptions from "@/components/MostActiveOptions";
 import PositionChartModal from "@/components/PositionChartModal";
 import BrokersPanel from "@/components/BrokersPanel";
+import McxCrossPanel from "@/components/McxCrossPanel";
 import ManualTradePanel, { TradePreset } from "@/components/ManualTradePanel";
 import ManualTradeRecord from "@/components/ManualTradeRecord";
 import ManualOverview from "@/components/ManualOverview";
@@ -116,6 +117,7 @@ export default function TradePilotDashboard() {
     | "active"
     | "mcxrb"
     | "niftyxo"
+    | "mcxxo"
     | "skipped"
     | "hvbtst"
     | "paper"
@@ -1090,6 +1092,7 @@ export default function TradePilotDashboard() {
           { id: "active", label: "Most Active Options", icon: Flame },
           { id: "mcxrb", label: "MCX Range Break", icon: Gem },
           { id: "niftyxo", label: "NIFTY EMA/SMA Cross", icon: Activity },
+          { id: "mcxxo", label: "MCX EMA Cross", icon: Gem },
           { id: "hvbtst", label: "High Volume BTST", icon: Zap },
           { id: "paper", label: "Paper Trading Terminal", icon: Shield },
           { id: "manual", label: "Manual Trading", icon: DollarSign },
@@ -1486,6 +1489,12 @@ export default function TradePilotDashboard() {
         {activeTab === "niftyxo" && (
           <div className="max-w-7xl mx-auto">
             <NiftyCrossPanel />
+          </div>
+        )}
+
+        {activeTab === "mcxxo" && (
+          <div className="max-w-7xl mx-auto">
+            <McxCrossPanel />
           </div>
         )}
 
