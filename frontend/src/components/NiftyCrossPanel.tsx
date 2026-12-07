@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { exitNiftyCross, fetchNiftyCross, NiftyCross, setNiftyCrossSettings } from "@/lib/api";
+import { exitNiftyCross, fetchNiftyCross, NiftyCross, setNiftyCrossSettings, setNiftyCrossTimeframe } from "@/lib/api";
 import { day, daysLeft, hhmm, McxAccountCards, McxAccountTables } from "@/components/McxAccount";
 import McxSettingsPanel from "@/components/McxSettingsPanel";
 
@@ -27,7 +27,12 @@ function Box({ label, value, cls, note }: { label: string; value: React.ReactNod
 /** NIFTY EMA / SMA crossover: paper only, with its own account. */
 export default function NiftyCrossPanel() {
   const [d, setD] = useState<NiftyCross | null>(null);
+  const [tfMsg, setTfMsg] = useState("");
   const load = () => fetchNiftyCross().then(setD).catch(() => {});
+  const pickTimeframe = (tf: string) =>
+    setNiftyCrossTimeframe(tf)
+      .then((r) => (setTfMsg(r.message), load()))
+      .catch((e) => setTfMsg(e.message));
   useEffect(() => {
     load();
     const t = setInterval(load, 3000);
@@ -47,6 +52,24 @@ export default function NiftyCrossPanel() {
           <h3 className="font-bold text-white">
             NIFTY {fastName} / {slowName} Cross <span className="text-mutedText font-normal text-sm">· {d?.timeframe ?? "15m"} closes</span>
           </h3>
+          {d?.timeframes && (
+            <label className="flex items-center gap-1.5 text-[11px] font-mono text-mutedText">
+              Timeframe
+              <select
+                value={d.timeframe}
+                onChange={(e) => pickTimeframe(e.target.value)}
+                className="bg-background border border-surfaceBorder rounded px-2 py-1 text-white"
+                title="Candle size for the EMA / SMA. Backtest Oct 2025 – Oct 2026 shown with each."
+              >
+                {d.timeframes.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.value} · backtest {t.backtest}
+                  </option>
+                ))}
+              </select>
+              {tfMsg && <span className="text-bullish">{tfMsg}</span>}
+            </label>
+          )}
           <span className="text-[11px] font-mono text-mutedText">
             <span className="px-2 py-0.5 mr-1.5 rounded bg-surfaceHover border border-surfaceBorder" title="This strategy never places real orders">
               PAPER ONLY

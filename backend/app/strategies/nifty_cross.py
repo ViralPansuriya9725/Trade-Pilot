@@ -13,12 +13,13 @@ NIFTY_XO_LAST_ENTRY (candle close). A same-side trade already held is kept. Othe
 loss on the premium, an optional target, and NIFTY_XO_EXIT (intraday).
 
 Oct 2025 - Oct 2026 backtest (premiums modelled): 15m from 10:00, SL 30% +Rs 88k, PF 1.41, 1.4 trades
-a day; 5m -Rs 89k to -Rs 1L; 3m -Rs 3.5L.
+a day; 5m -Rs 89k to -Rs 1L; 3m -Rs 3.5L; 30m -Rs 24k; 1h +Rs 4k. Pick it on the panel.
 
 The day's crosses come from the candles alone, so a restart never trades an old one, and a candle
 counts only once its final price is confirmed (see mcx_chandelier).
 """
 
+import json
 import logging
 import time
 from dataclasses import dataclass, field
@@ -28,13 +29,16 @@ from typing import Dict, List, Optional
 
 from app.paper_trading.engine import opened_before
 from app.paper_trading.manual import IST, buy_option, market_open
-from app.strategies.mcx_chandelier import FRESH_SECONDS, REFETCH_SECONDS, SETTLE_SECONDS, McxSettings, bar_close_now
+from app.strategies.mcx_chandelier import FRESH_SECONDS, REFETCH_SECONDS, SETTLE_SECONDS, McxSettings
 from app.strategies.nifty_break import KEY, SYMBOL, hhmm, pick_expiry
 
 logger = logging.getLogger("tradepilot")
 
 STRATEGY = "NIFTY_XO"
-TIMEFRAMES = {"5m": 5, "15m": 15}          # NSE bars line up with the clock at these
+TIMEFRAMES = {"3m": 3, "5m": 5, "15m": 15, "30m": 30, "1h": 60}
+# Oct 2025 - Oct 2026 backtest (EMA 9 / SMA 18, from 10:00, SL 30%, premiums modelled), shown with the choice
+BACKTEST = {"3m": "-₹3.49L", "5m": "-₹0.9L to -₹1.03L", "15m": "+₹88k (best)", "30m": "-₹24k", "1h": "+₹4k"}
+SESSION_START = 9 * 60 + 15  # NSE candles start at 09:15
 CANDLES = 150
 
 
@@ -47,6 +51,25 @@ def default_settings(settings) -> SimpleNamespace:
 
 def minutes(settings) -> int:
     return TIMEFRAMES.get(settings.NIFTY_XO_TIMEFRAME, 15)
+
+
+def bar_close(now: datetime, mins: int) -> datetime:
+    """The latest candle close at or before `now`, with candles counted from 09:15 (09:15, 09:45, ... for 30m;
+    09:15, 10:15, ... for 1h). Same as the clock for 3m, 5m and 15m."""
+    now = now.astimezone(IST)
+    m = now.hour * 60 + now.minute
+    b = SESSION_START + (m - SESSION_START) // mins * mins if m >= SESSION_START else m - m % mins
+    return now.replace(hour=b // 60, minute=b % 60, second=0, microsecond=0)
+
+
+def load_timeframe(settings, path) -> None:
+    """The timeframe picked in the dashboard (saved next to the account), else the .env value."""
+    try:
+        tf = json.loads(path.read_text()).get("timeframe")
+    except (OSError, ValueError):
+        return
+    if tf in TIMEFRAMES:
+        settings.NIFTY_XO_TIMEFRAME = tf
 
 
 def ema(values: List[float], length: int) -> List[float]:
@@ -122,7 +145,7 @@ class NiftyCross:
             logger.info("NIFTY_XO square-off: closed %d position(s)", closed)
         if not settings.NIFTY_XO_ENABLED or now.time() >= hhmm(settings.NIFTY_XO_EXIT):
             return
-        close = bar_close_now(now, minutes(settings))
+        close = bar_close(now, minutes(settings))
         st = self.state
         if (now - close < timedelta(seconds=SETTLE_SECONDS) or st.done_close == close
                 or time.monotonic() - st.last_fetch < REFETCH_SECONDS):
@@ -197,6 +220,17 @@ class NiftyCross:
             return f"{done}not bought: {exc}"
         return f"{done}bought {res['symbol']} x{res['lots']} lot(s) @ {res['fill_price']}"
 
+    def set_timeframe(self, settings, tf: str, path=None) -> None:
+        """Switch candle size. Today's crosses are worked out again on the new candles; an open trade is
+        kept until the next opposite cross, its stop loss or the square-off."""
+        if tf not in TIMEFRAMES:
+            raise ValueError(f"timeframe must be one of {', '.join(TIMEFRAMES)}")
+        settings.NIFTY_XO_TIMEFRAME = tf
+        self.state = State(expiries=self.state.expiries)
+        if path is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"timeframe": tf}))
+
     def snapshot(self, settings, engine, now: Optional[datetime] = None) -> dict:
         now = (now or datetime.now(IST)).astimezone(IST)
         cfg = self.cfg or McxSettings(None, default_settings(settings))
@@ -221,7 +255,8 @@ class NiftyCross:
             crosses.append({"at": key, "side": x["side"], "price": r2(x["price"]), "ema": r2(x["ema"]),
                             "sma": r2(x["sma"]), "action": st.actions.get(key) or missed})
         return {"enabled": settings.NIFTY_XO_ENABLED, "market_open": market_open(now), "settings": cfg.as_dict(),
-                "timeframe": settings.NIFTY_XO_TIMEFRAME, "fast": settings.NIFTY_XO_FAST, "slow": settings.NIFTY_XO_SLOW,
+                "timeframe": settings.NIFTY_XO_TIMEFRAME,
+                "timeframes": [{"value": k, "backtest": BACKTEST[k]} for k in TIMEFRAMES], "fast": settings.NIFTY_XO_FAST, "slow": settings.NIFTY_XO_SLOW,
                 "first_entry": settings.NIFTY_XO_FIRST_ENTRY, "last_entry": settings.NIFTY_XO_LAST_ENTRY,
                 "exit": settings.NIFTY_XO_EXIT, "phase": phase, "error": s.get("error"),
                 "price": r2(s.get("price")), "ema": r2(s.get("ema")), "sma": r2(s.get("sma")), "trend": s.get("trend"),

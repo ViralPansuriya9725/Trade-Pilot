@@ -77,6 +77,9 @@ from app.strategies.nifty_cross import default_settings as _xo_defaults, nifty_c
 
 nifty_xo_settings = McxSettings(NIFTY_XO_HISTORY_FILE.parent / "settings.json", _xo_defaults(settings), "NIFTY EMA/SMA Cross")
 _nifty_xo.cfg = nifty_xo_settings
+NIFTY_XO_TIMEFRAME_FILE = NIFTY_XO_HISTORY_FILE.parent / "timeframe.json"
+from app.strategies.nifty_cross import load_timeframe as _xo_load_tf
+_xo_load_tf(settings, NIFTY_XO_TIMEFRAME_FILE)
 nifty_xo_engine = PaperTradingEngine(
     initial_capital=nifty_xo_settings.capital,
     history_path=NIFTY_XO_HISTORY_FILE,
@@ -685,6 +688,20 @@ async def set_nifty_cross_settings(body: McxCeSettingsUpdate):
         raise HTTPException(status_code=400, detail=str(e))
     return {"status": "SUCCESS", "message": f"Saved: {nifty_xo_settings.describe()}, capital ₹{nifty_xo_settings.capital:,.0f}.",
             **data}
+
+
+class TimeframeBody(BaseModel):
+    timeframe: str
+
+
+@router.post("/nifty-cross/timeframe")
+async def set_nifty_cross_timeframe(body: TimeframeBody):
+    """Candle size for the NIFTY EMA / SMA cross (3m, 5m, 15m, 30m or 1h), kept across restarts."""
+    try:
+        _nifty_xo.set_timeframe(settings, body.timeframe, NIFTY_XO_TIMEFRAME_FILE)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"status": "SUCCESS", "message": f"NIFTY cross now on {body.timeframe} candles.", "timeframe": body.timeframe}
 
 
 @router.post("/nifty-cross/positions/{position_id}/exit")

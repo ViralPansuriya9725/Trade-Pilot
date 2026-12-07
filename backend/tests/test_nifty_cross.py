@@ -163,3 +163,28 @@ def test_api_has_its_own_account_and_settings():
     assert out["timeframe"] == "15m" and (out["fast"], out["slow"]) == (9, 18)
     assert out["settings"]["sl_pct"] == 30.0 and out["account"]["capital"] == 1_000_000.0
     assert api.NIFTY_XO_HISTORY_FILE.parent.name == "nifty_cross"
+
+
+def test_timeframe_choices_line_up_with_0915():
+    assert mod.bar_close(at(10, 50, 30), 30) == at(10, 45)            # 09:15, 09:45, 10:15, 10:45
+    assert mod.bar_close(at(11, 14), 60) == at(10, 15) and mod.bar_close(at(11, 15, 26), 60) == at(11, 15)
+    assert mod.bar_close(at(10, 31), 15) == at(10, 30) and mod.bar_close(at(10, 34), 3) == at(10, 33)
+    assert list(mod.TIMEFRAMES) == ["3m", "5m", "15m", "30m", "1h"] and set(mod.BACKTEST) == set(mod.TIMEFRAMES)
+
+
+def test_switching_timeframe_is_saved_and_checked(tmp_path):
+    cfg = CFG.model_copy()
+    trader, path = mod.NiftyCross(), tmp_path / "nifty_cross" / "timeframe.json"
+    trader.state.done_close = at(10, 30)
+    trader.set_timeframe(cfg, "30m", path)
+    assert cfg.NIFTY_XO_TIMEFRAME == "30m" and trader.state.done_close is None
+    fresh = CFG.model_copy()
+    mod.load_timeframe(fresh, path)
+    assert fresh.NIFTY_XO_TIMEFRAME == "30m"
+    mod.load_timeframe(fresh, tmp_path / "missing.json")              # nothing saved: unchanged
+    assert fresh.NIFTY_XO_TIMEFRAME == "30m"
+    import pytest
+    with pytest.raises(ValueError):
+        trader.set_timeframe(cfg, "2m", path)
+    snap = trader.snapshot(cfg, PaperTradingEngine(initial_capital=1.0, history_path=tmp_path / "h.jsonl"), at(10, 0))
+    assert snap["timeframe"] == "30m" and [t["value"] for t in snap["timeframes"]][-1] == "1h"

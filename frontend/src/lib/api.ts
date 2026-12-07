@@ -376,6 +376,7 @@ export interface NiftyCross extends McxAccountData {
   enabled: boolean;
   market_open: boolean;
   timeframe: string;
+  timeframes?: { value: string; backtest: string }[];
   fast: number;
   slow: number;
   first_entry: string;
@@ -395,6 +396,16 @@ export interface NiftyCross extends McxAccountData {
 export async function fetchNiftyCross(): Promise<NiftyCross> {
   const res = await fetch(`${API_BASE}/paper/nifty-cross`, { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to fetch NIFTY EMA/SMA Cross");
+  return res.json();
+}
+
+export async function setNiftyCrossTimeframe(timeframe: string): Promise<{ message: string; timeframe: string }> {
+  const res = await fetch(`${API_BASE}/paper/nifty-cross/timeframe`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ timeframe }),
+  });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail ?? "Could not change the timeframe");
   return res.json();
 }
 

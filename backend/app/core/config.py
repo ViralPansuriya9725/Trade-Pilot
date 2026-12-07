@@ -195,7 +195,7 @@ class Settings(BaseSettings):
     # Oct 2025 - Oct 2026 backtest: 15m +Rs 88k, PF 1.41; 5m and 3m lost money (whipsaws).
     NIFTY_XO_ENABLED: bool = True
     NIFTY_XO_CAPITAL: float = 1_000_000.0
-    NIFTY_XO_TIMEFRAME: str = "15m"         # 5m or 15m
+    NIFTY_XO_TIMEFRAME: str = "15m"         # 3m, 5m, 15m, 30m or 1h (the panel choice wins)
     NIFTY_XO_FAST: int = 9                  # EMA length
     NIFTY_XO_SLOW: int = 18                 # SMA length
     NIFTY_XO_FIRST_ENTRY: str = "10:00"     # first candle close that may buy (a cross still closes a trade before it)
