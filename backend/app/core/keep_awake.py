@@ -1,7 +1,11 @@
 """
 Keeps the Mac awake on weekdays while the markets are open (NSE and MCX), so entries, stop losses
 and exits are not missed. Uses macOS `caffeinate`, tied to this process: it ends with TradePilot and
-changes no system setting. The display may still turn off. It can't stop sleep when the lid is closed.
+changes no system setting. The display may still turn off.
+
+caffeinate can't stop sleep when the lid is closed. With KEEP_AWAKE_LID_CLOSED and the one-time sudo rule from
+setup_lid_awake.sh, it also runs `pmset -a disablesleep 1` in the same window (and 0 outside it, when TradePilot
+stops, or when the battery runs low off the charger), so a closed lid doesn't put the Mac to sleep either.
 """
 
 import asyncio
@@ -14,12 +18,15 @@ import time
 from datetime import datetime, time as dt_time
 from typing import Optional
 
+import re
+
 import pytz
 
 IST = pytz.timezone("Asia/Kolkata")
 logger = logging.getLogger("tradepilot")
 CHECK_SECONDS = 30.0
 SLEEP_GAP_SECONDS = 90.0       # a longer gap between checks means the Mac slept
+PMSET = "/usr/bin/pmset"
 
 
 def _hm(text: str) -> dt_time:
@@ -38,6 +45,41 @@ class KeepAwake:
         self._task: Optional[asyncio.Task] = None
         self._last: Optional[float] = None
         self._popen = subprocess.Popen      # tests replace this
+        self._cmd = lambda cmd: subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        self.lid_awake: Optional[bool] = None   # what disablesleep was last set to (None: not set yet)
+        self._lid_warned = False
+
+    def battery(self) -> Optional[tuple]:
+        """(percent, on the charger) from pmset, or None when unknown (no battery)."""
+        try:
+            out = self._cmd([PMSET, "-g", "batt"]).stdout
+        except Exception:
+            return None
+        m = re.search(r"(\d+)%", out)
+        return (int(m.group(1)), "AC Power" in out) if m else None
+
+    def set_lid(self, want: bool, settings=None) -> None:
+        """Closed-lid sleep off (disablesleep 1) while wanted, on otherwise; needs the setup_lid_awake.sh rule."""
+        if want and settings is not None:
+            batt = self.battery()
+            low = getattr(settings, "KEEP_AWAKE_MIN_BATTERY", 20)
+            if batt and not batt[1] and batt[0] < low:
+                if self.lid_awake:
+                    logger.warning("Keep awake: battery %d%% off the charger, letting a closed lid sleep the Mac again", batt[0])
+                want = False
+        if want == self.lid_awake:
+            return
+        try:
+            r = self._cmd(["sudo", "-n", PMSET, "-a", "disablesleep", "1" if want else "0"])
+            ok = r.returncode == 0
+        except Exception:
+            ok = False
+        if ok:
+            self.lid_awake = want
+            logger.info("Keep awake: closed-lid sleep %s", "OFF (Mac stays awake with the lid closed)" if want else "back ON")
+        elif not self._lid_warned:
+            self._lid_warned = True
+            logger.warning("Keep awake: can't change closed-lid sleep; run setup_lid_awake.sh once (asks your Mac password)")
 
     @property
     def active(self) -> bool:
@@ -70,6 +112,8 @@ class KeepAwake:
                     logger.warning("The Mac was asleep for about %.0f min until %s: no entries, stops or exits ran",
                                    gap / 60, now.strftime("%H:%M"))
                 self.apply(want)
+                if getattr(settings, "KEEP_AWAKE_LID_CLOSED", False) or self.lid_awake:
+                    self.set_lid(want and getattr(settings, "KEEP_AWAKE_LID_CLOSED", False), settings)
             except Exception:
                 logger.exception("Keep awake check failed")
             await asyncio.sleep(CHECK_SECONDS)
@@ -84,6 +128,8 @@ class KeepAwake:
             self._task.cancel()
             self._task = None
         self.apply(False)
+        if self.lid_awake:
+            self.set_lid(False)
 
 
 keep_awake = KeepAwake()

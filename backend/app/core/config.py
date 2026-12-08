@@ -93,6 +93,8 @@ class Settings(BaseSettings):
     KEEP_MAC_AWAKE: bool = True             # no idle sleep on weekdays between these IST times (lid must stay open)
     KEEP_AWAKE_START: str = "08:55"
     KEEP_AWAKE_END: str = "23:35"
+    KEEP_AWAKE_LID_CLOSED: bool = True      # also no sleep with the lid closed in that window (needs setup_lid_awake.sh once)
+    KEEP_AWAKE_MIN_BATTERY: int = 20        # off the charger below this %, a closed lid may sleep the Mac again
     ENTRY_START: str = "09:15"              # no automatic entries before this IST time
     ENTRY_CUTOFF: str = "15:00"             # no automatic entries (any strategy) after this IST time
 

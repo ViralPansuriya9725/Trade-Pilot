@@ -148,3 +148,36 @@ def test_a_long_gap_between_checks_is_reported_as_sleep():
     k = KeepAwake()
     assert k.note_gap(1000.0) is None and k.note_gap(1030.0) is None
     assert k.note_gap(2000.0) == 970.0
+
+
+def test_closed_lid_sleep_is_switched_off_in_market_hours_and_back_on():
+    from types import SimpleNamespace as NS
+    ran, batt = [], ["Now drawing from 'AC Power'\n -InternalBattery-0\t81%; charging;"]
+
+    def cmd(c):
+        ran.append(c)
+        return NS(returncode=0, stdout=batt[0] if c[-1] == "batt" else "")
+    k = KeepAwake()
+    k._cmd = cmd
+    cfg = NS(KEEP_AWAKE_MIN_BATTERY=20)
+    sets = lambda: [c[-1] for c in ran if c[0] == "sudo"]
+    k.set_lid(True, cfg)
+    k.set_lid(True, cfg)                                        # already off: nothing run again
+    assert sets() == ["1"] and k.lid_awake is True
+    batt[0] = "Now drawing from 'Battery Power'\n -InternalBattery-0\t15%; discharging;"
+    k.set_lid(True, cfg)                                        # low battery off the charger: sleep allowed again
+    assert sets() == ["1", "0"] and k.lid_awake is False
+    batt[0] = "Now drawing from 'Battery Power'\n -InternalBattery-0\t60%; discharging;"
+    k.set_lid(True, cfg)
+    k.stop()                                                    # TradePilot stopping: sleep back on
+    assert sets() == ["1", "0", "1", "0"]
+
+
+def test_no_sudo_rule_warns_once_and_changes_nothing(caplog):
+    from types import SimpleNamespace as NS
+    k = KeepAwake()
+    k._cmd = lambda c: NS(returncode=1, stdout="")
+    for _ in range(3):
+        k.set_lid(True)
+    assert k.lid_awake is None
+    assert sum("setup_lid_awake.sh" in r.message for r in caplog.records) == 1
