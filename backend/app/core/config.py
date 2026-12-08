@@ -168,7 +168,7 @@ class Settings(BaseSettings):
 
     # ---- MCX evening range break (PAPER ONLY, its own account): after the 15:00-18:00 range, a 15m
     # close above it and above the EMA buys the ATM call, below both the ATM put; one trade a day each.
-    MCX_RB_ENABLED: bool = True
+    MCX_RB_ENABLED: bool = False            # switched off 8 Dec 2026 (tab removed from the dashboard)
     MCX_RB_CAPITAL: float = 1_000_000.0
     MCX_RB_SYMBOLS: str = "GOLDM,SILVERM,CRUDEOIL"
     MCX_RB_RANGE_START: str = "15:00"

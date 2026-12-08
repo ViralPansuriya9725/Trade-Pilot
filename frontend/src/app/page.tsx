@@ -90,7 +90,6 @@ import {
 
 import LiveNews, { isAlertWorthy } from "@/components/LiveNews";
 import HvBtstPanel from "@/components/HvBtstPanel";
-import McxRangePanel from "@/components/McxRangePanel";
 import NiftyCrossPanel from "@/components/NiftyCrossPanel";
 import SkippedResultPanel from "@/components/SkippedResultPanel";
 import SkippedTradesBox from "@/components/SkippedTradesBox";
@@ -115,7 +114,6 @@ export default function TradePilotDashboard() {
     | "overview"
     | "options"
     | "active"
-    | "mcxrb"
     | "niftyxo"
     | "mcxxo"
     | "skipped"
@@ -1090,7 +1088,6 @@ export default function TradePilotDashboard() {
           { id: "overview", label: "Overview", icon: Activity },
           { id: "options", label: "Options Scanner & Greeks", icon: Layers },
           { id: "active", label: "Most Active Options", icon: Flame },
-          { id: "mcxrb", label: "MCX Range Break", icon: Gem },
           { id: "niftyxo", label: "NIFTY EMA/SMA Cross", icon: Activity },
           { id: "mcxxo", label: "MCX EMA Cross", icon: Gem },
           { id: "hvbtst", label: "High Volume BTST", icon: Zap },
@@ -1477,12 +1474,6 @@ export default function TradePilotDashboard() {
         {activeTab === "brokers" && (
           <div className="max-w-6xl mx-auto">
             <BrokersPanel />
-          </div>
-        )}
-
-        {activeTab === "mcxrb" && (
-          <div className="max-w-7xl mx-auto">
-            <McxRangePanel />
           </div>
         )}
 

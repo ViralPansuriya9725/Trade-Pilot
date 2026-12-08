@@ -109,7 +109,7 @@ def setup(monkeypatch, tmp_path, evening, reads=None):
     monkeypatch.setattr(mod, "fetch_quotes", fq)
     monkeypatch.setattr(mod, "buy_option", buy)
     monkeypatch.setattr(mod, "time", SimpleNamespace(monotonic=lambda: clock[0]))
-    cfg = CFG.model_copy(update={"MCX_RB_SYMBOLS": "CRUDEOIL", "ENABLE_AUTO_PAPER_TRADING": True})
+    cfg = CFG.model_copy(update={"MCX_RB_SYMBOLS": "CRUDEOIL", "ENABLE_AUTO_PAPER_TRADING": True, "MCX_RB_ENABLED": True})
     provider = SimpleNamespace(historical=Hist(), auth=SimpleNamespace(get_token=lambda: "t"))
     box = SimpleNamespace(trader=mod.McxRange(), eng=eng, acted=acted, cfg=cfg)
 
