@@ -201,7 +201,8 @@ export default function McxCrossPanel() {
       <p className="text-[10px] text-mutedText">
         Paper only: this strategy never places real orders, even with Live Trading ON. It reads the future each option follows; a candle counts about 50
         seconds after it closes, once its final price is confirmed. The price range is checked on the cross candle&apos;s close (blank = no limit); an
-        opposite cross closes a trade held even outside the range. Its own ₹10 lakh paper account and trade record (data/mcx_cross/). Backtest Apr – Dec
+        opposite cross closes a trade held even outside the range. If a cross is missed (Mac asleep or TradePilot off), the trade on the wrong side is
+        closed at the next candle close, without a late buy. Its own ₹10 lakh paper account and trade record (data/mcx_cross/). Backtest Apr – Dec
         2026, gold + silver held overnight: 1h +₹5.2L, 30m +₹3.9L, 15m +₹3.3L; squared off each night every timeframe lost; crude oil lost every way (traded by your choice). Most
         of the profit came from a few big trends: a guide, not a promise.
       </p>

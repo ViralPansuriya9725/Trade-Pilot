@@ -218,6 +218,22 @@ class McxCross:
             else:
                 st.actions[key] = await self._act(provider, engine, settings, cfg, sym, x, now)
             logger.info("MCX_XO %s %s cross at %.2f: %s", sym, x["side"], x["price"], st.actions[key])
+        self._catch_up(engine, sym, st, ev)
+
+    def _catch_up(self, engine, sym, st, ev) -> None:
+        """Close a trade left on the wrong side by a cross that was missed (Mac asleep, TradePilot stopped):
+        a call while the fast EMA is below the slow one, or a put while it is above."""
+        side = {"UP": "CE", "DOWN": "PE"}.get(ev["trend"])
+        wrong = [p for p in self.held(engine, sym) if side and not p["symbol"].endswith(side)]
+        if not wrong:
+            return
+        ids = {p["id"] for p in wrong}
+        engine.close_positions_where(lambda p: p["id"] in ids, "CROSS")
+        missed = [x for x in ev["crosses"] if x["side"] == side]
+        what = f"closed the {'PE' if side == 'CE' else 'CE'} late (this cross was missed while the Mac was asleep or TradePilot was off; no new buy)"
+        if missed:
+            st.actions.setdefault(missed[-1]["at"].isoformat(), what)
+        logger.info("MCX_XO %s: %s", sym, what)
 
     async def _act(self, provider, engine, settings, cfg, sym, x, now) -> str:
         side = x["side"]

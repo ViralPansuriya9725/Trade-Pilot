@@ -110,6 +110,16 @@ def test_buys_call_on_cross_up_then_reverses_to_put(monkeypatch, tmp_path):
     assert [p["symbol"][-2:] for p in b.open()] == ["PE"]
 
 
+def test_missed_cross_closes_the_wrong_side_trade_on_wake(monkeypatch, tmp_path):
+    b = setup(monkeypatch, tmp_path)
+    b.bar_close(13, 0)                                               # call bought
+    b.bar_close(20, 0)                                               # asleep through the 19:00 cross down
+    assert [a[2] for a in b.acted] == ["CE"] and not b.open()       # call closed late, no late put
+    assert b.eng.closed_trades[-1]["exit_reason"] == "CROSS"
+    snap = b.trader.snapshot(b.cfg, b.eng, at(20, 5))["symbols"][0]
+    assert "closed the CE late" in snap["crosses"][-1]["action"]
+
+
 def test_outside_the_price_range_no_buy_but_the_opposite_trade_still_closes(monkeypatch, tmp_path):
     b = setup(monkeypatch, tmp_path)
     b.bar_close(13, 0)                                               # call bought (no range yet)
