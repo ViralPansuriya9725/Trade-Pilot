@@ -91,6 +91,7 @@ import {
 import LiveNews, { isAlertWorthy } from "@/components/LiveNews";
 import HvBtstPanel from "@/components/HvBtstPanel";
 import NiftyCrossPanel from "@/components/NiftyCrossPanel";
+import UsdIndexPanel from "@/components/UsdIndexPanel";
 import SkippedResultPanel from "@/components/SkippedResultPanel";
 import SkippedTradesBox from "@/components/SkippedTradesBox";
 import { setTheme, useTheme } from "@/lib/theme";
@@ -116,6 +117,7 @@ export default function TradePilotDashboard() {
     | "active"
     | "niftyxo"
     | "mcxxo"
+    | "usdix"
     | "skipped"
     | "hvbtst"
     | "paper"
@@ -1090,6 +1092,7 @@ export default function TradePilotDashboard() {
           { id: "active", label: "Most Active Options", icon: Flame },
           { id: "niftyxo", label: "NIFTY EMA/SMA Cross", icon: Activity },
           { id: "mcxxo", label: "MCX EMA Cross", icon: Gem },
+          { id: "usdix", label: "USD Index", icon: DollarSign },
           { id: "hvbtst", label: "High Volume BTST", icon: Zap },
           { id: "paper", label: "Paper Trading Terminal", icon: Shield },
           { id: "manual", label: "Manual Trading", icon: DollarSign },
@@ -1480,6 +1483,12 @@ export default function TradePilotDashboard() {
         {activeTab === "niftyxo" && (
           <div className="max-w-7xl mx-auto">
             <NiftyCrossPanel />
+          </div>
+        )}
+
+        {activeTab === "usdix" && (
+          <div className="max-w-7xl mx-auto">
+            <UsdIndexPanel />
           </div>
         )}
 

@@ -185,6 +185,16 @@ class Settings(BaseSettings):
     MCX_RB_SL_PCT: float = 20.0             # on the premium; no target
     MCX_RB_MIN_DAYS_TO_EXPIRY: int = 2
 
+    # ---- US Dollar Index (DXY) EMA cross (PAPER ONLY, its own US-dollar account, prices from Yahoo Finance)
+    USD_IX_ENABLED: bool = True
+    USD_IX_CAPITAL: float = 10_000.0        # $; each contract sets aside $2,500 while open
+    USD_IX_TIMEFRAME: str = "30m"           # 5m / 15m / 30m / 1h; 30m was best in the Dec 2026 backtest
+    USD_IX_FAST: int = 9                    # EMA
+    USD_IX_SLOW: int = 18                   # EMA
+    USD_IX_CONTRACTS: int = 1               # $1,000 a point each
+    USD_IX_SL_POINTS: float = 0.5           # index points; 0 = none
+    USD_IX_TARGET_POINTS: float = 0.0       # index points; 0 = none
+
     # ---- NIFTY break (PAPER ONLY, its own account): a 15m close beyond both the opening range
     # (09:15-10:15) and the previous day's high / low buys the ATM call / put; each side once a day.
     NIFTY_BK_ENABLED: bool = False          # switched off 4 Dec 2026 (tab removed from the dashboard)

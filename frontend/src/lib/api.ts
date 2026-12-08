@@ -1135,3 +1135,48 @@ export interface StrategySideSummary {
   net_pnl: number;
   profit_factor: number | null;
 }
+
+// ---- US Dollar Index (DXY) EMA cross: its own US-dollar paper account (paper only)
+export interface UsdIndexCross { at: string; side: "LONG" | "SHORT"; price: number; action: string }
+export interface UsdIndexPosition {
+  id: string; side: "LONG" | "SHORT"; contracts: number; entry_price: number; stop_loss: number | null; target: number | null;
+  opened_at: string; fees: number; current_price: number | null; pnl: number | null;
+}
+export interface UsdIndexTrade {
+  id: string; side: "LONG" | "SHORT"; contracts: number; entry_price: number; exit_price: number; opened_at: string;
+  closed_at: string; exit_reason: string; fees: number; pnl: number;
+}
+export interface UsdIndexSettings { contracts: number; sl_points: number; target_points: number; capital: number }
+export interface UsdIndex {
+  enabled: boolean; market_open: boolean; symbol: string; source: string; price: number | null; data_time: string | null;
+  fast_len: number; slow_len: number; fast: number | null; slow: number | null; trend: "UP" | "DOWN" | null;
+  bar_close: string | null; error: string | null; timeframe: string; timeframes: { value: string; backtest: string }[];
+  settings: UsdIndexSettings; point_value: number; fee: number; margin: number; crosses: UsdIndexCross[];
+  account: { capital: number; balance: number; equity: number; free_cash: number; realized: number; unrealized: number;
+             today: number; trades: number; win_rate: number | null };
+  positions: UsdIndexPosition[]; history: UsdIndexTrade[];
+}
+
+export async function fetchUsdIndex(): Promise<UsdIndex> {
+  const res = await fetch(`${API_BASE}/usd-index`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch USD Index");
+  return res.json();
+}
+
+export async function setUsdIndexSettings(body: Partial<UsdIndexSettings & { timeframe: string }>): Promise<{ message: string }> {
+  const res = await fetch(`${API_BASE}/usd-index/settings`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Could not save settings");
+  return data;
+}
+
+export async function exitUsdIndex(id: string): Promise<{ message: string }> {
+  const res = await fetch(`${API_BASE}/usd-index/positions/${encodeURIComponent(id)}/exit`, { method: "POST" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Exit failed");
+  return data;
+}

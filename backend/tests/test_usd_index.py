@@ -1,0 +1,126 @@
+"""US Dollar Index (DXY) EMA 9 / EMA 18 cross: crosses, long / short reversal, stops, hours, USD account."""
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pytest
+
+from app.core.config import Settings
+from app.strategies import usd_index as mod
+
+CFG = Settings(_env_file=None).model_copy(update={"ENABLE_AUTO_PAPER_TRADING": True})
+T0 = datetime(2026, 12, 8, 9, 0, tzinfo=timezone.utc)                      # a Tuesday
+# 30m closes: flat, a rise (cross up), then a fall (cross down)
+CLOSES = [100.0] * 30 + [100.0 + 0.2 * i for i in range(1, 6)] + [101.0 - 0.3 * i for i in range(1, 8)]
+
+
+def bars(closes):
+    return [mod.Bar(T0 + timedelta(minutes=30 * i), c, c, c, c) for i, c in enumerate(closes)]
+
+
+def bar_close(i):
+    return T0 + timedelta(minutes=30 * (i + 1))
+
+
+def test_crosses_up_then_down():
+    ev = mod.evaluate(bars(CLOSES), "30m")
+    assert [x["side"] for x in ev["crosses"]] == ["LONG", "SHORT"]
+    assert ev["crosses"][0]["at"] == bar_close(30) and ev["trend"] == "DOWN"
+    assert mod.evaluate(bars(CLOSES[:18]), "30m") is None
+
+
+def test_market_hours_new_york():
+    ny = mod.NY
+    assert mod.market_open(ny.localize(datetime(2026, 12, 8, 10, 0)))          # Tue 10:00
+    assert not mod.market_open(ny.localize(datetime(2026, 12, 8, 17, 30)))     # daily break
+    assert not mod.market_open(ny.localize(datetime(2026, 12, 11, 17, 5)))     # Fri after the close
+    assert not mod.market_open(ny.localize(datetime(2026, 12, 12, 12, 0)))     # Saturday
+    assert not mod.market_open(ny.localize(datetime(2026, 12, 13, 17, 0)))     # Sunday before the open
+    assert mod.market_open(ny.localize(datetime(2026, 12, 13, 18, 0)))
+
+
+def setup(tmp_path, cfg=CFG):
+    u = mod.UsdIndex(data_dir=tmp_path)
+    u.load(cfg)
+    feed = SimpleNamespace(n=0)
+
+    async def fetcher(tf):
+        upto = CLOSES[:feed.n]
+        return {"bars": bars(upto), "price": upto[-1], "data_time": bar_close(feed.n - 1)}
+
+    def at_bar(n):                     # two reads of the candle that closed with CLOSES[n - 1]
+        feed.n = n
+        for extra in (30, 60):
+            u.last_fetch = float("-inf")
+            asyncio.run(u.tick(cfg, bar_close(n - 1) + timedelta(seconds=extra), fetcher))
+    return u, at_bar
+
+
+def test_goes_long_then_reverses_short(tmp_path):
+    u, at_bar = setup(tmp_path)
+    u.set_prefs(sl_points=0)
+    at_bar(30)
+    assert u.positions == []
+    at_bar(31)                                                             # cross up
+    assert [p["side"] for p in u.positions] == ["LONG"]
+    at_bar(40)                                                             # cross down
+    assert [p["side"] for p in u.positions] == ["SHORT"]
+    assert [t["exit_reason"] for t in u.history] == ["CROSS"]
+    acts = [x["action"] for x in u.snapshot(CFG, bar_close(40))["crosses"]]
+    assert acts[0].startswith("went long 1") and acts[1].startswith("closed the long, went short")
+
+
+def test_stop_loss_in_points_and_pnl_in_dollars(tmp_path):
+    u, at_bar = setup(tmp_path)
+    at_bar(31)
+    entry = u.positions[0]["entry_price"]
+    u.check_exits(entry - 0.5, bar_close(32))
+    t = u.history[-1]
+    assert t["exit_reason"] == "STOP_LOSS" and t["pnl"] == pytest.approx(-0.5 * 1000 - 2 * mod.FEE)
+    assert u.balance == pytest.approx(10_000 + t["pnl"])
+
+
+def test_paused_or_off_no_entry_and_account_survives_restart(tmp_path):
+    off = CFG.model_copy(update={"USD_IX_ENABLED": False})
+    u, at_bar = setup(tmp_path / "off", off)
+    at_bar(31)
+    assert u.positions == [] and "strategy is off" in list(u.actions.values())[0]
+    v, at_bar = setup(tmp_path / "on")
+    at_bar(31)
+    again = mod.UsdIndex(data_dir=tmp_path / "on")
+    again.load(CFG)
+    assert [p["side"] for p in again.positions] == ["LONG"] and again.balance == v.balance
+
+
+def test_missed_cross_closes_the_wrong_side(tmp_path):
+    u, at_bar = setup(tmp_path)
+    u.set_prefs(sl_points=0)
+    at_bar(31)
+    at_bar(42)                                                             # asleep through the cross down at 40
+    assert u.positions == [] and u.history[-1]["exit_reason"] == "CROSS"
+    assert "late" in u.snapshot(CFG, bar_close(42))["crosses"][-1]["action"]
+
+
+def test_stop_loss_hit_on_the_way_down(tmp_path):
+    u, at_bar = setup(tmp_path)                                            # 0.5 pt stop: long from 100.2
+    at_bar(31)
+    for n in range(32, 41):
+        at_bar(n)
+    assert u.history[0]["exit_reason"] == "STOP_LOSS" and u.history[0]["exit_price"] == 99.5
+
+
+def test_settings_are_checked(tmp_path):
+    u = mod.UsdIndex(data_dir=tmp_path)
+    u.load(CFG)
+    with pytest.raises(ValueError):
+        u.set_prefs(timeframe="3m")
+    with pytest.raises(ValueError):
+        u.set_prefs(contracts=0)
+    u.set_prefs(timeframe="1h", contracts=2, capital=20_000)
+    assert u.balance == 20_000 and mod.UsdIndex(data_dir=tmp_path).prefs == {}
+
+
+def test_paper_only():
+    from app.brokers.live import PAPER_ONLY
+    assert "USD_IX" in PAPER_ONLY

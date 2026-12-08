@@ -20,6 +20,7 @@ from app.providers.factory import get_market_data_provider
 from app.api.v1.market import router as market_router
 from app.api.v1.swifttrend import router as swifttrend_router, _st_engine, _signal_engine
 from app.api.v1.options import router as options_router
+from app.api.v1.usd_index import router as usd_index_router
 from app.api.v1.paper_trading import router as paper_router, paper_engine, mcx_ce_engine, mcx_rb_engine, nifty_bk_engine, \
     nifty_xo_engine, mcx_xo_engine
 from app.api.v1.charts import router as charts_router
@@ -844,7 +845,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     if settings.ONEDRIVE_BACKUP_ENABLED:
         daily_backup.start(settings)
 
-    # 7. No idle sleep in market hours
+    # 7. US Dollar Index EMA cross: its own loop and USD paper account (Yahoo prices, not Upstox)
+    from app.strategies.usd_index import usd_index
+    usd_index.start(settings)
+
+    # 8. No idle sleep in market hours
     if settings.KEEP_MAC_AWAKE:
         keep_awake.start(settings)
 
@@ -852,6 +857,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     # Teardown
     keep_awake.stop()
+    usd_index.stop()
     if stream_task:
         stream_task.cancel()
     news_feed.stop()
@@ -888,6 +894,7 @@ app.include_router(backtest_router, prefix="/api/v1")
 app.include_router(system_router, prefix="/api/v1")
 app.include_router(news_router, prefix="/api/v1")
 app.include_router(brokers_router, prefix="/api/v1")
+app.include_router(usd_index_router, prefix="/api/v1")
 
 # Mount WebSocket Router
 app.include_router(ws_router)
