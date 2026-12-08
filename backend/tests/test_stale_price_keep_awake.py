@@ -181,3 +181,35 @@ def test_no_sudo_rule_warns_once_and_changes_nothing(caplog):
         k.set_lid(True)
     assert k.lid_awake is None
     assert sum("setup_lid_awake.sh" in r.message for r in caplog.records) == 1
+
+
+def test_stopping_says_so_instead_of_outside_market_hours(caplog):
+    from types import SimpleNamespace as NS
+    caplog.set_level("INFO", logger="tradepilot")
+    k = KeepAwake()
+    k._popen = lambda cmd: NS(poll=lambda: None, terminate=lambda: None)
+    k._cmd = lambda c: NS(returncode=0, stdout="")
+    k.apply(True)
+    k.set_lid(True)
+    k.stop()
+    msgs = [r.message for r in caplog.records]
+    assert "Keep awake: OFF (TradePilot stopping)" in msgs
+    assert "Keep awake: closed-lid sleep back ON (TradePilot stopping)" in msgs
+    assert not any("outside market hours" in m for m in msgs)
+
+
+def test_lid_setting_changed_by_another_tradepilot_is_put_back():
+    from types import SimpleNamespace as NS
+    mac, sets = ["0"], []
+
+    def cmd(c):
+        if c[0] == "sudo":
+            sets.append(c[-1]); mac[0] = c[-1]
+        return NS(returncode=0, stdout=f" SleepDisabled\t\t{mac[0]}\n" if c == ["/usr/bin/pmset", "-g"] else "")
+    k = KeepAwake()
+    k._cmd = cmd
+    k.set_lid(True)
+    mac[0] = "0"                                                # the old process, stopping during a restart
+    k.set_lid(True)
+    k.set_lid(True)
+    assert sets == ["1", "1"] and mac[0] == "1"

@@ -58,7 +58,15 @@ class KeepAwake:
         m = re.search(r"(\d+)%", out)
         return (int(m.group(1)), "AC Power" in out) if m else None
 
-    def set_lid(self, want: bool, settings=None) -> None:
+    def lid_now(self) -> Optional[bool]:
+        """Whether closed-lid sleep is off right now (pmset SleepDisabled), or None when unknown."""
+        try:
+            m = re.search(r"SleepDisabled\s+(\d)", self._cmd([PMSET, "-g"]).stdout)
+        except Exception:
+            return None
+        return m.group(1) == "1" if m else None
+
+    def set_lid(self, want: bool, settings=None, why: str = "") -> None:
         """Closed-lid sleep off (disablesleep 1) while wanted, on otherwise; needs the setup_lid_awake.sh rule."""
         if want and settings is not None:
             batt = self.battery()
@@ -67,6 +75,9 @@ class KeepAwake:
                 if self.lid_awake:
                     logger.warning("Keep awake: battery %d%% off the charger, letting a closed lid sleep the Mac again", batt[0])
                 want = False
+        now = self.lid_now()
+        if now is not None:
+            self.lid_awake = now             # trust the Mac, not memory: another TradePilot may have changed it
         if want == self.lid_awake:
             return
         try:
@@ -76,7 +87,8 @@ class KeepAwake:
             ok = False
         if ok:
             self.lid_awake = want
-            logger.info("Keep awake: closed-lid sleep %s", "OFF (Mac stays awake with the lid closed)" if want else "back ON")
+            logger.info("Keep awake: closed-lid sleep %s", "OFF (Mac stays awake with the lid closed)" if want
+                        else f"back ON ({why})" if why else "back ON")
         elif not self._lid_warned:
             self._lid_warned = True
             logger.warning("Keep awake: can't change closed-lid sleep; run setup_lid_awake.sh once (asks your Mac password)")
@@ -85,7 +97,7 @@ class KeepAwake:
     def active(self) -> bool:
         return self._proc is not None and self._proc.poll() is None
 
-    def apply(self, want: bool) -> None:
+    def apply(self, want: bool, why: str = "outside market hours") -> None:
         if want and not self.active:
             # -i: no idle sleep (battery too), -s: no system sleep on the charger, -w: end with TradePilot
             self._proc = self._popen(["caffeinate", "-i", "-s", "-w", str(os.getpid())])
@@ -93,7 +105,7 @@ class KeepAwake:
         elif not want and self._proc is not None:
             if self.active:
                 self._proc.terminate()
-                logger.info("Keep awake: OFF (outside market hours)")
+                logger.info("Keep awake: OFF (%s)", why)
             self._proc = None
 
     def note_gap(self, wall: float) -> Optional[float]:
@@ -127,9 +139,9 @@ class KeepAwake:
         if self._task:
             self._task.cancel()
             self._task = None
-        self.apply(False)
+        self.apply(False, "TradePilot stopping")
         if self.lid_awake:
-            self.set_lid(False)
+            self.set_lid(False, why="TradePilot stopping")
 
 
 keep_awake = KeepAwake()
