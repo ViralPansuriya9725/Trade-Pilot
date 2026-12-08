@@ -164,7 +164,7 @@ def test_timeframe_and_ranges_are_saved_and_checked(tmp_path):
     t.set_timeframe(cfg, "30m")
     t.set_range(cfg, "silverm", 0, 250000)
     with pytest.raises(ValueError):
-        t.set_timeframe(cfg, "5m")
+        t.set_timeframe(cfg, "3m")
     with pytest.raises(ValueError):
         t.set_range(cfg, "GOLDM", 200, 100)
     with pytest.raises(ValueError):
@@ -210,3 +210,11 @@ def test_crosses_from_before_saving_are_read_from_the_trade_record(monkeypatch, 
     acts = [x["action"] for x in b.trader.snapshot(b.cfg, b.eng, at(23, 5))["symbols"][0]["crosses"]]
     assert acts[0] == "bought GOLDM 16DEC 102 CE (from the trade record)"
     assert acts[1].startswith("came while")                          # nothing traded at 19:00
+
+
+def test_five_minute_candles_can_be_picked():
+    from app.strategies.mcx_chandelier import bar_close_now
+    cfg, t = CFG.model_copy(), mod.McxCross()
+    t.set_timeframe(cfg, "5m")
+    assert cfg.MCX_XO_TIMEFRAME == "5m" and mod.minutes(cfg) == 5
+    assert bar_close_now(at(9, 7, 30), 5) == at(9, 5) and bar_close_now(at(22, 59), 5) == at(22, 55)

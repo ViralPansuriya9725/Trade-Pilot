@@ -41,8 +41,8 @@ from app.strategies.nifty_cross import ema
 logger = logging.getLogger("tradepilot")
 
 STRATEGY = "MCX_XO"
-TIMEFRAMES = {"15m": 15, "30m": 30, "1h": 60}          # MCX candles start at 09:00, on the clock
-BACKTEST = {"15m": "+₹3.3L", "30m": "+₹3.9L", "1h": "+₹5.2L (best)"}
+TIMEFRAMES = {"5m": 5, "15m": 15, "30m": 30, "1h": 60}          # MCX candles start at 09:00, on the clock
+BACKTEST = {"5m": "not backtested (no 5m history)", "15m": "+₹3.3L", "30m": "+₹3.9L", "1h": "+₹5.2L (best)"}
 CANDLES = 200
 
 
