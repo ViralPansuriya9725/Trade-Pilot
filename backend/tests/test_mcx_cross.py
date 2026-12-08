@@ -187,3 +187,26 @@ def test_can_never_go_live_and_has_its_own_account():
     assert (out["fast"], out["slow"]) == (9, 18) and out["carry"] is True
     assert [s["symbol"] for s in out["symbols"]] == ["GOLDM", "SILVERM", "CRUDEOIL"]
     assert api.MCX_XO_HISTORY_FILE.parent.name == "mcx_cross"
+
+
+def test_what_each_cross_did_survives_a_restart(monkeypatch, tmp_path):
+    b = setup(monkeypatch, tmp_path)
+    b.trader.load_prefs(b.cfg, tmp_path / "prefs.json")
+    b.bar_close(13, 0)
+    b.bar_close(19, 0)
+    again = mod.McxCross()                                           # TradePilot restarted
+    again.load_prefs(b.cfg, tmp_path / "prefs.json")
+    b.trader = again
+    b.run(at(19, 5))                                                 # reads the candles again
+    acts = [x["action"] for x in again.snapshot(b.cfg, b.eng, at(19, 5))["symbols"][0]["crosses"]]
+    assert acts[0].startswith("bought GOLDM") and acts[1].startswith("closed the CE, bought GOLDM")
+
+
+def test_crosses_from_before_saving_are_read_from_the_trade_record(monkeypatch, tmp_path):
+    b = setup(monkeypatch, tmp_path)
+    b.bar_close(13, 0)
+    b.trader.state = {}                                              # memory lost, nothing saved
+    b.trader.state["GOLDM"] = mod.SymState(status=mod.evaluate(bars(), b.cfg))
+    acts = [x["action"] for x in b.trader.snapshot(b.cfg, b.eng, at(23, 5))["symbols"][0]["crosses"]]
+    assert acts[0] == "bought GOLDM 16DEC 102 CE (from the trade record)"
+    assert acts[1].startswith("came while")                          # nothing traded at 19:00

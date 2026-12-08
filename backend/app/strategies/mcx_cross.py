@@ -100,10 +100,17 @@ class McxCross:
         self.cfg: Optional[McxSettings] = None
         self.ranges: Dict[str, dict] = {}                        # symbol -> {"low": x | None, "high": y | None}
         self.prefs_path = None
+        self.actions_path = None
+        self.saved: Dict[str, Dict[str, Dict[str, str]]] = {}    # timeframe -> symbol -> cross close -> what was done
 
     # ---- what you pick on the panel (timeframe and price ranges), kept across restarts
     def load_prefs(self, settings, path) -> None:
         self.prefs_path = path
+        self.actions_path = path.parent / "cross_actions.json"
+        try:
+            self.saved = json.loads(self.actions_path.read_text())
+        except (OSError, ValueError):
+            self.saved = {}
         try:
             data = json.loads(path.read_text())
         except (OSError, ValueError):
@@ -116,6 +123,27 @@ class McxCross:
         if self.prefs_path is not None:
             self.prefs_path.parent.mkdir(parents=True, exist_ok=True)
             self.prefs_path.write_text(json.dumps({"timeframe": settings.MCX_XO_TIMEFRAME, "ranges": self.ranges}))
+
+    # ---- what each cross did, kept across restarts (for the panel)
+    def _remember(self, settings, sym: str, key: str, what: str) -> None:
+        st = self._state(settings, sym)
+        st.actions[key] = what
+        per = self.saved.setdefault(settings.MCX_XO_TIMEFRAME, {}).setdefault(sym, {})
+        per[key] = what
+        cutoff = (datetime.fromisoformat(key) - timedelta(days=5)).isoformat()
+        for k in [k for k in per if k < cutoff]:
+            del per[k]
+        if self.actions_path is not None:
+            try:
+                self.actions_path.parent.mkdir(parents=True, exist_ok=True)
+                self.actions_path.write_text(json.dumps(self.saved))
+            except OSError:
+                logger.exception("MCX_XO: could not save what the crosses did")
+
+    def _state(self, settings, sym: str) -> SymState:
+        if sym not in self.state:
+            self.state[sym] = SymState(actions=dict(self.saved.get(settings.MCX_XO_TIMEFRAME, {}).get(sym, {})))
+        return self.state[sym]
 
     def set_timeframe(self, settings, tf: str) -> None:
         if tf not in TIMEFRAMES:
@@ -175,7 +203,7 @@ class McxCross:
             return
         await mcx_master.ensure()
         for sym in self.symbols(settings):
-            st = self.state.setdefault(sym, SymState())
+            st = self._state(settings, sym)
             if st.done_close == close or time.monotonic() - st.last_fetch < REFETCH_SECONDS:
                 continue
             st.last_fetch = time.monotonic()
@@ -214,13 +242,13 @@ class McxCross:
                 continue
             key = x["at"].isoformat()
             if now - x["at"] > timedelta(seconds=FRESH_SECONDS):
-                st.actions[key] = "too old to trade (TradePilot was busy or restarting)"
+                self._remember(settings, sym, key, "too old to trade (TradePilot was busy or restarting)")
             else:
-                st.actions[key] = await self._act(provider, engine, settings, cfg, sym, x, now)
+                self._remember(settings, sym, key, await self._act(provider, engine, settings, cfg, sym, x, now))
             logger.info("MCX_XO %s %s cross at %.2f: %s", sym, x["side"], x["price"], st.actions[key])
-        self._catch_up(engine, sym, st, ev)
+        self._catch_up(engine, settings, sym, st, ev)
 
-    def _catch_up(self, engine, sym, st, ev) -> None:
+    def _catch_up(self, engine, settings, sym, st, ev) -> None:
         """Close a trade left on the wrong side by a cross that was missed (Mac asleep, TradePilot stopped):
         a call while the fast EMA is below the slow one, or a put while it is above."""
         side = {"UP": "CE", "DOWN": "PE"}.get(ev["trend"])
@@ -231,8 +259,8 @@ class McxCross:
         engine.close_positions_where(lambda p: p["id"] in ids, "CROSS")
         missed = [x for x in ev["crosses"] if x["side"] == side]
         what = f"closed the {'PE' if side == 'CE' else 'CE'} late (this cross was missed while the Mac was asleep or TradePilot was off; no new buy)"
-        if missed:
-            st.actions.setdefault(missed[-1]["at"].isoformat(), what)
+        if missed and missed[-1]["at"].isoformat() not in st.actions:
+            self._remember(settings, sym, missed[-1]["at"].isoformat(), what)
         logger.info("MCX_XO %s: %s", sym, what)
 
     async def _act(self, provider, engine, settings, cfg, sym, x, now) -> str:
@@ -271,8 +299,25 @@ class McxCross:
             return f"{done}not bought: {exc}"
         return f"{done}bought {res['symbol']} x{res['lots']} lot(s) @ {res['fill_price']}"
 
+    def _from_record(self, engine, sym: str, at: datetime) -> Optional[str]:
+        """What a cross did, read back from the trade record (for crosses from before this was saved)."""
+        def ts(v):
+            if isinstance(v, str):
+                v = datetime.fromisoformat(v)
+            return v.astimezone(IST) if v else None
+        trades = list(engine.positions.values()) + list(getattr(engine, "closed_trades", []))
+        near = lambda v: (t := ts(v)) is not None and at <= t <= at + timedelta(seconds=FRESH_SECONDS)
+        mine = [t for t in trades if self._mine(t, sym)]
+        bought = [t["symbol"] for t in mine if near(t.get("opened_at"))]
+        closed = [t["symbol"][-2:] for t in mine if t.get("exit_reason") == "CROSS" and near(t.get("closed_at"))]
+        if not (bought or closed):
+            return None
+        out = [f"closed the {closed[0]}"] if closed else []
+        out += [f"bought {b}" for b in bought]
+        return ", ".join(out) + " (from the trade record)"
+
     def _symbol(self, sym: str, settings, engine, cfg, now: datetime) -> dict:
-        st = self.state.get(sym, SymState())
+        st = self.state.get(sym) or SymState(actions=dict(self.saved.get(settings.MCX_XO_TIMEFRAME, {}).get(sym, {})))
         s = st.status
         r2 = lambda v: round(v, 2) if v is not None else None
         rng = self.ranges.get(sym) or {"low": None, "high": None}
@@ -284,7 +329,7 @@ class McxCross:
                 continue                     # still being confirmed
             crosses.append({"at": key, "side": x["side"], "price": r2(x["price"]), "fast": r2(x["fast"]),
                             "slow": r2(x["slow"]), "action": st.actions.get(key)
-                            or "came while TradePilot was not running or the Mac was asleep"})
+                            or self._from_record(engine, sym, x["at"]) or "came while TradePilot was not running or the Mac was asleep"})
         return {"symbol": sym, "error": s.get("error"), "future": s.get("future"), "price": r2(price),
                 "fast": r2(s.get("fast")), "slow": r2(s.get("slow")), "trend": s.get("trend"),
                 "bar_close": s["bar_close"].isoformat() if s.get("bar_close") else None,
