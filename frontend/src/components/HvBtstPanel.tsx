@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { CandlestickChart, LineChart } from "lucide-react";
 import { exitHvBtst, fetchHvBtst, HvBtst, HvBtstRow, HvBtstSettings, setHvBtstSettings } from "@/lib/api";
 import PositionChartModal from "@/components/PositionChartModal";
+import HighVolumeStocks from "@/components/HighVolumeStocks";
 
 const inr = (v: number, sign = false) =>
   `${sign && v > 0 ? "+" : v < 0 ? "−" : ""}₹${Math.abs(v).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
@@ -192,6 +193,8 @@ export default function HvBtstPanel() {
           </>
         )}
       </div>
+
+      <HighVolumeStocks />
 
       <div className="bg-surface border border-surfaceBorder rounded-lg p-4">
         <h3 className="font-bold text-sm text-white mb-2">Open High Volume trades ({d?.positions.length ?? 0})</h3>
