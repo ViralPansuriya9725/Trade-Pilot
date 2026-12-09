@@ -232,7 +232,7 @@ class Settings(BaseSettings):
     # High Volume signal buys the opposite ATM option with that strategy's stop loss and target.
     # 9 Dec 2026 replay: the day's skips taken -Rs 1.25L, reversed +Rs 1.41L (one day only).
     SKIP_REV_ENABLED: bool = True
-    SKIP_REV_CAPITAL: float = 1_000_000.0
+    SKIP_REV_CAPITAL: float = 2_500_000.0     # 9 Dec replay needed up to Rs 21.7L at once (09:35)
 
     # MCX EMA 9 / EMA 18 crossover inside a price range (paper only, its own account, data/mcx_cross/).
     # Dec 2026 backtest, GOLDM + SILVERM held overnight: 1h +5.2L, 30m +3.9L, 15m +3.3L; squared off each
