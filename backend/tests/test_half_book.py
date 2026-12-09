@@ -70,3 +70,22 @@ def test_main_and_nifty_cross_accounts_only_and_switch_off():
     finally:
         settings.HALF_BOOK_ENABLED = old
 
+
+
+def test_terminal_rest_has_no_target_and_trails_never_below_cost():
+    from app.api.v1 import paper_trading as api
+    from app.core.config import settings
+    assert api.paper_engine.half_trail_rest and not api.nifty_xo_engine.half_trail_rest and not api.hv_engine.half_trail_rest
+    e = engine()
+    e.half_trail_rest = True
+    pid = buy(e, 4)
+    entry = e.positions[pid]["entry_price"]
+    tick(e, entry * 1.11)
+    p = e.positions[pid]
+    assert p["quantity"] == 200 and p["target_1"] == e.NO_TARGET and p["stop_loss"] == entry
+    tick(e, entry * 1.60)                                                   # past the old +50% target: still held
+    assert p["status"] == "OPEN" and p["quantity"] == 200
+    assert p["stop_loss"] == round(entry * 1.60 * (1 - settings.OPTION_TRAIL_SL_PCT / 100), 2)
+    tick(e, entry * 1.40)                                                   # falls back through the trailing stop
+    assert p["status"] != "OPEN" and e.closed_trades[-1]["exit_reason"] == "TRAIL_STOP"
+    assert e.closed_trades[-1]["net_pnl"] > 0

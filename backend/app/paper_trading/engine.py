@@ -65,6 +65,8 @@ class PaperTradingEngine:
         # Paper Trading Terminal rule (main account only): at +HALF_BOOK_GAIN_PCT book HALF_BOOK_PCT of a
         # bought position and move the stop on the rest to the entry price (break-even)
         self.half_book = False
+        # ...and (terminal only) the rest has no target: it rides a trailing stop, never below the entry price
+        self.half_trail_rest = False
         self.trade_history: List[Dict] = []
         self.audit_log: List[Dict] = []
         self.trade_counter = 0
@@ -434,6 +436,10 @@ class PaperTradingEngine:
         book = int(pos["quantity"] // lot * settings.HALF_BOOK_PCT / 100.0) * lot
         # state first: _book_partial saves the position, so a restart can't book the half twice
         pos.update(half_booked=True, stop_loss=max(pos["stop_loss"], pos["entry_price"]))
+        if self.half_trail_rest:
+            trail = pos.get("trail_pct") or settings.OPTION_TRAIL_SL_PCT or 10.0
+            pos.update(target_1=self.NO_TARGET, target_2=self.NO_TARGET, target_3=self.NO_TARGET,
+                       trail_pct=trail, trail_start_pct=0.0, peak_price=max(pos.get("peak_price") or 0.0, price))
         if book > 0:
             self._book_partial(position_id, price, book, "HALF_BOOKED")
         else:

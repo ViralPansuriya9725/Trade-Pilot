@@ -776,6 +776,11 @@ async def live_broadcast_worker():
 STOP_EXITS = ("STOP_LOSS", "TRAIL_STOP", "SPOT_STOP")
 
 
+def _won(t: dict) -> bool:
+    """Half booked at +10%: a winner, like a target hit (no re-entry), however the rest then closed."""
+    return bool(t.get("half_booked")) or any(x.get("reason") == "HALF_BOOKED" for x in t.get("exits") or [])
+
+
 def _underlying_of(t: dict) -> str:
     return t.get("underlying") or (t.get("symbol") or "").split(" ")[0]
 
@@ -783,7 +788,7 @@ def _underlying_of(t: dict) -> str:
 def _on_position_closed(pos: dict, reason: str) -> None:
     """Re-arm a PDH/PDL stock after its option is stopped out, so a fresh break buys again."""
     if (not settings.PDH_REENTER_AFTER_SL or pos.get("strategy") not in ("PDH_BREAKOUT", "PDL_BREAKDOWN")
-            or reason not in STOP_EXITS):
+            or reason not in STOP_EXITS or _won(pos)):
         return
     sym = _underlying_of(pos)
     today = datetime.now(IST).date()
@@ -817,7 +822,7 @@ def _seed_fired_from_todays_trades(now_ist: datetime) -> int:
         is_open = any(t.get("status") == "OPEN" for t in trades)
         last = max(trades, key=lambda t: str(t.get("closed_at") or "9999"))
         armed = (settings.PDH_REENTER_AFTER_SL and not is_open
-                 and last.get("exit_reason") in STOP_EXITS and len(trades) < settings.PDH_MAX_ENTRIES_PER_DAY)
+                 and last.get("exit_reason") in STOP_EXITS and not _won(last) and len(trades) < settings.PDH_MAX_ENTRIES_PER_DAY)
         pdh_detector.set_state(sym, today, entries=len(trades), armed=armed)
     return len(by_stock)
 

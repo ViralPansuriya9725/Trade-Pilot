@@ -36,6 +36,7 @@ paper_engine = PaperTradingEngine(
     history_path=DEFAULT_HISTORY_FILE,
 )
 paper_engine.half_book = True      # Paper Trading Terminal: half at +10%, the rest at break-even
+paper_engine.half_trail_rest = True   # Paper Trading Terminal: after the half, no target; the rest trails
 
 # MCX Chandelier Exit trades live in their own paper account: own capital, own open positions
 # and own trade history (data/mcx_chandelier/), never mixed with the main auto trades.

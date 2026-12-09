@@ -202,11 +202,14 @@ def test_every_buy_gets_10pct_stop_and_20pct_full_target(monkeypatch):
     assert pos["status"] == "OPEN" and pos["quantity"] == 2000
     m.paper_engine.update_price_tick(pos["symbol"], 23.0, 23.0, 23.0)   # +10%: half booked, the rest at cost
     assert pos["status"] == "OPEN" and pos["quantity"] == 1000 and pos["stop_loss"] >= pos["entry_price"]  # trail may be higher
-    m.paper_engine.update_price_tick(pos["symbol"], 24.1, 24.1, 24.1)   # target: the rest booked
-    assert pos["status"] == "CLOSED" and m.paper_engine.closed_trades[-1]["exit_reason"] == "TARGET"
+    assert pos["target_1"] == m.paper_engine.NO_TARGET                   # the rest has no target...
+    m.paper_engine.update_price_tick(pos["symbol"], 30.0, 30.0, 30.0)   # ...past the old +20%: still held
+    assert pos["status"] == "OPEN"
+    m.paper_engine.update_price_tick(pos["symbol"], 26.5, 26.5, 26.5)   # falls 10% below its high: trailing stop
+    assert pos["status"] == "CLOSED" and m.paper_engine.closed_trades[-1]["exit_reason"] == "TRAIL_STOP"
     half = round(pos["entry_price"] * 1.1, 2)
     assert m.paper_engine.closed_trades[-1]["exits"] == [{"reason": "HALF_BOOKED", "quantity": 1000, "price": half},
-                                                         {"reason": "TARGET", "quantity": 1000, "price": 24.0}]
+                                                         {"reason": "TRAIL_STOP", "quantity": 1000, "price": 27.0}]
 
 
 def test_stop_at_10pct_closes_everything():

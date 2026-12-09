@@ -226,8 +226,13 @@ def test_no_reentry_after_target(monkeypatch):
     m.pdh_detector.mark_fired("TGX", day)
     asyncio.run(m._enter_breakout_option(FakeProvider(premium=20.0), "TGX", "PDH_BREAKOUT", 1001.0))
     p = _opened("TGX")[0]
-    m.paper_engine.update_price_tick(p["symbol"], 30.0, 30.0, 30.0)     # target
-    assert p["status"] == "CLOSED" and m.pdh_detector.fired_today("TGX", day)
+    m.paper_engine.update_price_tick(p["symbol"], 30.0, 30.0, 30.0)     # +10%: half booked, the rest trails
+    m.paper_engine.update_price_tick(p["symbol"], 25.0, 25.0, 25.0)     # the rest stopped out by its trail
+    assert p["status"] == "CLOSED" and m.paper_engine.closed_trades[-1]["exit_reason"] == "TRAIL_STOP"
+    assert m.pdh_detector.fired_today("TGX", day)                       # a half-booked winner: no re-entry
+    m.paper_engine.positions.clear()
+    m._seed_fired_from_todays_trades(datetime.now(IST))                  # and the same after a restart
+    assert m.pdh_detector.fired_today("TGX", day)
 
 
 def test_restart_rebuilds_rearmed_state(monkeypatch, tmp_path):

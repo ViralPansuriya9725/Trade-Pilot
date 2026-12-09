@@ -677,9 +677,9 @@ export default function TradePilotDashboard() {
       {pos.half_booked && (
         <span
           className="ml-1 px-1 rounded text-[9px] font-bold bg-bullish/15 text-bullish"
-          title="Half booked at +10%; the rest is sold at the cost price (break-even) if it falls back"
+          title="Half booked at +10%; the rest has no target and trails 10% below its high, never below the cost price"
         >
-          ½ BOOKED · BE
+          ½ BOOKED · TRAIL
         </span>
       )}
     </>
@@ -1618,7 +1618,7 @@ export default function TradePilotDashboard() {
                         Trailing {pdhFilters.trail_pct}% after +{pdhFilters.trail_start_pct}%
                       </span>
                     )}
-                    <span className="px-2 py-0.5 rounded bg-bullish/10 text-bullish border border-bullish/30">Target +{pdhFilters.target_pct}%</span>
+                    <span className="px-2 py-0.5 rounded bg-bullish/10 text-bullish border border-bullish/30">Target +10%: book 50%, trail the rest (no cap)</span>
                     {pdhFilters.reenter_after_sl && (
                       <span className="px-2 py-0.5 rounded bg-surfaceHover border border-surfaceBorder">
                         Re-buy after SL (max {pdhFilters.max_entries_per_day}/stock/day)
@@ -1715,9 +1715,9 @@ export default function TradePilotDashboard() {
                 <span className="text-xs text-mutedText font-mono">
                   <span
                     className="mr-2 px-1.5 py-0.5 rounded bg-bullish/10 text-bullish border border-bullish/30"
-                    title="Every bought position: at +10% half the lots are sold, and the stop on the rest moves to the cost price. A single lot can't be split, so only its stop moves to cost."
+                    title="Every bought position: the target is +10%, where half the lots are sold. The rest has no target: its stop moves to the cost price and then trails 10% below the highest price (or it squares off at 15:15). A single lot can't be split, so it all trails."
                   >
-                    +10%: book 50%, rest at cost
+                    Target +10%: book 50%, trail the rest
                   </span>
                   Slippage & statutory costs applied realistically
                 </span>

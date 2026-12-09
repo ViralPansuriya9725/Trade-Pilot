@@ -174,6 +174,8 @@ class Settings(BaseSettings):
     HALF_BOOK_ENABLED: bool = True
     HALF_BOOK_GAIN_PCT: float = 10.0
     HALF_BOOK_PCT: float = 50.0
+    # Terminal only: after the half is booked the rest has no target; it trails OPTION_TRAIL_SL_PCT below
+    # its highest price, never below the entry price (or squares off at OPTION_EOD_EXIT)
 
     # ---- MCX evening range break (PAPER ONLY, its own account): after the 15:00-18:00 range, a 15m
     # close above it and above the EMA buys the ATM call, below both the ATM put; one trade a day each.
