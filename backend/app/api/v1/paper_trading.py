@@ -117,6 +117,19 @@ hv_engine = PaperTradingEngine(
 )
 hv_engine.half_book = True
 
+# Manual Trading: the trades you place yourself, in their own paper account (data/manual/), shown only on the
+# Manual Trading tab. Attached to Live Trading like before (the "manual" switch on the Brokers tab).
+MANUAL_HISTORY_FILE = DEFAULT_HISTORY_FILE.parent / "manual" / "trade_history.jsonl"
+manual_engine = PaperTradingEngine(
+    initial_capital=settings.MANUAL_CAPITAL,
+    history_path=MANUAL_HISTORY_FILE,
+)
+
+
+def _engine(account: str = "main") -> PaperTradingEngine:
+    """main: the Paper Trading Terminal's account; manual: your Manual Trading account."""
+    return manual_engine if (account or "").lower() == "manual" else paper_engine
+
 from app.paper_trading.skip_log import skip_log as _skip_log
 from app.strategies.skip_reverse import skip_reverse as _skip_rev
 _skip_log.listeners.append(_skip_rev.on_skip)
@@ -129,9 +142,10 @@ async def get_paper_account(source: str = "all"):
 
 
 @router.get("/positions", response_model=List[PaperPositionSchema])
-async def get_paper_positions():
+async def get_paper_positions(account: str = "main"):
     from datetime import datetime
     import pytz
+    paper_engine = _engine(account)
 
     today = datetime.now(pytz.timezone("Asia/Kolkata")).date()
     res: List[PaperPositionSchema] = []
@@ -195,13 +209,14 @@ def is_manual(t: dict) -> bool:
 
 
 @router.get("/history")
-async def get_trade_history(days: int = 0, source: str = "all"):
+async def get_trade_history(days: int = 0, source: str = "all", account: str = "main"):
     """Finished trades (newest first) with P&L, plus totals. days=0: all; 1: today; N: last N days.
     source: all, auto (TradePilot's own trades) or manual (your Manual Trade panel buys)."""
     from datetime import datetime, timedelta
     import pytz
 
     ist = pytz.timezone("Asia/Kolkata")
+    paper_engine = _engine(account)
 
     def closed_day(t):
         ts = t.get("closed_at") or t.get("opened_at")
@@ -335,14 +350,14 @@ async def toggle_paper_trading_pause():
 
 @router.post("/close-all")
 async def emergency_close_all():
-    closed_count = paper_engine.close_all_positions() + hv_engine.close_all_positions()
+    closed_count = paper_engine.close_all_positions() + hv_engine.close_all_positions() + manual_engine.close_all_positions()
     return {"status": "SUCCESS", "closed_positions_count": closed_count}
 
 
 @router.post("/positions/{position_id}/exit")
-async def manual_exit_position(position_id: str, portion: str = "all"):
+async def manual_exit_position(position_id: str, portion: str = "all", account: str = "main"):
     """Manually exit one position: portion=all (full) or half (50%, whole lots)."""
-    ok, msg = paper_engine.manual_exit(position_id, portion)
+    ok, msg = _engine(account).manual_exit(position_id, portion)
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
     return {"status": "SUCCESS", "message": msg}
@@ -365,9 +380,9 @@ class ExitLevels(BaseModel):
 
 
 @router.post("/positions/{position_id}/levels")
-async def set_position_levels(position_id: str, body: ExitLevels):
+async def set_position_levels(position_id: str, body: ExitLevels, account: str = "main"):
     """Set this trade's own target / stop loss (or remove the target)."""
-    ok, msg = paper_engine.set_exit_levels(position_id, body.target, body.stop_loss, body.no_target)
+    ok, msg = _engine(account).set_exit_levels(position_id, body.target, body.stop_loss, body.no_target)
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
     return {"status": "SUCCESS", "message": msg}
@@ -406,7 +421,7 @@ async def get_position_chart(position_id: str, view: str = "option", timeframe: 
     from app.strategies.hv_orb import IST
     engine = {"mcx": mcx_ce_engine, "mcxrb": mcx_rb_engine, "nifty": nifty_bk_engine,
               "niftyxo": nifty_xo_engine, "mcxxo": mcx_xo_engine,
-              "skiprev": skip_rev_engine, "hvbtst": hv_engine}.get(account, paper_engine)
+              "skiprev": skip_rev_engine, "hvbtst": hv_engine, "manual": manual_engine}.get(account, paper_engine)
     pos = engine.positions.get(position_id)
     if not pos or pos.get("status") != "OPEN":
         raise HTTPException(status_code=404, detail="Position not open")
@@ -500,7 +515,7 @@ async def manual_buy(body: ManualOptionBuy):
     from app.providers.factory import get_market_data_provider
     tgt = settings.OPTION_TARGET_PCT if body.target_pct is None else body.target_pct
     try:
-        return await buy_option(get_market_data_provider(), paper_engine, body.symbol, body.expiry, body.strike,
+        return await buy_option(get_market_data_provider(), manual_engine, body.symbol, body.expiry, body.strike,
                                 body.option_type, body.lots,
                                 settings.OPTION_SL_PCT if body.sl_pct is None else body.sl_pct,
                                 tgt if tgt and tgt > 0 else None, body.trail, settings)
@@ -510,20 +525,21 @@ async def manual_buy(body: ManualOptionBuy):
 
 @router.get("/manual/overview")
 async def manual_overview():
-    """Your manual trades only (never mixed with TradePilot's automatic trades)."""
-    manual = [t for t in paper_engine.closed_trades if is_manual(t)]
-    open_pos = [p for p in paper_engine.positions.values() if p["status"] == "OPEN" and is_manual(p)]
-    invested = sum(paper_engine.invested_amount(p) for p in open_pos)
+    """Your manual trades only, from their own account (never mixed with TradePilot's automatic trades)."""
+    e = manual_engine
+    manual = list(e.closed_trades)
+    open_pos = [p for p in e.positions.values() if p["status"] == "OPEN"]
+    invested = sum(e.invested_amount(p) for p in open_pos)
     worth = sum(p["current_price"] * p["quantity"] for p in open_pos)
-    summary = paper_engine.history_summary(manual)
+    summary = e.history_summary(manual)
     open_pnl = sum(p["unrealized_pnl"] for p in open_pos)
-    book = paper_engine.book("MANUAL")
+    book = e.book("MANUAL")
     return {
         "capital": book["capital"],
         "equity": round(book["equity"], 2),
         "free_cash": round(book["free_cash"], 2),
         "used": round(book["used"], 2),
-        "today": paper_engine.today_pnl(where=is_manual),
+        "today": e.today_pnl(where=is_manual),
         "booked_total": summary["net_pnl"],
         "open_pnl": round(open_pnl, 2),
         "total_pnl": round(summary["net_pnl"] + open_pnl, 2),

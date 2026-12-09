@@ -145,7 +145,6 @@ export default function TradePilotDashboard() {
     by_source?: { auto: SourceSummary; manual: SourceSummary };
     by_strategy?: StrategySideSummary[];
   } | null>(null);
-  const [historySource, setHistorySource] = useState<"all" | "auto" | "manual">("all");
 
   // Filters & search
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -327,7 +326,7 @@ export default function TradePilotDashboard() {
   const [manualRefresh, setManualRefresh] = useState(0);
 
   // Equity / option chart window for one open position
-  const [posChart, setPosChart] = useState<{ id: string; view: "option" | "stock"; isOption: boolean } | null>(null);
+  const [posChart, setPosChart] = useState<{ id: string; view: "option" | "stock"; isOption: boolean; account?: "main" | "manual" } | null>(null);
 
   // New buys: a short notice at the top when TradePilot (or you) buys something
   const knownPositionIdsRef = useRef<Set<string> | null>(null);
@@ -379,11 +378,11 @@ export default function TradePilotDashboard() {
 
   // Trade history: reload on period change and every 30s
   useEffect(() => {
-    const load = () => fetchTradeHistory(historyDays, historySource).then(setHistory).catch(() => {});
+    const load = () => fetchTradeHistory(historyDays).then(setHistory).catch(() => {});
     load();
     const t = setInterval(load, 30000);
     return () => clearInterval(t);
-  }, [historyDays, historySource]);
+  }, [historyDays]);
 
   // Initial Data Fetch
   useEffect(() => {
@@ -498,11 +497,11 @@ export default function TradePilotDashboard() {
     }
   }
 
-  async function handleExitPosition(pos: PaperPosition, portion: "all" | "half") {
+  async function handleExitPosition(pos: PaperPosition, portion: "all" | "half", account: "main" | "manual" = "main") {
     const what = portion === "all" ? "EXIT ALL" : "EXIT 50% of";
     if (!confirm(`${what} ${pos.symbol} (${pos.quantity} qty) at about ₹${pos.current_price.toFixed(2)}?`)) return;
     try {
-      const res = await exitPosition(pos.id, portion);
+      const res = await exitPosition(pos.id, portion, account);
       setNotice(res.message);
       refreshAllData();
       setTimeout(() => setNotice(""), 4000);
@@ -1266,13 +1265,12 @@ export default function TradePilotDashboard() {
 
             {/* Record: open + closed manual trades, with Exit and Chart */}
             <ManualTradeRecord
-              positions={paperPositions}
               refreshKey={manualRefresh}
               onExit={async (pos, portion) => {
-                await handleExitPosition(pos, portion);
+                await handleExitPosition(pos, portion, "manual");
                 setManualRefresh((n) => n + 1);
               }}
-              onChart={(pos) => setPosChart({ id: pos.id, view: "option", isOption: pos.is_option })}
+              onChart={(pos) => setPosChart({ id: pos.id, view: "option", isOption: pos.is_option, account: "manual" })}
             />
           </div>
         )}
@@ -1628,30 +1626,10 @@ export default function TradePilotDashboard() {
               <div>
                 <h3 className="font-bold text-sm text-white">Trade History &amp; Profit / Loss</h3>
                 <p className="text-xs text-mutedText font-mono mt-0.5">
-                  One row per finished paper trade. P&amp;L is after all charges (entry + exit).
+                  One row per finished paper trade of the Paper Trading Terminal. P&amp;L is after all charges (entry + exit). Manual trades: Manual Trading tab.
                 </p>
               </div>
               <div className="flex items-center gap-1 text-xs font-mono">
-                {[
-                  { s: "all", label: "All trades" },
-                  { s: "auto", label: "Auto" },
-                  { s: "manual", label: "Manual" },
-                ].map((x) => (
-                  <button
-                    key={x.s}
-                    onClick={() => setHistorySource(x.s as "all" | "auto" | "manual")}
-                    className={`px-2.5 py-1 rounded border transition ${
-                      historySource === x.s
-                        ? x.s === "manual"
-                          ? "bg-warning/15 text-warning border-warning/50"
-                          : "bg-surfaceHover text-white border-white/30"
-                        : "text-mutedText border-surfaceBorder hover:text-white"
-                    }`}
-                  >
-                    {x.label}
-                  </button>
-                ))}
-                <span className="w-3" />
                 {[
                   { d: 1, label: "Today" },
                   { d: 7, label: "7 days" },
@@ -1672,40 +1650,6 @@ export default function TradePilotDashboard() {
                 ))}
               </div>
             </div>
-
-            {/* ---- Auto vs manual, side by side for the selected period ---- */}
-            {history?.by_source && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {(
-                  [
-                    { k: "auto", title: "Auto trades (TradePilot)", s: history.by_source.auto, cls: "border-surfaceBorder" },
-                    { k: "manual", title: "Manual trades (you)", s: history.by_source.manual, cls: "border-warning/50" },
-                  ] as const
-                ).map((c) => (
-                  <button
-                    key={c.k}
-                    onClick={() => setHistorySource(historySource === c.k ? "all" : c.k)}
-                    title="Click to show only these trades"
-                    className={`text-left bg-surface border rounded-lg p-3 transition hover:bg-surfaceHover/40 ${historySource === c.k ? "ring-1 ring-warning/60" : ""} ${c.cls}`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className={`text-xs font-mono uppercase ${c.k === "manual" ? "text-warning" : "text-mutedText"}`}>{c.title}</span>
-                      <span className={`text-lg font-bold tabular-nums ${pnlCls(c.s.net_pnl)}`}>{signedInr(c.s.net_pnl)}</span>
-                    </div>
-                    <div className="mt-1 flex flex-wrap gap-x-4 text-xs font-mono text-mutedText">
-                      <span>{c.s.trades} closed</span>
-                      <span>
-                        <span className="text-bullish">{c.s.wins} won</span> / <span className="text-bearish">{c.s.losses} lost</span>
-                      </span>
-                      <span>Win rate {c.s.win_rate_pct.toFixed(1)}%</span>
-                      <span>
-                        Open {c.s.open_count} · <span className={pnlCls(c.s.open_pnl)}>{signedInr(c.s.open_pnl)}</span>
-                      </span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
 
             {/* ---- Each strategy, calls and puts apart, for the selected period ---- */}
             {!!history?.by_strategy?.length && (
@@ -2135,6 +2079,7 @@ export default function TradePilotDashboard() {
           positionId={posChart.id}
           initialView={posChart.view}
           isOption={posChart.isOption}
+          account={posChart.account ?? "main"}
           onClose={() => setPosChart(null)}
         />
       )}

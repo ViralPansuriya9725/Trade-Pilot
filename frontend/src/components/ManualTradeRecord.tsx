@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { ClosedTrade, fetchTradeHistory, SourceSummary } from "@/lib/api";
+import { ClosedTrade, fetchPaperPositions, fetchTradeHistory, SourceSummary } from "@/lib/api";
 import { PaperPosition } from "@/types";
 
 const PERIODS = [
@@ -23,14 +23,13 @@ function when(iso: string | null | undefined) {
   return new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
-/** Separate record of the trades you placed from the Manual Trade panel: open ones and finished ones. */
+/** Separate record of the trades you placed from the Manual Trade panel (their own paper account):
+ *  open ones and finished ones. */
 export default function ManualTradeRecord({
-  positions,
   refreshKey,
   onExit,
   onChart,
 }: {
-  positions: PaperPosition[];
   refreshKey: number;
   onExit: (pos: PaperPosition, portion: "all" | "half") => void;
   onChart: (pos: PaperPosition) => void;
@@ -38,17 +37,20 @@ export default function ManualTradeRecord({
   const [days, setDays] = useState(0);
   const [trades, setTrades] = useState<ClosedTrade[]>([]);
   const [summary, setSummary] = useState<SourceSummary | null>(null);
+  const [positions, setPositions] = useState<PaperPosition[]>([]);
 
   useEffect(() => {
-    const load = () =>
-      fetchTradeHistory(days, "manual")
+    const load = () => {
+      fetchTradeHistory(days, "manual", "manual")
         .then((h) => {
           setTrades(h.trades);
           setSummary(h.by_source?.manual ?? null);
         })
         .catch(() => {});
+      fetchPaperPositions("manual").then(setPositions).catch(() => {});
+    };
     load();
-    const t = setInterval(load, 15000);
+    const t = setInterval(load, 5000);
     return () => clearInterval(t);
   }, [days, refreshKey]);
 

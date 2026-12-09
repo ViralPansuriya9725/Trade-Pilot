@@ -72,8 +72,8 @@ export async function fetchPaperAccount(): Promise<PaperAccountSummary> {
   return res.json();
 }
 
-export async function fetchPaperPositions(): Promise<PaperPosition[]> {
-  const res = await fetch(`${API_BASE}/paper/positions`, { cache: "no-store" });
+export async function fetchPaperPositions(account: "main" | "manual" = "main"): Promise<PaperPosition[]> {
+  const res = await fetch(`${API_BASE}/paper/positions?account=${account}`, { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to fetch paper positions");
   return res.json();
 }
@@ -96,8 +96,12 @@ export async function emergencyCloseAll(): Promise<{ status: string; closed_posi
   return res.json();
 }
 
-export async function exitPosition(id: string, portion: "all" | "half"): Promise<{ status: string; message: string }> {
-  const res = await fetch(`${API_BASE}/paper/positions/${encodeURIComponent(id)}/exit?portion=${portion}`, { method: "POST" });
+export async function exitPosition(
+  id: string,
+  portion: "all" | "half",
+  account: "main" | "manual" = "main"
+): Promise<{ status: string; message: string }> {
+  const res = await fetch(`${API_BASE}/paper/positions/${encodeURIComponent(id)}/exit?portion=${portion}&account=${account}`, { method: "POST" });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.detail || "Exit failed");
   return body;
@@ -641,7 +645,7 @@ export async function fetchPositionChart(
   id: string,
   view: "option" | "stock",
   timeframe: string,
-  account: "main" | "mcx" | "mcxrb" | "nifty" | "niftyxo" | "mcxxo" | "skiprev" | "hvbtst" = "main"
+  account: "main" | "mcx" | "mcxrb" | "nifty" | "niftyxo" | "mcxxo" | "skiprev" | "hvbtst" | "manual" = "main"
 ): Promise<PositionChart> {
   const res = await fetch(`${API_BASE}/paper/positions/${encodeURIComponent(id)}/chart?view=${view}&timeframe=${timeframe}&account=${account}`, {
     cache: "no-store",
@@ -1041,7 +1045,8 @@ export type SourceSummary = TradeHistorySummary & { open_count: number; open_pnl
 
 export async function fetchTradeHistory(
   days: number = 0,
-  source: "all" | "auto" | "manual" = "all"
+  source: "all" | "auto" | "manual" = "all",
+  account: "main" | "manual" = "main"
 ): Promise<{
   summary: TradeHistorySummary;
   trades: ClosedTrade[];
@@ -1050,7 +1055,7 @@ export async function fetchTradeHistory(
   by_source?: { auto: SourceSummary; manual: SourceSummary };
   by_strategy?: StrategySideSummary[];
 }> {
-  const res = await fetch(`${API_BASE}/paper/history?days=${days}&source=${source}`, { cache: "no-store" });
+  const res = await fetch(`${API_BASE}/paper/history?days=${days}&source=${source}&account=${account}`, { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to fetch trade history");
   return res.json();
 }

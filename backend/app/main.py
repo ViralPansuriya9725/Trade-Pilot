@@ -22,7 +22,7 @@ from app.api.v1.swifttrend import router as swifttrend_router, _st_engine, _sign
 from app.api.v1.options import router as options_router
 from app.api.v1.usd_index import router as usd_index_router
 from app.api.v1.paper_trading import router as paper_router, paper_engine, mcx_ce_engine, mcx_rb_engine, nifty_bk_engine, \
-    nifty_xo_engine, mcx_xo_engine, skip_rev_engine, hv_engine
+    nifty_xo_engine, mcx_xo_engine, skip_rev_engine, hv_engine, manual_engine
 from app.api.v1.charts import router as charts_router
 from app.api.v1.backtest import router as backtest_router
 from app.api.v1.system import router as system_router
@@ -663,6 +663,7 @@ async def live_broadcast_worker():
             await _manage_option_positions(provider, now_ist, mcx_xo_engine)   # MCX EMA cross's own account (paper only)
             await _manage_option_positions(provider, now_ist, skip_rev_engine)   # Reverse Skips' own account (paper only)
             await _manage_option_positions(provider, now_ist, hv_engine)   # High Volume BTST's own account
+            await _manage_option_positions(provider, now_ist, manual_engine)   # Manual Trading's own account
             if getattr(provider, "historical", None) is not None:
                 from app.strategies.mcx_chandelier import mcx_chandelier
                 from app.strategies.mcx_range import mcx_range
@@ -805,6 +806,7 @@ from app.news.feed import _desktop_notify
 live_trader.notify = _desktop_notify
 live_trader.attach(paper_engine)
 live_trader.attach(hv_engine)          # High Volume BTST's own account: live like the main one when switched on
+live_trader.attach(manual_engine)      # Manual Trading's own account: live when the Brokers tab's "manual" switch allows
 live_trader.attach(mcx_ce_engine)      # mcx_rb, nifty_bk, nifty_xo, mcx_xo and skip_rev engines are never attached: paper only
 
 
