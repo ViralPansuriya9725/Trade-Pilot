@@ -146,14 +146,20 @@ def test_squared_off_at_1515_even_when_switched_off(monkeypatch, tmp_path):
     assert not b.open() and b.eng.closed_trades[-1]["exit_reason"] == "EOD_CLOSE"
 
 
-def test_can_never_go_live():
+def test_goes_live_only_with_its_own_switch():
     import app.main  # noqa: F401
     from app.api.v1.paper_trading import nifty_xo_engine
     from app.brokers.live import PAPER_ONLY, LiveTrader, live_trader
-    assert "NIFTY_XO" in PAPER_ONLY
-    assert nifty_xo_engine not in live_trader.engines and getattr(nifty_xo_engine, "on_open", None) is None
-    lt = LiveTrader(store=SimpleNamespace(setting=lambda k, d=None: True), log_path=None)
-    assert not lt.wanted({"strategy": "NIFTY_XO"})
+    assert "NIFTY_XO" not in PAPER_ONLY and nifty_xo_engine in live_trader.engines
+    pos = {"strategy": "NIFTY_XO"}
+    vals = {"live_enabled": True, "live_niftyxo": False}
+    lt = LiveTrader(store=SimpleNamespace(setting=lambda k, d=None: vals.get(k, d)), log_path=None)
+    assert LiveTrader.panel(pos) == "niftyxo" and lt.settings()["niftyxo"] is False
+    assert not lt.wanted(pos)                                     # off by default
+    vals["live_niftyxo"] = True
+    assert lt.wanted(pos)
+    vals["live_enabled"] = False
+    assert not lt.wanted(pos)                                     # the main Live Trading switch still rules
 
 
 def test_api_has_its_own_account_and_settings():

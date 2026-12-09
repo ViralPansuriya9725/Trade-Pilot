@@ -869,7 +869,7 @@ export interface LiveAccount {
 }
 
 export interface LiveState {
-  settings: { enabled: boolean; broker: LiveBroker; brokers: LiveBroker[]; max_order_value: number; manual: boolean; auto: boolean; mcx: boolean };
+  settings: { enabled: boolean; broker: LiveBroker; brokers: LiveBroker[]; max_order_value: number; manual: boolean; auto: boolean; mcx: boolean; niftyxo: boolean };
   accounts?: LiveAccount[];
   zerodha_connected: boolean;
   zerodha_user: string | null;
@@ -897,6 +897,7 @@ export async function setLive(body: {
   manual?: boolean;
   auto?: boolean;
   mcx?: boolean;
+  niftyxo?: boolean;
   broker?: LiveBroker;
   brokers?: LiveBroker[];
 }): Promise<LiveState> {

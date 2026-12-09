@@ -807,7 +807,9 @@ live_trader.notify = _desktop_notify
 live_trader.attach(paper_engine)
 live_trader.attach(hv_engine)          # High Volume BTST's own account: live like the main one when switched on
 live_trader.attach(manual_engine)      # Manual Trading's own account: live when the Brokers tab's "manual" switch allows
-live_trader.attach(mcx_ce_engine)      # mcx_rb, nifty_bk, nifty_xo, mcx_xo and skip_rev engines are never attached: paper only
+live_trader.attach(mcx_ce_engine)
+live_trader.attach(nifty_xo_engine)    # NIFTY EMA/SMA Cross: live only when its own switch on the Brokers tab is on
+# mcx_rb, nifty_bk, mcx_xo and skip_rev engines are never attached: paper only
 
 
 def _seed_fired_from_todays_trades(now_ist: datetime) -> int:

@@ -168,6 +168,7 @@ class LiveSettings(BaseModel):
     manual: Optional[bool] = None
     auto: Optional[bool] = None
     mcx: Optional[bool] = None              # MCX Chandelier panel
+    niftyxo: Optional[bool] = None          # NIFTY EMA/SMA Cross panel
     broker: Optional[str] = None            # one account: zerodha, zerodha2, upstox or upstox2
     brokers: Optional[List[str]] = None     # several accounts at once (every trade goes to each)
 
@@ -204,7 +205,7 @@ async def set_live(body: LiveSettings):
     from app.brokers.live import live_trader
     try:
         live_trader.update(body.enabled, body.max_order_value, body.manual, body.auto, body.broker, body.mcx,
-                           body.brokers)
+                           body.brokers, body.niftyxo)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return await get_live()

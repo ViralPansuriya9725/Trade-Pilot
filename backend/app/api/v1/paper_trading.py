@@ -73,7 +73,8 @@ nifty_bk_engine = PaperTradingEngine(
     history_path=NIFTY_BK_HISTORY_FILE,
 )
 
-# NIFTY EMA / SMA crossover: its own paper account too (data/nifty_cross/). Paper only, never live.
+# NIFTY EMA / SMA crossover: its own paper account too (data/nifty_cross/). Live only when you pick it on the
+# Brokers tab (off by default) and Live Trading is on.
 NIFTY_XO_HISTORY_FILE = DEFAULT_HISTORY_FILE.parent / "nifty_cross" / "trade_history.jsonl"
 from app.strategies.nifty_cross import default_settings as _xo_defaults, nifty_cross as _nifty_xo
 

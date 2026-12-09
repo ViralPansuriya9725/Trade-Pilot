@@ -22,6 +22,7 @@ function when(iso: string) {
 const PANELS = [
   { key: "auto", label: "Paper Trading Terminal", desc: "Automatic strategies: PDH/PDL breakouts, High Volume (HV_ORB)" },
   { key: "mcx", label: "MCX Chandelier", desc: "Gold / Silver / Crude on the Chandelier Exit signal (its own account)" },
+  { key: "niftyxo", label: "NIFTY EMA/SMA Cross", desc: "NIFTY ATM call / put on the EMA 9 / SMA 18 cross, squared off 15:15 (its own account)" },
   { key: "manual", label: "Manual Trading", desc: "Your own buys from the Manual Trading tab" },
 ] as const;
 

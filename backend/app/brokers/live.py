@@ -43,7 +43,7 @@ IST = pytz.timezone("Asia/Kolkata")
 logger = logging.getLogger("tradepilot")
 
 LOG_PATH = Path(__file__).resolve().parents[2] / "data" / "live_orders.jsonl"
-PAPER_ONLY = ("MCX_RB", "NIFTY_BK", "NIFTY_XO", "MCX_XO", "USD_IX", "SKIP_REV")      # strategies that may never place a real order
+PAPER_ONLY = ("MCX_RB", "NIFTY_BK", "MCX_XO", "USD_IX", "SKIP_REV")      # strategies that may never place a real order
 DEFAULT_MAX_ORDER_VALUE = 50000.0
 BUY_BUFFER, SELL_BUFFER = 0.02, 0.02
 FILL_WAIT_SECONDS = 30
@@ -91,10 +91,12 @@ class LiveTrader:
             "auto": bool(self.store.setting("live_auto", True)),
             # MCX Chandelier has its own paper account; it goes live only when picked here (off by default)
             "mcx": bool(self.store.setting("live_mcx", False)),
+            # NIFTY EMA/SMA Cross has its own paper account too; live only when picked here (off by default)
+            "niftyxo": bool(self.store.setting("live_niftyxo", False)),
         }
 
     def update(self, enabled=None, max_order_value=None, manual=None, auto=None, broker=None, mcx=None,
-               brokers=None) -> dict:
+               brokers=None, niftyxo=None) -> dict:
         if broker is not None and brokers is None:
             brokers = [broker]
         if brokers is not None:
@@ -116,6 +118,8 @@ class LiveTrader:
             self.store.set_setting("live_auto", bool(auto))
         if mcx is not None:
             self.store.set_setting("live_mcx", bool(mcx))
+        if niftyxo is not None:
+            self.store.set_setting("live_niftyxo", bool(niftyxo))
         if enabled is not None:
             if enabled:
                 missing = [broker_hub.display_name(b) for b in self.accounts() if not self.executor(b).connected]
@@ -158,10 +162,10 @@ class LiveTrader:
 
     @staticmethod
     def panel(pos: dict) -> str:
-        """Which dashboard panel a trade belongs to: manual (Manual Trading), mcx (MCX Chandelier)
-        or auto (the Paper Trading Terminal's automatic strategies)."""
+        """Which dashboard panel a trade belongs to: manual (Manual Trading), mcx (MCX Chandelier),
+        niftyxo (NIFTY EMA/SMA Cross) or auto (the Paper Trading Terminal's automatic strategies)."""
         strategy = pos.get("strategy") or ""
-        return "manual" if strategy == "MANUAL" else "mcx" if strategy == "MCX_CE" else "auto"
+        return {"MANUAL": "manual", "MCX_CE": "mcx", "NIFTY_XO": "niftyxo"}.get(strategy, "auto")
 
     def wanted(self, pos: dict) -> bool:
         if pos.get("strategy") in PAPER_ONLY:
