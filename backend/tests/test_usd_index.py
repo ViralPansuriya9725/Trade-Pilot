@@ -147,7 +147,7 @@ def test_settings_are_checked(tmp_path):
 
 def test_paper_only():
     from app.brokers.live import PAPER_ONLY
-    assert "USD_IX" in PAPER_ONLY
+    assert {"USD_IX", "USD_BTC", "USD_XAU"} <= set(PAPER_ONLY)
 
 
 def test_chart_bars_fold_the_trailing_bar_and_lines_mark_crosses():
@@ -172,3 +172,33 @@ def test_chart_bars_fold_the_trailing_bar_and_lines_mark_crosses():
     assert [c["side"] for c in lines["crosses"]] == ["SHORT"]
     assert len(lines["fast"]) == len(lines["slow"]) == n - 18
     assert asyncio.run(ux.chart_bars("30m", client_get=None)) is data   # cached: no second request
+
+
+def test_bitcoin_and_gold_have_their_own_accounts_and_contracts(tmp_path):
+    btc = mod.UsdIndex(tmp_path / "btc", mod.BTC)
+    xau = mod.UsdIndex(tmp_path / "xau", mod.XAU)
+    btc.load(CFG), xau.load(CFG)
+    assert (btc.prefs["timeframe"], xau.prefs["timeframe"]) == ("30m", "1h")
+    pos = btc.open("LONG", 50_000.0, T0, "test")
+    assert pos["symbol"] == "BTC" and pos["strategy"] == "USD_BTC" and pos["stop_loss"] == 49_000.0
+    t = btc.close(pos["id"], 51_000.0, T0, "MANUAL_EXIT")
+    assert t["pnl"] == 1000 * 0.1 - 5.0                                  # 0.1 BTC a contract, $2.50 a side
+    g = xau.open("SHORT", 3800.0, T0, "test")
+    assert xau._pnl(g, 3790.0) == 100.0 and xau.free_cash() == 10_000 - 2000 - 2.5
+    assert xau.history == [] and len(btc.history) == 1
+    with pytest.raises(ValueError):
+        xau.set_prefs(sl_points=600)
+    btc.set_prefs(sl_points=5000)                                      # a BTC stop is in dollars of price
+
+
+def test_bitcoin_trades_round_the_clock_gold_keeps_futures_hours():
+    sat = mod.NY.localize(datetime(2026, 12, 12, 12, 0))
+    assert mod.market_open(sat, "24x7") and not mod.market_open(sat, mod.XAU.hours)
+
+
+def test_api_picks_the_market():
+    from app.api.v1.usd_index import _market
+    assert _market("btc").inst.symbol == "BTC" and _market("XAU").inst.symbol == "XAUUSD"
+    assert _market("dxy") is mod.usd_index
+    with pytest.raises(Exception):
+        _market("eth")

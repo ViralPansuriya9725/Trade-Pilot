@@ -3,15 +3,16 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createChart, IChartApi, IPriceLine, ISeriesApi, LineStyle, SeriesMarker, Time } from "lightweight-charts";
 import { chartTheme, currentTheme, useTheme } from "@/lib/theme";
-import { fetchUsdIndexChart, UsdIndexChartData } from "@/lib/api";
+import { fetchUsdIndexChart, UsdIndexChartData, UsdMarket } from "@/lib/api";
 
 const IST_OFFSET_SECONDS = 19800; // the chart draws UTC; shift so candles read in IST like the rest of TradePilot
 const TFS = ["5m", "15m", "30m", "1h"];
 const toIST = (t: number) => (t + IST_OFFSET_SECONDS) as Time;
 
-/** Live DXY chart: candles (the forming one moves), the two EMAs, cross markers and the open trade's levels.
- *  Refreshes every 15 s from Yahoo (about 10 minutes behind the exchange). */
-export default function UsdIndexChart({ strategyTf }: { strategyTf?: string }) {
+/** Live chart (DXY, Bitcoin or gold): candles (the forming one moves), the two EMAs, cross markers and the open trade's
+ *  levels. Refreshes every 15 s from Yahoo. */
+export default function UsdIndexChart({ strategyTf, market = "dxy", symbol = "DXY", decimals = 3 }:
+  { strategyTf?: string; market?: UsdMarket; symbol?: string; decimals?: number }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -41,7 +42,7 @@ export default function UsdIndexChart({ strategyTf }: { strategyTf?: string }) {
     });
     candleRef.current = chart.addCandlestickSeries({
       upColor: "#089981", downColor: "#f23645", borderVisible: false, wickUpColor: "#089981", wickDownColor: "#f23645",
-      priceFormat: { type: "price", precision: 3, minMove: 0.005 },
+      priceFormat: { type: "price", precision: decimals, minMove: decimals >= 3 ? 0.005 : 0.01 },
     });
     fastRef.current = chart.addLineSeries({ color: "#2962ff", lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
     slowRef.current = chart.addLineSeries({ color: "#ff9800", lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
@@ -55,14 +56,14 @@ export default function UsdIndexChart({ strategyTf }: { strategyTf?: string }) {
       chart.remove();
       chartRef.current = candleRef.current = fastRef.current = slowRef.current = null;
     };
-  }, [shown]);
+  }, [shown, market, decimals]);
 
   // data every 15 s
   useEffect(() => {
     let alive = true;
     setD(null);
     const load = () =>
-      fetchUsdIndexChart(shown)
+      fetchUsdIndexChart(shown, market)
         .then((x) => alive && (setD(x), setErr(null)))
         .catch((e) => alive && setErr(e.message));
     load();
@@ -71,7 +72,7 @@ export default function UsdIndexChart({ strategyTf }: { strategyTf?: string }) {
       alive = false;
       clearInterval(t);
     };
-  }, [shown]);
+  }, [shown, market]);
 
   // draw (keeps your zoom between refreshes)
   useEffect(() => {
@@ -113,12 +114,12 @@ export default function UsdIndexChart({ strategyTf }: { strategyTf?: string }) {
     <div className="bg-surface border border-surfaceBorder rounded-lg p-4">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
         <div className="flex flex-wrap items-baseline gap-3 font-mono text-xs">
-          <span className="font-bold text-white text-sm">DXY chart</span>
-          {last && <span className="text-white font-bold">{last.close.toFixed(3)}</span>}
-          {lastFast != null && <span style={{ color: "#2962ff" }}>EMA {d?.fast_len} {lastFast.toFixed(3)}</span>}
-          {lastSlow != null && <span style={{ color: "#ff9800" }}>EMA {d?.slow_len} {lastSlow.toFixed(3)}</span>}
+          <span className="font-bold text-white text-sm">{symbol} chart</span>
+          {last && <span className="text-white font-bold">{last.close.toFixed(decimals)}</span>}
+          {lastFast != null && <span style={{ color: "#2962ff" }}>EMA {d?.fast_len} {lastFast.toFixed(decimals)}</span>}
+          {lastSlow != null && <span style={{ color: "#ff9800" }}>EMA {d?.slow_len} {lastSlow.toFixed(decimals)}</span>}
           {ageMin != null && (
-            <span className="text-mutedText" title="Yahoo's DXY prices run about 10 minutes behind the exchange">
+            <span className="text-mutedText" title="Yahoo's prices can run up to about 10 minutes behind the exchange">
               data {ageMin} min old · updates every 15 s
             </span>
           )}

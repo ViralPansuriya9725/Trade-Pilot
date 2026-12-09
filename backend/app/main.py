@@ -863,9 +863,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     if settings.ONEDRIVE_BACKUP_ENABLED:
         daily_backup.start(settings)
 
-    # 7. US Dollar Index EMA cross: its own loop and USD paper account (Yahoo prices, not Upstox)
-    from app.strategies.usd_index import usd_index
-    usd_index.start(settings)
+    # 7. USD EMA cross on DXY, Bitcoin and gold: each its own loop and USD paper account (Yahoo prices, not Upstox)
+    from app.strategies.usd_index import MARKETS
+    for m in MARKETS.values():
+        m.start(settings)
 
     # 8. No idle sleep in market hours
     if settings.KEEP_MAC_AWAKE:
@@ -875,7 +876,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     # Teardown
     keep_awake.stop()
-    usd_index.stop()
+    for m in MARKETS.values():
+        m.stop()
     if stream_task:
         stream_task.cancel()
     news_feed.stop()

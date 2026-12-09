@@ -1,4 +1,5 @@
-"""US Dollar Index (DXY) EMA cross: its own US-dollar paper account. Paper only, never live."""
+"""USD EMA cross on DXY, Bitcoin and gold (?instrument=dxy|btc|xau), each its own US-dollar paper account.
+Paper only, never live."""
 
 from typing import Optional
 
@@ -6,7 +7,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app.core.config import settings
-from app.strategies.usd_index import TIMEFRAMES, chart_bars, chart_lines, usd_index
+from app.strategies.usd_index import MARKETS, TIMEFRAMES, UsdIndex, chart_bars, chart_lines
 
 router = APIRouter(prefix="/usd-index", tags=["USD Index"])
 
@@ -19,21 +20,29 @@ class UsdIndexSettings(BaseModel):
     capital: Optional[float] = None
 
 
+def _market(instrument: str) -> UsdIndex:
+    m = MARKETS.get((instrument or "dxy").lower())
+    if m is None:
+        raise HTTPException(status_code=400, detail=f"instrument must be one of {', '.join(MARKETS)}")
+    return m
+
+
 @router.get("")
-async def get_usd_index():
-    return usd_index.snapshot(settings)
+async def get_usd_index(instrument: str = "dxy"):
+    return _market(instrument).snapshot(settings)
 
 
 @router.get("/chart")
-async def usd_index_chart(tf: Optional[str] = None, limit: int = 300):
-    """DXY candles (the forming one included), the EMA lines and their crosses, and the open trades' levels."""
+async def usd_index_chart(tf: Optional[str] = None, limit: int = 300, instrument: str = "dxy"):
+    """Candles (the forming one included), the EMA lines and their crosses, and the open trades' levels."""
+    usd_index = _market(instrument)
     tf = tf or usd_index.prefs.get("timeframe") or settings.USD_IX_TIMEFRAME
     if tf not in TIMEFRAMES:
         raise HTTPException(status_code=400, detail=f"timeframe must be one of {', '.join(TIMEFRAMES)}")
     try:
-        data = await chart_bars(tf)
+        data = await chart_bars(tf, yahoo=usd_index.inst.yahoo)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Yahoo DXY prices unavailable: {str(exc)[:150]}")
+        raise HTTPException(status_code=502, detail=f"Yahoo {usd_index.inst.symbol} prices unavailable: {str(exc)[:150]}")
     lines = chart_lines(data["bars"], tf, settings.USD_IX_FAST, settings.USD_IX_SLOW)
     limit = max(50, min(limit, 1000))
     bars = data["bars"][-limit:]
@@ -51,19 +60,21 @@ async def usd_index_chart(tf: Optional[str] = None, limit: int = 300):
 
 
 @router.post("/settings")
-async def set_usd_index_settings(body: UsdIndexSettings):
+async def set_usd_index_settings(body: UsdIndexSettings, instrument: str = "dxy"):
+    usd_index = _market(instrument)
     try:
         p = usd_index.set_prefs(**body.model_dump())
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     sl = f"stop loss {p['sl_points']:g} pts" if p["sl_points"] else "no stop loss"
     tgt = f"target {p['target_points']:g} pts" if p["target_points"] else "no target"
-    return {"status": "SUCCESS", "message": f"Saved: {p['timeframe']} candles, {p['contracts']} contract(s), {sl}, {tgt}, "
+    return {"status": "SUCCESS", "message": f"Saved {usd_index.inst.symbol}: {p['timeframe']} candles, {p['contracts']} contract(s), {sl}, {tgt}, "
                                             f"capital ${p['capital']:,.0f}."}
 
 
 @router.post("/positions/{position_id}/exit")
-async def exit_usd_index(position_id: str):
+async def exit_usd_index(position_id: str, instrument: str = "dxy"):
+    usd_index = _market(instrument)
     try:
         return {"status": "SUCCESS", "message": usd_index.manual_exit(position_id)}
     except ValueError as exc:

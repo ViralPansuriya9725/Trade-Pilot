@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { exitUsdIndex, fetchUsdIndex, setUsdIndexSettings, UsdIndex } from "@/lib/api";
+import { exitUsdIndex, fetchUsdIndex, setUsdIndexSettings, UsdIndex, UsdMarket } from "@/lib/api";
 import { hhmm, when } from "@/components/McxAccount";
 import UsdIndexChart from "@/components/UsdIndexChart";
 
@@ -9,7 +9,12 @@ const usd = (v: number | null | undefined, sign = false) =>
   v === null || v === undefined
     ? "—"
     : `${sign && v > 0 ? "+" : v < 0 ? "−" : ""}$${Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const pts = (v: number | null | undefined) => (v === null || v === undefined ? "—" : v.toFixed(3));
+const MARKETS: { key: UsdMarket; label: string }[] = [
+  { key: "dxy", label: "DXY" },
+  { key: "btc", label: "Bitcoin" },
+  { key: "xau", label: "Gold · XAUUSD" },
+];
+const MARKET_KEY = "tp.usdMarket";
 const tone = (v: number | null | undefined) => (!v ? "text-white" : v > 0 ? "text-bullish" : "text-bearish");
 
 function Card({ label, value, cls = "text-white", sub }: { label: string; value: string; cls?: string; sub?: string }) {
@@ -23,7 +28,7 @@ function Card({ label, value, cls = "text-white", sub }: { label: string; value:
 }
 
 /** Contracts, stop loss, target and capital for the USD account. */
-function SettingsBox({ d, onSaved, notify }: { d: UsdIndex; onSaved: () => void; notify: (m: string) => void }) {
+function SettingsBox({ d, market, onSaved, notify }: { d: UsdIndex; market: UsdMarket; onSaved: () => void; notify: (m: string) => void }) {
   const [f, setF] = useState({
     contracts: String(d.settings.contracts),
     sl_points: String(d.settings.sl_points),
@@ -43,15 +48,15 @@ function SettingsBox({ d, onSaved, notify }: { d: UsdIndex; onSaved: () => void;
       sl_points: Number(f.sl_points),
       target_points: Number(f.target_points),
       capital: Number(f.capital),
-    })
+    }, market)
       .then((r) => (notify(r.message), onSaved()))
       .catch((e) => notify(e.message));
   return (
     <div className="bg-surface border border-surfaceBorder rounded-lg p-3 flex flex-wrap items-center gap-3 text-[11px] font-mono text-mutedText">
       <span className="font-bold text-white text-xs">Settings</span>
-      {field("contracts", "Contracts", "$1,000 a point each; $2,500 set aside per contract while open")}
-      {field("sl_points", "Stop loss (pts)", "Index points from entry; 0 = none")}
-      {field("target_points", "Target (pts)", "Index points from entry; 0 = none")}
+      {field("contracts", "Contracts", `${d.contract}; $${d.margin.toLocaleString("en-US")} set aside per contract while open`)}
+      {field("sl_points", "Stop loss (pts)", `Price points from entry, up to ${d.max_points.toLocaleString("en-US")}; 0 = none`)}
+      {field("target_points", "Target (pts)", `Price points from entry, up to ${d.max_points.toLocaleString("en-US")}; 0 = none`)}
       {field("capital", "Capital $", "Starting capital; changing it moves the balance by the difference")}
       <button onClick={save} className="px-2 py-0.5 rounded bg-bullish/15 text-bullish border border-bullish/40 font-bold">
         Save
@@ -60,21 +65,35 @@ function SettingsBox({ d, onSaved, notify }: { d: UsdIndex; onSaved: () => void;
   );
 }
 
-/** US Dollar Index (DXY) EMA cross: paper only, its own US-dollar account. */
+/** USD EMA cross on DXY, Bitcoin and gold: paper only, each market its own US-dollar account. */
 export default function UsdIndexPanel() {
+  const [market, setMarket] = useState<UsdMarket>("dxy");
   const [d, setD] = useState<UsdIndex | null>(null);
   const [msg, setMsg] = useState("");
-  const load = () => fetchUsdIndex().then(setD).catch(() => {});
+  const load = () => fetchUsdIndex(market).then((x) => x.instrument === market && setD(x)).catch(() => {});
   useEffect(() => {
+    const saved = localStorage.getItem(MARKET_KEY) as UsdMarket | null;
+    if (saved && MARKETS.some((m) => m.key === saved)) setMarket(saved);
+  }, []);
+  useEffect(() => {
+    setD(null);
     load();
     const t = setInterval(load, 5000);
     return () => clearInterval(t);
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [market]);
+  const pick = (m: UsdMarket) => {
+    setMarket(m);
+    localStorage.setItem(MARKET_KEY, m);
+  };
+  const dec = d?.decimals ?? 3;
+  const pts = (v: number | null | undefined) =>
+    v === null || v === undefined ? "—" : v.toLocaleString("en-US", { minimumFractionDigits: dec, maximumFractionDigits: dec });
   const notify = (m: string) => {
     setMsg(m);
     setTimeout(() => setMsg(""), 6000);
   };
-  const exit = (id: string) => exitUsdIndex(id).then((r) => (notify(r.message), load())).catch((e) => notify(e.message));
+  const exit = (id: string) => exitUsdIndex(id, market).then((r) => (notify(r.message), load())).catch((e) => notify(e.message));
 
   const a = d?.account;
   const chip = "px-2 py-0.5 rounded border";
@@ -83,6 +102,18 @@ export default function UsdIndexPanel() {
   const up = d?.trend === "UP";
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono">
+        {MARKETS.map((m) => (
+          <button
+            key={m.key}
+            onClick={() => pick(m.key)}
+            className={`px-3 py-1 rounded border font-bold ${market === m.key ? "border-bullish text-bullish bg-bullish/10" : "border-surfaceBorder text-mutedText hover:text-white"}`}
+          >
+            {m.label}
+          </button>
+        ))}
+        <span className="text-[10px] text-mutedText ml-1">each market has its own $ account and settings</span>
+      </div>
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         <Card label="Equity" value={usd(a?.equity)} sub={a ? `capital ${usd(a.capital)}` : undefined} />
         <Card label="Today" value={usd(a?.today, true)} cls={tone(a?.today)} />
@@ -92,12 +123,12 @@ export default function UsdIndexPanel() {
         <Card label="Free cash" value={usd(a?.free_cash)} />
       </div>
 
-      {d && <SettingsBox key={JSON.stringify(d.settings)} d={d} onSaved={load} notify={notify} />}
+      {d && <SettingsBox key={market + JSON.stringify(d.settings)} d={d} market={market} onSaved={load} notify={notify} />}
 
       <div className="bg-surface border border-surfaceBorder rounded-lg p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
           <h3 className="font-bold text-white">
-            US Dollar Index {fastName} / {slowName} Cross{" "}
+            {d?.name ?? MARKETS.find((m) => m.key === market)?.label} {fastName} / {slowName} Cross{" "}
             <span className="text-mutedText font-normal text-sm">· {d?.timeframe ?? "30m"} closes, long or short</span>
           </h3>
           {d && (
@@ -105,7 +136,7 @@ export default function UsdIndexPanel() {
               Timeframe
               <select
                 value={d.timeframe}
-                onChange={(e) => setUsdIndexSettings({ timeframe: e.target.value }).then((r) => (notify(r.message), load())).catch((er) => notify(er.message))}
+                onChange={(e) => setUsdIndexSettings({ timeframe: e.target.value }, market).then((r) => (notify(r.message), load())).catch((er) => notify(er.message))}
                 className="bg-background border border-surfaceBorder rounded px-2 py-1 text-white"
                 title="Candle size for both EMAs. Backtest on Yahoo data, 1 contract, shown with each."
               >
@@ -121,7 +152,7 @@ export default function UsdIndexPanel() {
             <span className="px-2 py-0.5 mr-1.5 rounded bg-surfaceHover border border-surfaceBorder" title="This strategy never places real orders">
               PAPER ONLY
             </span>
-            {!d ? "Loading…" : !d.enabled ? "OFF" : d.market_open ? "DXY open" : "DXY closed"} · separate $ account
+            {!d ? "Loading…" : !d.enabled ? "OFF" : `${d.symbol} ${d.market_open ? "open" : "closed"}`} · separate $ account
           </span>
         </div>
         {msg && <div className="mb-2 text-[11px] font-mono text-bullish">{msg}</div>}
@@ -146,7 +177,7 @@ export default function UsdIndexPanel() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs font-mono">
             <div className="rounded border border-surfaceBorder p-3">
               <div className="flex items-center justify-between gap-2 mb-1">
-                <span className="font-bold text-white text-sm">DXY</span>
+                <span className="font-bold text-white text-sm">{d.symbol}</span>
                 {d.trend && (
                   <span className={`px-2 py-0.5 rounded font-bold text-[10px] ${up ? "bg-bullish/15 text-bullish" : "bg-bearish/15 text-bearish"}`}>
                     {up ? `${fastName} above: long side` : `${fastName} below: short side`}
@@ -185,7 +216,7 @@ export default function UsdIndexPanel() {
         )}
       </div>
 
-      <UsdIndexChart strategyTf={d?.timeframe} />
+      <UsdIndexChart key={market} market={market} strategyTf={d?.timeframe} symbol={d?.symbol ?? "…"} decimals={dec} />
 
       <div className="bg-surface border border-surfaceBorder rounded-lg p-4">
         <h3 className="font-bold text-white mb-2">Open position</h3>
@@ -250,15 +281,17 @@ export default function UsdIndexPanel() {
         )}
       </div>
 
-      <p className="text-[10px] text-mutedText">
-        Paper only: never places real orders, even with Live Trading ON, and never touches the rupee accounts. Prices are Yahoo Finance&apos;s ICE US
-        Dollar Index (DX-Y.NYB), about 10 minutes delayed; Upstox has no DXY. A candle counts once Yahoo shows it complete and two reads agree. Each
-        contract is $1,000 a point (the ICE DX future), $2.50 a side, $2,500 set aside while open. DXY trades Sunday 18:00 – Friday 17:00 New York time
-        (about 04:30 Monday – 03:30 Saturday IST), with a one-hour break each day. With nothing held it joins the current trend at the next candle
-        (long while {fastName} is above {slowName}, short while below), so a missed cross is not waited out; after a stop loss, target or Exit it sits out
-        that side until the trend turns. Backtest (Yahoo data, 1 contract, always in the market): 30m +$1.9k and 15m +$1.0k over 60 days,
-        5m −$1.2k, 1h −$0.7k over 2.4 years: no clear edge, a guide, not a promise. Own record in data/usd_index/.
-      </p>
+      {d && (
+        <p className="text-[10px] text-mutedText">
+          Paper only: never places real orders, even with Live Trading ON, and never touches the rupee accounts. Prices: {d.source}; Upstox has
+          none of these. A candle counts once Yahoo shows it complete and two reads agree. Each contract is {d.contract}, ${d.fee.toFixed(2)} a side,
+          ${d.margin.toLocaleString("en-US")} set aside while open. Trading hours: {d.hours}. With nothing held it joins the current trend at the next
+          candle (long while {fastName} is above {slowName}, short while below), so a missed cross is not waited out; after a stop loss, target or
+          Exit it sits out that side until the trend turns. Backtest (Yahoo data, 1 contract, always in the market):{" "}
+          {d.timeframes.map((t) => `${t.value} ${t.backtest}`).join(", ")}. A guide, not a promise. Own record in data/usd_index/
+          {d.instrument === "dxy" ? "" : `${d.instrument}/`}.
+        </p>
+      )}
     </div>
   );
 }

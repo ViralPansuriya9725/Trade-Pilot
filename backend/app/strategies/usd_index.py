@@ -1,5 +1,7 @@
 """
-US Dollar Index (DXY) EMA 9 / EMA 18 crossover, in its own US-dollar paper account. PAPER ONLY: it never
+US-dollar EMA 9 / EMA 18 crossover on three markets, each in its own US-dollar paper account: the US Dollar
+Index (DXY), Bitcoin (BTC-USD) and gold (XAUUSD, read from COMEX gold futures). Everything below is said of DXY;
+INSTRUMENTS holds each market's contract, hours and backtest. PAPER ONLY: it never
 touches a broker or the rupee accounts, and brokers/live.py lists it as paper only as well.
 
 Prices: Yahoo Finance's DX-Y.NYB (ICE US Dollar Index), about 10 minutes delayed. Upstox has no DXY.
@@ -19,6 +21,13 @@ DXY trades Sunday 18:00 - Friday 17:00 New York time, with a break 17:00 - 18:00
 
 Backtest on Yahoo data, 1 contract, always in the market (Dec 2026): 30m +$1.9k and 15m +$1.0k over 60 days,
 5m -$1.2k over 60 days, 1h -$0.7k over 2.4 years. No clear edge: a guide, not a promise.
+
+Bitcoin: Yahoo BTC-USD, round the clock, 7 days a week. A contract is 0.1 BTC (the CME Micro Bitcoin future), $0.10 a
+$1 move, $2.50 a side, $1,500 set aside. Backtest (Dec 2026): 30m +$0.1k over 60 days (about flat), 15m -$2.2k,
+5m -$4.0k over 60 days, 1h -$3.0k over 2 years.
+Gold: Yahoo GC=F (COMEX gold future; Yahoo has no spot XAUUSD), same hours as DXY. A contract is 10 oz (the CME
+Micro Gold future), $10 a $1 move, $2.50 a side, $2,000 set aside. Backtest (Dec 2026): 1h +$23.8k over 2.4 years,
+15m +$1.8k, 30m +$0.2k, 5m -$0.2k over 71 days.
 """
 
 import asyncio
@@ -26,7 +35,7 @@ import json
 import logging
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -41,7 +50,6 @@ logger = logging.getLogger("tradepilot")
 STRATEGY = "USD_IX"
 SYMBOL = "DXY"
 YAHOO_SYMBOL = "DX-Y.NYB"
-YAHOO_URL = "https://query1.finance.yahoo.com/v8/finance/chart/" + YAHOO_SYMBOL
 TIMEFRAMES = {"5m": 5, "15m": 15, "30m": 30, "1h": 60}
 YAHOO_INTERVAL = {"5m": ("5m", "5d"), "15m": ("15m", "1mo"), "30m": ("30m", "1mo"), "1h": ("60m", "3mo")}
 BACKTEST = {"5m": "−$1.2k / 60 days", "15m": "+$1.0k / 60 days", "30m": "+$1.9k / 60 days (best)",
@@ -57,8 +65,44 @@ IST = pytz.timezone("Asia/Kolkata")
 DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "usd_index"
 
 
-def market_open(now: datetime) -> bool:
-    """ICE DXY hours: Sunday 18:00 to Friday 17:00 New York time, closed 17:00-18:00 each day."""
+@dataclass(frozen=True)
+class Instrument:
+    key: str                    # dxy / btc / xau (the API's ?instrument=)
+    strategy: str
+    symbol: str
+    name: str
+    yahoo: str
+    point_value: float          # $ per point per contract
+    fee: float                  # $ per contract per side
+    margin: float               # $ set aside per open contract
+    max_points: float           # largest stop loss / target allowed
+    decimals: int
+    hours: str                  # "ice" (Sun 18:00 - Fri 17:00 New York, break 17-18) or "24x7"
+    timeframe: str              # defaults (DXY's come from settings)
+    sl_points: float
+    contract: str
+    source: str
+    backtest: Dict[str, str] = field(default_factory=dict)
+
+
+DXY = Instrument("dxy", STRATEGY, SYMBOL, "US Dollar Index", YAHOO_SYMBOL, POINT_VALUE, FEE, MARGIN, 10.0, 3, "ice",
+                 "30m", 0.5, "ICE DX future, $1,000 a point", "Yahoo Finance DX-Y.NYB, about 10 min delayed", BACKTEST)
+BTC = Instrument("btc", "USD_BTC", "BTC", "Bitcoin", "BTC-USD", 0.1, 2.5, 1500.0, 20_000.0, 2, "24x7",
+                 "30m", 1000.0, "0.1 BTC (CME Micro Bitcoin), $0.10 a $1 move", "Yahoo Finance BTC-USD",
+                 {"5m": "−$4.0k / 60 days", "15m": "−$2.2k / 60 days", "30m": "+$0.1k / 60 days (best, about flat)",
+                  "1h": "−$3.0k / 2 years"})
+XAU = Instrument("xau", "USD_XAU", "XAUUSD", "Gold", "GC=F", 10.0, 2.5, 2000.0, 500.0, 2, "ice",
+                 "1h", 15.0, "10 oz (CME Micro Gold), $10 a $1 move",
+                 "Yahoo Finance GC=F (COMEX gold future, tracks XAUUSD), about 10 min delayed",
+                 {"5m": "−$0.2k / 71 days", "15m": "+$1.8k / 71 days", "30m": "+$0.2k / 71 days",
+                  "1h": "+$23.8k / 2.4 years (best)"})
+INSTRUMENTS = {i.key: i for i in (DXY, BTC, XAU)}
+
+
+def market_open(now: datetime, hours: str = "ice") -> bool:
+    """ICE / CME hours: Sunday 18:00 to Friday 17:00 New York time, closed 17:00-18:00 each day. "24x7": always."""
+    if hours == "24x7":
+        return True
     ny = now.astimezone(NY)
     wd, h = ny.weekday(), ny.hour
     if wd == 5 or (wd == 6 and h < 18) or (wd == 4 and h >= 17):
@@ -75,11 +119,15 @@ class Bar:
     close: float
 
 
-async def fetch(tf: str) -> dict:
+def _yahoo_url(yahoo: str) -> str:
+    return "https://query1.finance.yahoo.com/v8/finance/chart/" + yahoo
+
+
+async def fetch(tf: str, yahoo: str = YAHOO_SYMBOL) -> dict:
     """Completed candles (oldest first), Yahoo's last price and its data time."""
     interval, rng = YAHOO_INTERVAL[tf]
     async with httpx.AsyncClient(timeout=15, headers={"User-Agent": "Mozilla/5.0"}) as client:
-        r = await client.get(YAHOO_URL, params={"interval": interval, "range": rng})
+        r = await client.get(_yahoo_url(yahoo), params={"interval": interval, "range": rng})
         r.raise_for_status()
         res = r.json()["chart"]["result"][0]
     meta, q = res["meta"], res["indicators"]["quote"][0]
@@ -100,16 +148,16 @@ CHART_SECONDS = 15                  # the chart's Yahoo read is reused this long
 _chart_cache: Dict[str, tuple] = {}
 
 
-async def chart_bars(tf: str, client_get=None) -> dict:
+async def chart_bars(tf: str, client_get=None, yahoo: str = YAHOO_SYMBOL) -> dict:
     """Every candle for the chart, the one still forming included (Yahoo's aligned bars; the unaligned
     trailing "latest" bar is folded into it), with Yahoo's last price and data time. Cached CHART_SECONDS."""
-    hit = _chart_cache.get(tf)
+    hit = _chart_cache.get(yahoo + "|" + tf)
     if hit and time.monotonic() - hit[0] < CHART_SECONDS:
         return hit[1]
     interval, rng = YAHOO_INTERVAL[tf]
     if client_get is None:
         async with httpx.AsyncClient(timeout=15, headers={"User-Agent": "Mozilla/5.0"}) as client:
-            r = await client.get(YAHOO_URL, params={"interval": interval, "range": rng})
+            r = await client.get(_yahoo_url(yahoo), params={"interval": interval, "range": rng})
             r.raise_for_status()
             res = r.json()["chart"]["result"][0]
     else:
@@ -129,7 +177,7 @@ async def chart_bars(tf: str, client_get=None) -> dict:
             bars.append(Bar(datetime.fromtimestamp(start, timezone.utc), *vals))
     out = {"bars": bars, "price": float(meta["regularMarketPrice"]),
            "data_time": datetime.fromtimestamp(meta["regularMarketTime"], timezone.utc)}
-    _chart_cache[tf] = (time.monotonic(), out)
+    _chart_cache[yahoo + "|" + tf] = (time.monotonic(), out)
     return out
 
 
@@ -174,8 +222,9 @@ def _iso(v: datetime) -> str:
 
 
 class UsdIndex:
-    def __init__(self, data_dir: Optional[Path] = DATA_DIR):
+    def __init__(self, data_dir: Optional[Path] = DATA_DIR, inst: Instrument = DXY):
         self.dir = data_dir
+        self.inst = inst
         self.prefs: Dict = {}
         self.balance = 0.0
         self.positions: List[dict] = []
@@ -193,8 +242,11 @@ class UsdIndex:
 
     # ---- saved state
     def load(self, settings) -> None:
-        self.prefs = {"timeframe": settings.USD_IX_TIMEFRAME, "contracts": settings.USD_IX_CONTRACTS,
-                      "sl_points": settings.USD_IX_SL_POINTS, "target_points": settings.USD_IX_TARGET_POINTS,
+        dxy = self.inst.key == "dxy"
+        self.prefs = {"timeframe": settings.USD_IX_TIMEFRAME if dxy else self.inst.timeframe,
+                      "contracts": settings.USD_IX_CONTRACTS if dxy else 1,
+                      "sl_points": settings.USD_IX_SL_POINTS if dxy else self.inst.sl_points,
+                      "target_points": settings.USD_IX_TARGET_POINTS if dxy else 0.0,
                       "capital": settings.USD_IX_CAPITAL}
         self.balance = float(settings.USD_IX_CAPITAL)
         if self.dir is None:
@@ -227,7 +279,7 @@ class UsdIndex:
                                        "last_join": self.last_join}))
             tmp.replace(self.dir / "state.json")
         except OSError:
-            logger.exception("USD_IX: could not save the account")
+            logger.exception("%s: could not save the account", self.inst.strategy)
 
     def set_prefs(self, **changes) -> dict:
         p = dict(self.prefs)
@@ -243,12 +295,12 @@ class UsdIndex:
                     raise ValueError("contracts must be 1 to 20")
             elif k in ("sl_points", "target_points"):
                 v = float(v)
-                if v < 0 or v > 10:
-                    raise ValueError("stop loss / target must be 0 to 10 index points (0 = none)")
+                if v < 0 or v > self.inst.max_points:
+                    raise ValueError(f"stop loss / target must be 0 to {self.inst.max_points:,g} points (0 = none)")
             elif k == "capital":
                 v = float(v)
-                if v < MARGIN:
-                    raise ValueError(f"capital must be at least ${MARGIN:,.0f}")
+                if v < self.inst.margin:
+                    raise ValueError(f"capital must be at least ${self.inst.margin:,.0f}")
                 self.balance += v - float(p.get("capital", v))
             else:
                 continue
@@ -262,32 +314,32 @@ class UsdIndex:
     # ---- account
     def _pnl(self, pos: dict, price: float) -> float:
         sign = 1 if pos["side"] == "LONG" else -1
-        return (price - pos["entry_price"]) * sign * pos["contracts"] * POINT_VALUE
+        return (price - pos["entry_price"]) * sign * pos["contracts"] * self.inst.point_value
 
     def free_cash(self) -> float:
-        return self.balance - sum(p["contracts"] * MARGIN for p in self.positions)
+        return self.balance - sum(p["contracts"] * self.inst.margin for p in self.positions)
 
     def open(self, side: str, price: float, now: datetime, why: str) -> Optional[dict]:
-        n = int(self.prefs["contracts"])
-        if self.free_cash() < n * MARGIN + n * FEE:
+        n, i = int(self.prefs["contracts"]), self.inst
+        if self.free_cash() < n * i.margin + n * i.fee:
             return None
         sl, tgt = float(self.prefs["sl_points"]), float(self.prefs["target_points"])
         sign = 1 if side == "LONG" else -1
-        pos = {"id": uuid.uuid4().hex[:8], "symbol": SYMBOL, "side": side, "contracts": n, "entry_price": price,
+        pos = {"id": uuid.uuid4().hex[:8], "symbol": i.symbol, "side": side, "contracts": n, "entry_price": price,
                "stop_loss": round(price - sign * sl, 3) if sl else None,
                "target": round(price + sign * tgt, 3) if tgt else None,
-               "opened_at": _iso(now), "fees": n * FEE, "reason": why, "strategy": STRATEGY}
-        self.balance -= n * FEE
+               "opened_at": _iso(now), "fees": n * i.fee, "reason": why, "strategy": i.strategy}
+        self.balance -= n * i.fee
         self.positions.append(pos)
         self._save()
-        logger.info("USD_IX: %s %d DXY @ %.3f (%s)", side, n, price, why)
+        logger.info("%s: %s %d %s @ %.3f (%s)", i.strategy, side, n, i.symbol, price, why)
         return pos
 
     def close(self, pos_id: str, price: float, now: datetime, reason: str) -> Optional[dict]:
         pos = next((p for p in self.positions if p["id"] == pos_id), None)
         if pos is None:
             return None
-        fee = pos["contracts"] * FEE
+        fee = pos["contracts"] * self.inst.fee
         gross = self._pnl(pos, price)
         self.balance += gross - fee
         self.positions.remove(pos)
@@ -302,9 +354,10 @@ class UsdIndex:
                 with open(self.dir / "trade_history.jsonl", "a") as fh:
                     fh.write(json.dumps(trade) + "\n")
             except OSError:
-                logger.exception("USD_IX: could not record the trade")
+                logger.exception("%s: could not record the trade", self.inst.strategy)
         self._save()
-        logger.info("USD_IX: closed %s %s @ %.3f (%s) P&L $%.2f", pos["side"], SYMBOL, price, reason, trade["pnl"])
+        logger.info("%s: closed %s %s @ %.3f (%s) P&L $%.2f", self.inst.strategy, pos["side"], self.inst.symbol, price,
+                    reason, trade["pnl"])
         return trade
 
     def close_all(self, price: float, now: datetime, reason: str, side: Optional[str] = None) -> int:
@@ -325,9 +378,10 @@ class UsdIndex:
     def _key(self, at: datetime) -> str:
         return f"{self.prefs['timeframe']}|{_iso(at)}"
 
-    async def tick(self, settings, now: Optional[datetime] = None, fetcher=fetch) -> None:
+    async def tick(self, settings, now: Optional[datetime] = None, fetcher=None) -> None:
         now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-        is_open = market_open(now)              # closed: the price is still read now and then, for the panel
+        fetcher = fetcher or (lambda tf: fetch(tf, self.inst.yahoo))
+        is_open = market_open(now, self.inst.hours)              # closed: the price is still read now and then, for the panel
         if time.monotonic() - self.last_fetch < (REFETCH_SECONDS if is_open else 300):
             return
         self.last_fetch = time.monotonic()
@@ -335,7 +389,7 @@ class UsdIndex:
         try:
             data = await fetcher(tf)
         except Exception as exc:
-            self.status = {**self.status, "error": f"Yahoo DXY prices unavailable: {str(exc)[:150]}"}
+            self.status = {**self.status, "error": f"Yahoo {self.inst.symbol} prices unavailable: {str(exc)[:150]}"}
             return
         self.price, self.data_time = float(data["price"]), data["data_time"]
         ev = evaluate(data["bars"], tf, settings.USD_IX_FAST, settings.USD_IX_SLOW)
@@ -359,7 +413,7 @@ class UsdIndex:
                 self.actions[key] = "too old to trade (TradePilot was off or busy)"
             else:
                 self.actions[key] = self._act(settings, x, now)
-            logger.info("USD_IX %s cross at %.3f: %s", x["side"], x["price"], self.actions[key])
+            logger.info("%s %s cross at %.3f: %s", self.inst.strategy, x["side"], x["price"], self.actions[key])
         self._catch_up(ev, now)
         self._join(settings, ev, now)
         self._save()
@@ -378,7 +432,7 @@ class UsdIndex:
         pos = self.open(side, self.price, now, f"EMA cross {side.lower()}")
         if pos is None:
             return f"{done}no entry: not enough free cash (${self.free_cash():,.0f})"
-        return f"{done}went {side.lower()} {pos['contracts']} contract(s) @ {pos['entry_price']:.3f}"
+        return f"{done}went {side.lower()} {pos['contracts']} contract(s) @ {pos['entry_price']:.{self.inst.decimals}f}"
 
     def _join(self, settings, ev: dict, now: datetime) -> None:
         """With nothing held, enter on the side of the current trend (no cross needed)."""
@@ -391,8 +445,8 @@ class UsdIndex:
         pos = self.open(want, self.price, now, f"joined the {want.lower()} trend")
         if pos is not None:
             self.last_join = (f"{_iso(now)}|joined the {'up' if want == 'LONG' else 'down'} trend: went {want.lower()} "
-                              f"{pos['contracts']} contract(s) @ {pos['entry_price']:.3f}")
-            logger.info("USD_IX: %s", self.last_join.split("|")[1])
+                              f"{pos['contracts']} contract(s) @ {pos['entry_price']:.{self.inst.decimals}f}")
+            logger.info("%s: %s", self.inst.strategy, self.last_join.split("|")[1])
 
     def _catch_up(self, ev: dict, now: datetime) -> None:
         """Close a trade left on the wrong side by a cross that was missed while TradePilot was off."""
@@ -407,11 +461,12 @@ class UsdIndex:
 
     def manual_exit(self, pos_id: str) -> str:
         if self.price is None:
-            raise ValueError("no DXY price yet")
+            raise ValueError(f"no {self.inst.symbol} price yet")
         trade = self.close(pos_id, self.price, datetime.now(timezone.utc), "MANUAL_EXIT")
         if trade is None:
             raise ValueError("no such open position")
-        return f"Closed {trade['side'].lower()} DXY @ {trade['exit_price']:.3f}: P&L ${trade['pnl']:,.2f}"
+        return (f"Closed {trade['side'].lower()} {self.inst.symbol} @ {trade['exit_price']:.{self.inst.decimals}f}: "
+                f"P&L ${trade['pnl']:,.2f}")
 
     # ---- background loop (independent of Upstox)
     def start(self, settings) -> None:
@@ -422,7 +477,7 @@ class UsdIndex:
                 try:
                     await self.tick(settings)
                 except Exception:
-                    logger.exception("USD_IX tick failed")
+                    logger.exception("%s tick failed", self.inst.strategy)
                 await asyncio.sleep(TICK_SECONDS)
         self._task = asyncio.create_task(run())
 
@@ -433,7 +488,8 @@ class UsdIndex:
     # ---- for the panel
     def snapshot(self, settings, now: Optional[datetime] = None) -> dict:
         now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-        r3 = lambda v: round(v, 3) if v is not None else None
+        i = self.inst
+        r3 = lambda v: round(v, max(i.decimals, 3)) if v is not None else None
         s, price = self.status, self.price
         crosses = [{"at": _iso(x["at"]), "side": x["side"], "price": r3(x["price"]),
                     "action": self.actions.get(self._key(x["at"]))
@@ -449,16 +505,18 @@ class UsdIndex:
                         if datetime.fromisoformat(t["closed_at"]).astimezone(IST).date().isoformat() == today)
         wins = [t for t in self.history if t["pnl"] > 0]
         capital = float(self.prefs.get("capital", settings.USD_IX_CAPITAL))
-        return {"enabled": settings.USD_IX_ENABLED, "market_open": market_open(now), "symbol": SYMBOL,
-                "source": f"Yahoo Finance {YAHOO_SYMBOL}, about 10 min delayed",
+        return {"enabled": settings.USD_IX_ENABLED, "market_open": market_open(now, i.hours),
+                "instrument": i.key, "symbol": i.symbol, "name": i.name, "source": i.source, "contract": i.contract,
+                "hours": "24 x 7" if i.hours == "24x7" else "Sun 18:00 - Fri 17:00 New York, 1-hour break daily",
+                "decimals": i.decimals, "max_points": i.max_points,
                 "price": r3(price), "data_time": _iso(self.data_time) if self.data_time else None,
                 "fast_len": settings.USD_IX_FAST, "slow_len": settings.USD_IX_SLOW,
                 "fast": r3(s.get("fast")), "slow": r3(s.get("slow")), "trend": s.get("trend"),
                 "bar_close": _iso(s["bar_close"]) if s.get("bar_close") else None, "error": s.get("error"),
                 "timeframe": self.prefs["timeframe"],
-                "timeframes": [{"value": k, "backtest": BACKTEST[k]} for k in TIMEFRAMES],
+                "timeframes": [{"value": k, "backtest": i.backtest.get(k, "")} for k in TIMEFRAMES],
                 "settings": {k: self.prefs[k] for k in ("contracts", "sl_points", "target_points", "capital")},
-                "point_value": POINT_VALUE, "fee": FEE, "margin": MARGIN,
+                "point_value": i.point_value, "fee": i.fee, "margin": i.margin,
                 "crosses": crosses, "sat_out": self.sat_out,
                 "last_join": ({"at": self.last_join.split("|")[0], "action": self.last_join.split("|")[1]}
                               if self.last_join else None),
@@ -470,4 +528,7 @@ class UsdIndex:
                 "positions": positions, "history": list(reversed(self.history))[:300]}
 
 
-usd_index = UsdIndex()
+usd_index = UsdIndex()                                       # DXY: its record stays in data/usd_index/
+btc_usd = UsdIndex(DATA_DIR / "btc", BTC)
+xau_usd = UsdIndex(DATA_DIR / "xau", XAU)
+MARKETS = {"dxy": usd_index, "btc": btc_usd, "xau": xau_usd}

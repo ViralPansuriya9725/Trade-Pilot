@@ -1198,7 +1198,9 @@ export interface StrategySideSummary {
   profit_factor: number | null;
 }
 
-// ---- US Dollar Index (DXY) EMA cross: its own US-dollar paper account (paper only)
+// ---- USD EMA cross on DXY, Bitcoin and gold: each its own US-dollar paper account (paper only)
+export type UsdMarket = "dxy" | "btc" | "xau";
+const mk = (m?: UsdMarket) => `instrument=${m ?? "dxy"}`;
 export interface UsdIndexCross { at: string; side: "LONG" | "SHORT"; price: number; action: string }
 export interface UsdIndexPosition {
   id: string; side: "LONG" | "SHORT"; contracts: number; entry_price: number; stop_loss: number | null; target: number | null;
@@ -1210,7 +1212,8 @@ export interface UsdIndexTrade {
 }
 export interface UsdIndexSettings { contracts: number; sl_points: number; target_points: number; capital: number }
 export interface UsdIndex {
-  enabled: boolean; market_open: boolean; symbol: string; source: string; price: number | null; data_time: string | null;
+  enabled: boolean; market_open: boolean; instrument: UsdMarket; symbol: string; name: string; source: string; contract: string;
+  hours: string; decimals: number; max_points: number; price: number | null; data_time: string | null;
   fast_len: number; slow_len: number; fast: number | null; slow: number | null; trend: "UP" | "DOWN" | null;
   bar_close: string | null; error: string | null; timeframe: string; timeframes: { value: string; backtest: string }[];
   settings: UsdIndexSettings; point_value: number; fee: number; margin: number; crosses: UsdIndexCross[];
@@ -1233,21 +1236,24 @@ export interface UsdIndexChartData {
   positions: { side: "LONG" | "SHORT"; entry: number; stop_loss: number | null; target: number | null; contracts: number }[];
 }
 
-export async function fetchUsdIndexChart(tf?: string): Promise<UsdIndexChartData> {
-  const res = await fetch(`${API_BASE}/usd-index/chart${tf ? `?tf=${encodeURIComponent(tf)}` : ""}`, { cache: "no-store" });
+export async function fetchUsdIndexChart(tf?: string, market?: UsdMarket): Promise<UsdIndexChartData> {
+  const res = await fetch(`${API_BASE}/usd-index/chart?${mk(market)}${tf ? `&tf=${encodeURIComponent(tf)}` : ""}`, { cache: "no-store" });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || "DXY chart unavailable");
+  if (!res.ok) throw new Error(data.detail || "Chart unavailable");
   return data;
 }
 
-export async function fetchUsdIndex(): Promise<UsdIndex> {
-  const res = await fetch(`${API_BASE}/usd-index`, { cache: "no-store" });
+export async function fetchUsdIndex(market?: UsdMarket): Promise<UsdIndex> {
+  const res = await fetch(`${API_BASE}/usd-index?${mk(market)}`, { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to fetch USD Index");
   return res.json();
 }
 
-export async function setUsdIndexSettings(body: Partial<UsdIndexSettings & { timeframe: string }>): Promise<{ message: string }> {
-  const res = await fetch(`${API_BASE}/usd-index/settings`, {
+export async function setUsdIndexSettings(
+  body: Partial<UsdIndexSettings & { timeframe: string }>,
+  market?: UsdMarket,
+): Promise<{ message: string }> {
+  const res = await fetch(`${API_BASE}/usd-index/settings?${mk(market)}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -1257,8 +1263,8 @@ export async function setUsdIndexSettings(body: Partial<UsdIndexSettings & { tim
   return data;
 }
 
-export async function exitUsdIndex(id: string): Promise<{ message: string }> {
-  const res = await fetch(`${API_BASE}/usd-index/positions/${encodeURIComponent(id)}/exit`, { method: "POST" });
+export async function exitUsdIndex(id: string, market?: UsdMarket): Promise<{ message: string }> {
+  const res = await fetch(`${API_BASE}/usd-index/positions/${encodeURIComponent(id)}/exit?${mk(market)}`, { method: "POST" });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.detail || "Exit failed");
   return data;
