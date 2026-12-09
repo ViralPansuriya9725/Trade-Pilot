@@ -147,7 +147,7 @@ def test_settings_are_checked(tmp_path):
 
 def test_paper_only():
     from app.brokers.live import PAPER_ONLY
-    assert {"USD_IX", "USD_BTC", "USD_XAU"} <= set(PAPER_ONLY)
+    assert {"USD_IX", "USD_BTC", "USD_ETH", "USD_XAU"} <= set(PAPER_ONLY)
 
 
 def test_chart_bars_fold_the_trailing_bar_and_lines_mark_crosses():
@@ -199,6 +199,15 @@ def test_bitcoin_trades_round_the_clock_gold_keeps_futures_hours():
 def test_api_picks_the_market():
     from app.api.v1.usd_index import _market
     assert _market("btc").inst.symbol == "BTC" and _market("XAU").inst.symbol == "XAUUSD"
-    assert _market("dxy") is mod.usd_index
+    assert _market("dxy") is mod.usd_index and _market("eth") is mod.eth_usd
     with pytest.raises(Exception):
-        _market("eth")
+        _market("sol")
+
+
+def test_ether_is_one_eth_a_contract_round_the_clock(tmp_path):
+    eth = mod.UsdIndex(tmp_path / "eth", mod.ETH)
+    eth.load(CFG)
+    assert eth.prefs["timeframe"] == "30m" and mod.ETH.hours == "24x7"
+    pos = eth.open("SHORT", 1500.0, T0, "test")
+    assert pos["symbol"] == "ETH" and pos["strategy"] == "USD_ETH" and pos["stop_loss"] == 1550.0
+    assert eth.close(pos["id"], 1480.0, T0, "MANUAL_EXIT")["pnl"] == 20.0 - 5.0

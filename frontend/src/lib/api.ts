@@ -1199,7 +1199,7 @@ export interface StrategySideSummary {
 }
 
 // ---- USD EMA cross on DXY, Bitcoin and gold: each its own US-dollar paper account (paper only)
-export type UsdMarket = "dxy" | "btc" | "xau";
+export type UsdMarket = "dxy" | "btc" | "eth" | "xau";
 const mk = (m?: UsdMarket) => `instrument=${m ?? "dxy"}`;
 export interface UsdIndexCross { at: string; side: "LONG" | "SHORT"; price: number; action: string }
 export interface UsdIndexPosition {
@@ -1213,7 +1213,7 @@ export interface UsdIndexTrade {
 export interface UsdIndexSettings { contracts: number; sl_points: number; target_points: number; capital: number }
 export interface UsdIndex {
   enabled: boolean; market_open: boolean; instrument: UsdMarket; symbol: string; name: string; source: string; contract: string;
-  hours: string; decimals: number; max_points: number; price: number | null; data_time: string | null;
+  hours: string; decimals: number; max_points: number; live: boolean; price: number | null; data_time: string | null;
   fast_len: number; slow_len: number; fast: number | null; slow: number | null; trend: "UP" | "DOWN" | null;
   bar_close: string | null; error: string | null; timeframe: string; timeframes: { value: string; backtest: string }[];
   settings: UsdIndexSettings; point_value: number; fee: number; margin: number; crosses: UsdIndexCross[];
@@ -1225,6 +1225,7 @@ export interface UsdIndex {
 
 export interface UsdIndexChartData {
   tf: string;
+  live: boolean;
   fast_len: number;
   slow_len: number;
   price: number;

@@ -12,6 +12,7 @@ const usd = (v: number | null | undefined, sign = false) =>
 const MARKETS: { key: UsdMarket; label: string }[] = [
   { key: "dxy", label: "DXY" },
   { key: "btc", label: "Bitcoin" },
+  { key: "eth", label: "Ether · ETH" },
   { key: "xau", label: "Gold · XAUUSD" },
 ];
 const MARKET_KEY = "tp.usdMarket";
@@ -216,7 +217,8 @@ export default function UsdIndexPanel() {
         )}
       </div>
 
-      <UsdIndexChart key={market} market={market} strategyTf={d?.timeframe} symbol={d?.symbol ?? "…"} decimals={dec} />
+      <UsdIndexChart key={market} market={market} strategyTf={d?.timeframe} symbol={d?.symbol ?? "…"} decimals={dec}
+        live={d?.live ?? (market === "btc" || market === "eth")} />
 
       <div className="bg-surface border border-surfaceBorder rounded-lg p-4">
         <h3 className="font-bold text-white mb-2">Open position</h3>

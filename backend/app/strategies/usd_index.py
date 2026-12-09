@@ -1,6 +1,6 @@
 """
-US-dollar EMA 9 / EMA 18 crossover on three markets, each in its own US-dollar paper account: the US Dollar
-Index (DXY), Bitcoin (BTC-USD) and gold (XAUUSD, read from COMEX gold futures). Everything below is said of DXY;
+US-dollar EMA 9 / EMA 18 crossover on four markets, each in its own US-dollar paper account: the US Dollar
+Index (DXY), Bitcoin (BTC-USD), Ether (ETH-USD) and gold (XAUUSD, read from COMEX gold futures). Everything below is said of DXY;
 INSTRUMENTS holds each market's contract, hours and backtest. PAPER ONLY: it never
 touches a broker or the rupee accounts, and brokers/live.py lists it as paper only as well.
 
@@ -25,6 +25,8 @@ Backtest on Yahoo data, 1 contract, always in the market (Dec 2026): 30m +$1.9k 
 Bitcoin: Yahoo BTC-USD, round the clock, 7 days a week. A contract is 0.1 BTC (the CME Micro Bitcoin future), $0.10 a
 $1 move, $2.50 a side, $1,500 set aside. Backtest (Dec 2026): 30m +$0.1k over 60 days (about flat), 15m -$2.2k,
 5m -$4.0k over 60 days, 1h -$3.0k over 2 years.
+Ether: Yahoo ETH-USD, round the clock, 7 days a week. A contract is 1 ETH, $1 a $1 move, $2.50 a side, $500 set
+aside. Backtest (Dec 2026, 1 ETH): 30m -$0.5k, 15m -$0.8k, 5m -$4.4k over 60 days, 1h -$3.9k over 2 years: no edge.
 Gold: Yahoo GC=F (COMEX gold future; Yahoo has no spot XAUUSD), same hours as DXY. A contract is 10 oz (the CME
 Micro Gold future), $10 a $1 move, $2.50 a side, $2,000 set aside. Backtest (Dec 2026): 1h +$23.8k over 2.4 years,
 15m +$1.8k, 30m +$0.2k, 5m -$0.2k over 71 days.
@@ -91,12 +93,16 @@ BTC = Instrument("btc", "USD_BTC", "BTC", "Bitcoin", "BTC-USD", 0.1, 2.5, 1500.0
                  "30m", 1000.0, "0.1 BTC (CME Micro Bitcoin), $0.10 a $1 move", "Yahoo Finance BTC-USD",
                  {"5m": "−$4.0k / 60 days", "15m": "−$2.2k / 60 days", "30m": "+$0.1k / 60 days (best, about flat)",
                   "1h": "−$3.0k / 2 years"})
+ETH = Instrument("eth", "USD_ETH", "ETH", "Ether", "ETH-USD", 1.0, 2.5, 500.0, 5_000.0, 2, "24x7",
+                 "30m", 50.0, "1 ETH, $1 a $1 move", "Yahoo Finance ETH-USD",
+                 {"5m": "−$4.4k / 60 days", "15m": "−$0.8k / 60 days", "30m": "−$0.5k / 60 days (least bad)",
+                  "1h": "−$3.9k / 2 years"})
 XAU = Instrument("xau", "USD_XAU", "XAUUSD", "Gold", "GC=F", 10.0, 2.5, 2000.0, 500.0, 2, "ice",
                  "1h", 15.0, "10 oz (CME Micro Gold), $10 a $1 move",
                  "Yahoo Finance GC=F (COMEX gold future, tracks XAUUSD), about 10 min delayed",
                  {"5m": "−$0.2k / 71 days", "15m": "+$1.8k / 71 days", "30m": "+$0.2k / 71 days",
                   "1h": "+$23.8k / 2.4 years (best)"})
-INSTRUMENTS = {i.key: i for i in (DXY, BTC, XAU)}
+INSTRUMENTS = {i.key: i for i in (DXY, BTC, ETH, XAU)}
 
 
 def market_open(now: datetime, hours: str = "ice") -> bool:
@@ -145,14 +151,15 @@ async def fetch(tf: str, yahoo: str = YAHOO_SYMBOL) -> dict:
 
 
 CHART_SECONDS = 15                  # the chart's Yahoo read is reused this long (several viewers, one request)
+LIVE_CHART_SECONDS = 3              # Bitcoin / Ether: Yahoo's crypto prices are real time, so the chart reads oftener
 _chart_cache: Dict[str, tuple] = {}
 
 
-async def chart_bars(tf: str, client_get=None, yahoo: str = YAHOO_SYMBOL) -> dict:
+async def chart_bars(tf: str, client_get=None, yahoo: str = YAHOO_SYMBOL, ttl: float = CHART_SECONDS) -> dict:
     """Every candle for the chart, the one still forming included (Yahoo's aligned bars; the unaligned
     trailing "latest" bar is folded into it), with Yahoo's last price and data time. Cached CHART_SECONDS."""
     hit = _chart_cache.get(yahoo + "|" + tf)
-    if hit and time.monotonic() - hit[0] < CHART_SECONDS:
+    if hit and time.monotonic() - hit[0] < ttl:
         return hit[1]
     interval, rng = YAHOO_INTERVAL[tf]
     if client_get is None:
@@ -508,7 +515,7 @@ class UsdIndex:
         return {"enabled": settings.USD_IX_ENABLED, "market_open": market_open(now, i.hours),
                 "instrument": i.key, "symbol": i.symbol, "name": i.name, "source": i.source, "contract": i.contract,
                 "hours": "24 x 7" if i.hours == "24x7" else "Sun 18:00 - Fri 17:00 New York, 1-hour break daily",
-                "decimals": i.decimals, "max_points": i.max_points,
+                "decimals": i.decimals, "max_points": i.max_points, "live": i.hours == "24x7",
                 "price": r3(price), "data_time": _iso(self.data_time) if self.data_time else None,
                 "fast_len": settings.USD_IX_FAST, "slow_len": settings.USD_IX_SLOW,
                 "fast": r3(s.get("fast")), "slow": r3(s.get("slow")), "trend": s.get("trend"),
@@ -530,5 +537,6 @@ class UsdIndex:
 
 usd_index = UsdIndex()                                       # DXY: its record stays in data/usd_index/
 btc_usd = UsdIndex(DATA_DIR / "btc", BTC)
+eth_usd = UsdIndex(DATA_DIR / "eth", ETH)
 xau_usd = UsdIndex(DATA_DIR / "xau", XAU)
-MARKETS = {"dxy": usd_index, "btc": btc_usd, "xau": xau_usd}
+MARKETS = {"dxy": usd_index, "btc": btc_usd, "eth": eth_usd, "xau": xau_usd}

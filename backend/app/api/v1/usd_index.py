@@ -1,4 +1,4 @@
-"""USD EMA cross on DXY, Bitcoin and gold (?instrument=dxy|btc|xau), each its own US-dollar paper account.
+"""USD EMA cross on DXY, Bitcoin and gold (?instrument=dxy|btc|eth|xau), each its own US-dollar paper account.
 Paper only, never live."""
 
 from typing import Optional
@@ -7,7 +7,8 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app.core.config import settings
-from app.strategies.usd_index import MARKETS, TIMEFRAMES, UsdIndex, chart_bars, chart_lines
+from app.strategies.usd_index import (CHART_SECONDS, LIVE_CHART_SECONDS, MARKETS, TIMEFRAMES, UsdIndex, chart_bars,
+                                      chart_lines)
 
 router = APIRouter(prefix="/usd-index", tags=["USD Index"])
 
@@ -40,7 +41,8 @@ async def usd_index_chart(tf: Optional[str] = None, limit: int = 300, instrument
     if tf not in TIMEFRAMES:
         raise HTTPException(status_code=400, detail=f"timeframe must be one of {', '.join(TIMEFRAMES)}")
     try:
-        data = await chart_bars(tf, yahoo=usd_index.inst.yahoo)
+        live = usd_index.inst.hours == "24x7"                     # crypto: real-time prices, refreshed every 3 s
+        data = await chart_bars(tf, yahoo=usd_index.inst.yahoo, ttl=LIVE_CHART_SECONDS if live else CHART_SECONDS)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Yahoo {usd_index.inst.symbol} prices unavailable: {str(exc)[:150]}")
     lines = chart_lines(data["bars"], tf, settings.USD_IX_FAST, settings.USD_IX_SLOW)
@@ -49,7 +51,7 @@ async def usd_index_chart(tf: Optional[str] = None, limit: int = 300, instrument
     first = int(bars[0].timestamp.timestamp()) if bars else 0
     keep = lambda rows: [r for r in rows if r["time"] >= first]
     return {
-        "tf": tf, "fast_len": settings.USD_IX_FAST, "slow_len": settings.USD_IX_SLOW,
+        "tf": tf, "live": live, "fast_len": settings.USD_IX_FAST, "slow_len": settings.USD_IX_SLOW,
         "price": data["price"], "data_time": data["data_time"].isoformat(),
         "bars": [{"time": int(b.timestamp.timestamp()), "open": b.open, "high": b.high, "low": b.low, "close": b.close}
                  for b in bars],
