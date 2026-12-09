@@ -121,6 +121,22 @@ export default function TradePilotDashboard() {
     | "history"
     | "settings"
   >("paper");
+  // Your own names for the tabs (double-click a tab to rename it; kept in this browser)
+  const [tabNames, setTabNames] = useState<Record<string, string>>({});
+  const [renaming, setRenaming] = useState<{ id: string; text: string } | null>(null);
+  useEffect(() => {
+    try {
+      setTabNames(JSON.parse(localStorage.getItem("tp.tabNames") || "{}"));
+    } catch {}
+  }, []);
+  function saveTabName(id: string, text: string) {
+    const next = { ...tabNames };
+    if (text.trim()) next[id] = text.trim().slice(0, 40);
+    else delete next[id];                                   // blank: back to the original name
+    setTabNames(next);
+    localStorage.setItem("tp.tabNames", JSON.stringify(next));
+    setRenaming(null);
+  }
   // contract to open pre-filled in Manual Trading
   const [tradePreset, setTradePreset] = useState<TradePreset | null>(null);
 
@@ -1089,6 +1105,24 @@ export default function TradePilotDashboard() {
         ].map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
+          if (renaming?.id === tab.id)
+            return (
+              <input
+                key={tab.id}
+                autoFocus
+                onFocus={(e) => e.target.select()}
+                value={renaming.text}
+                onChange={(e) => setRenaming({ id: tab.id, text: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") saveTabName(tab.id, renaming.text);
+                  if (e.key === "Escape") setRenaming(null);
+                }}
+                onBlur={() => saveTabName(tab.id, renaming.text)}
+                placeholder={tab.label}
+                title="Enter to save · Esc to cancel · leave blank for the original name"
+                className="px-2 py-1 rounded bg-background border border-bullish text-white text-xs w-48"
+              />
+            );
           return (
             <button
               key={tab.id}
@@ -1096,6 +1130,8 @@ export default function TradePilotDashboard() {
                 if (tab.id === "news" || activeTab === "news") markNewsSeen();
                 setActiveTab(tab.id as any);
               }}
+              onDoubleClick={() => setRenaming({ id: tab.id, text: tabNames[tab.id] ?? tab.label })}
+              title={tabNames[tab.id] ? `${tab.label} · double-click to rename` : "Double-click to rename"}
               className={`flex items-center space-x-1.5 px-3 py-1.5 rounded transition whitespace-nowrap ${
                 isActive
                   ? "bg-surfaceHover text-white font-semibold border-b-2 border-bullish"
@@ -1103,7 +1139,7 @@ export default function TradePilotDashboard() {
               }`}
             >
               <Icon className={`w-3.5 h-3.5 ${isActive ? "text-bullish" : ""}`} />
-              <span>{tab.label}</span>
+              <span>{tabNames[tab.id] || tab.label}</span>
               {tab.id === "news" && activeTab !== "news" && newsUnread > 0 && (
                 <span className="ml-1 px-1.5 py-0.2 rounded-full bg-warning text-black font-black text-[10px]">
                   {newsUnread > 99 ? "99+" : newsUnread}
