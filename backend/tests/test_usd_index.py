@@ -98,8 +98,32 @@ def test_missed_cross_closes_the_wrong_side(tmp_path):
     u.set_prefs(sl_points=0)
     at_bar(31)
     at_bar(42)                                                             # asleep through the cross down at 40
-    assert u.positions == [] and u.history[-1]["exit_reason"] == "CROSS"
+    assert u.history[-1]["exit_reason"] == "CROSS"
     assert "late" in u.snapshot(CFG, bar_close(42))["crosses"][-1]["action"]
+    assert [p["side"] for p in u.positions] == ["SHORT"]                   # then joins the down trend
+
+
+def test_joins_the_current_trend_without_waiting_for_a_cross(tmp_path):
+    u, at_bar = setup(tmp_path)
+    u.set_prefs(sl_points=0)
+    at_bar(33)                                                             # started after the cross up at 31
+    assert [p["side"] for p in u.positions] == ["LONG"] and "joined the up trend" in u.snapshot(CFG)["last_join"]["action"]
+    off = CFG.model_copy(update={"ENABLE_AUTO_PAPER_TRADING": False})
+    v, at_bar2 = setup(tmp_path / "paused", off)
+    at_bar2(33)
+    assert v.positions == []
+
+
+def test_no_rejoin_after_a_stop_loss_until_the_trend_turns(tmp_path):
+    u, at_bar = setup(tmp_path)
+    u.set_prefs(sl_points=0)
+    at_bar(33)
+    u.check_exits(u.positions[0]["entry_price"], bar_close(33))           # nothing hit
+    u.close(u.positions[0]["id"], 100.5, bar_close(33), "STOP_LOSS")
+    at_bar(34)
+    assert u.positions == [] and u.sat_out == "LONG"                      # still an up trend: sits out
+    at_bar(40)                                                             # trend turned down: short on the cross
+    assert [p["side"] for p in u.positions] == ["SHORT"] and u.sat_out is None
 
 
 def test_stop_loss_hit_on_the_way_down(tmp_path):

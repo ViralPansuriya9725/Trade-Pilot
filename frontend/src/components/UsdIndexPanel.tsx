@@ -165,7 +165,13 @@ export default function UsdIndexPanel() {
               </div>
             </div>
             <div className="rounded border border-surfaceBorder p-3 text-[10px] text-mutedText space-y-0.5">
-              <div className="font-bold text-white text-xs mb-1">Crosses, last 24 hours</div>
+              <div className="font-bold text-white text-xs mb-1">Crosses and entries, last 24 hours</div>
+              {d.last_join && (
+                <div>
+                  {when(d.last_join.at)} · {d.last_join.action}
+                </div>
+              )}
+              {d.sat_out && <div className="text-warning">Sitting out the {d.sat_out.toLowerCase()} side after an exit, until the trend turns</div>}
               {d.crosses.length === 0 && "No cross"}
               {d.crosses.map((x) => (
                 <div key={x.at}>
@@ -245,8 +251,9 @@ export default function UsdIndexPanel() {
         Paper only: never places real orders, even with Live Trading ON, and never touches the rupee accounts. Prices are Yahoo Finance&apos;s ICE US
         Dollar Index (DX-Y.NYB), about 10 minutes delayed; Upstox has no DXY. A candle counts once Yahoo shows it complete and two reads agree. Each
         contract is $1,000 a point (the ICE DX future), $2.50 a side, $2,500 set aside while open. DXY trades Sunday 18:00 – Friday 17:00 New York time
-        (about 04:30 Monday – 03:30 Saturday IST), with a one-hour break each day. A cross missed while TradePilot was off closes the wrong-side trade
-        at the next candle, without a late entry. Backtest (Yahoo data, 1 contract, always in the market): 30m +$1.9k and 15m +$1.0k over 60 days,
+        (about 04:30 Monday – 03:30 Saturday IST), with a one-hour break each day. With nothing held it joins the current trend at the next candle
+        (long while {fastName} is above {slowName}, short while below), so a missed cross is not waited out; after a stop loss, target or Exit it sits out
+        that side until the trend turns. Backtest (Yahoo data, 1 contract, always in the market): 30m +$1.9k and 15m +$1.0k over 60 days,
         5m −$1.2k, 1h −$0.7k over 2.4 years: no clear edge, a guide, not a promise. Own record in data/usd_index/.
       </p>
     </div>

@@ -10,7 +10,10 @@ time is past the candle's close and two reads REFETCH_SECONDS apart agree.
 Each trade is USD_IX_CONTRACTS contracts at $1,000 a point (the ICE DX future), filled at Yahoo's last price,
 $2.50 a side per contract; $2,500 a contract is set aside while it is open. Exits: the opposite cross, the
 stop loss / target in index points (0 = none), or the panel's Exit button. A cross missed while TradePilot was
-off closes the wrong-side trade at the next candle, without a late entry.
+off (or the Mac asleep) closes the wrong-side trade at the next candle.
+Joining the trend: with nothing held, a confirmed candle enters on the side the EMAs point to now (long while the
+fast EMA is above the slow one, short while below), so a missed cross is not waited out. After a stop loss, target
+or manual exit it sits out that side until the trend turns.
 
 DXY trades Sunday 18:00 - Friday 17:00 New York time, with a break 17:00 - 18:00 each day.
 
@@ -126,6 +129,8 @@ class UsdIndex:
         self.positions: List[dict] = []
         self.history: List[dict] = []
         self.actions: Dict[str, str] = {}       # timeframe|cross close -> what was done
+        self.sat_out: Optional[str] = None      # side left by a stop loss / target / manual exit: no rejoin until the trend turns
+        self.last_join: Optional[str] = None
         self.status: Dict = {}
         self.price: Optional[float] = None
         self.data_time: Optional[datetime] = None
@@ -148,6 +153,8 @@ class UsdIndex:
             self.balance = float(data.get("balance", self.balance))
             self.positions = data.get("positions") or []
             self.actions = data.get("actions") or {}
+            self.sat_out = data.get("sat_out")
+            self.last_join = data.get("last_join")
         except (OSError, ValueError):
             pass
         try:
@@ -164,7 +171,8 @@ class UsdIndex:
             self.actions = {k: v for k, v in self.actions.items() if k.split("|")[-1] >= cutoff}
             tmp = self.dir / "state.json.tmp"
             tmp.write_text(json.dumps({"prefs": self.prefs, "balance": self.balance, "positions": self.positions,
-                                       "actions": self.actions}))
+                                       "actions": self.actions, "sat_out": self.sat_out,
+                                       "last_join": self.last_join}))
             tmp.replace(self.dir / "state.json")
         except OSError:
             logger.exception("USD_IX: could not save the account")
@@ -231,6 +239,8 @@ class UsdIndex:
         gross = self._pnl(pos, price)
         self.balance += gross - fee
         self.positions.remove(pos)
+        if reason in ("STOP_LOSS", "TARGET", "MANUAL_EXIT"):
+            self.sat_out = pos["side"]
         trade = {**pos, "exit_price": price, "closed_at": _iso(now), "exit_reason": reason,
                  "fees": pos["fees"] + fee, "pnl": round(gross - pos["fees"] - fee, 2)}
         self.history.append(trade)
@@ -299,6 +309,7 @@ class UsdIndex:
                 self.actions[key] = self._act(settings, x, now)
             logger.info("USD_IX %s cross at %.3f: %s", x["side"], x["price"], self.actions[key])
         self._catch_up(ev, now)
+        self._join(settings, ev, now)
         self._save()
 
     def _act(self, settings, x: dict, now: datetime) -> str:
@@ -317,6 +328,20 @@ class UsdIndex:
             return f"{done}no entry: not enough free cash (${self.free_cash():,.0f})"
         return f"{done}went {side.lower()} {pos['contracts']} contract(s) @ {pos['entry_price']:.3f}"
 
+    def _join(self, settings, ev: dict, now: datetime) -> None:
+        """With nothing held, enter on the side of the current trend (no cross needed)."""
+        want = {"UP": "LONG", "DOWN": "SHORT"}.get(ev["trend"])
+        if self.sat_out and self.sat_out != want:
+            self.sat_out = None                 # the trend turned: free to join again
+        if (self.positions or not want or want == self.sat_out or not settings.USD_IX_ENABLED
+                or not settings.ENABLE_AUTO_PAPER_TRADING):
+            return
+        pos = self.open(want, self.price, now, f"joined the {want.lower()} trend")
+        if pos is not None:
+            self.last_join = (f"{_iso(now)}|joined the {'up' if want == 'LONG' else 'down'} trend: went {want.lower()} "
+                              f"{pos['contracts']} contract(s) @ {pos['entry_price']:.3f}")
+            logger.info("USD_IX: %s", self.last_join.split("|")[1])
+
     def _catch_up(self, ev: dict, now: datetime) -> None:
         """Close a trade left on the wrong side by a cross that was missed while TradePilot was off."""
         want = {"UP": "LONG", "DOWN": "SHORT"}.get(ev["trend"])
@@ -326,7 +351,7 @@ class UsdIndex:
         self.close_all(self.price, now, "CROSS", other)
         missed = [x for x in ev["crosses"] if x["side"] == want]
         if missed and self._key(missed[-1]["at"]) not in self.actions:
-            self.actions[self._key(missed[-1]["at"])] = f"closed the {other.lower()} late (this cross was missed while TradePilot was off; no new entry)"
+            self.actions[self._key(missed[-1]["at"])] = f"closed the {other.lower()} late (this cross was missed while TradePilot was off or the Mac asleep)"
 
     def manual_exit(self, pos_id: str) -> str:
         if self.price is None:
@@ -382,7 +407,9 @@ class UsdIndex:
                 "timeframes": [{"value": k, "backtest": BACKTEST[k]} for k in TIMEFRAMES],
                 "settings": {k: self.prefs[k] for k in ("contracts", "sl_points", "target_points", "capital")},
                 "point_value": POINT_VALUE, "fee": FEE, "margin": MARGIN,
-                "crosses": crosses,
+                "crosses": crosses, "sat_out": self.sat_out,
+                "last_join": ({"at": self.last_join.split("|")[0], "action": self.last_join.split("|")[1]}
+                              if self.last_join else None),
                 "account": {"capital": capital, "balance": round(self.balance, 2),
                             "equity": round(self.balance + unreal, 2), "free_cash": round(self.free_cash(), 2),
                             "realized": round(realized, 2), "unrealized": round(unreal, 2),
