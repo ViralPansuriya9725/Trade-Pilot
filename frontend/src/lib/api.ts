@@ -200,6 +200,7 @@ export interface McxCePosition {
   stop_loss: number;
   target: number | null;
   own_levels: boolean;
+  half_booked?: boolean;
   invested: number;
   pnl: number;
   opened_at: string;

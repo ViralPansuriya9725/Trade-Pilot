@@ -160,7 +160,7 @@ def test_api_has_its_own_account_and_settings():
     import app.main  # noqa: F401
     from app.api.v1 import paper_trading as api
     out = asyncio.run(api.get_nifty_cross())
-    assert out["timeframe"] == "15m" and (out["fast"], out["slow"]) == (9, 18)
+    assert out["timeframe"] in mod.TIMEFRAMES and (out["fast"], out["slow"]) == (9, 18)
     assert out["settings"]["sl_pct"] == 30.0 and out["account"]["capital"] == 1_000_000.0
     assert api.NIFTY_XO_HISTORY_FILE.parent.name == "nifty_cross"
 

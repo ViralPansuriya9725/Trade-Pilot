@@ -51,10 +51,10 @@ def test_odd_lots_book_the_smaller_half_and_one_lot_only_moves_the_stop():
     assert p["status"] == "OPEN" and p["quantity"] == 100 and p["half_booked"] and p["stop_loss"] == entry
 
 
-def test_only_the_main_account_and_switch_off():
+def test_main_and_nifty_cross_accounts_only_and_switch_off():
     from app.api.v1 import paper_trading as api
     from app.core.config import settings
-    assert api.paper_engine.half_book and not api.mcx_xo_engine.half_book and not api.nifty_xo_engine.half_book
+    assert api.paper_engine.half_book and api.nifty_xo_engine.half_book and not api.mcx_xo_engine.half_book
     e = engine()
     e.half_book = False
     pid = buy(e, 4)
@@ -69,3 +69,4 @@ def test_only_the_main_account_and_switch_off():
         assert g.positions[gid]["quantity"] == 400
     finally:
         settings.HALF_BOOK_ENABLED = old
+

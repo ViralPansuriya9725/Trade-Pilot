@@ -156,6 +156,14 @@ export function McxAccountTables({
                   <td className="py-1.5 px-2 text-right text-white">{p.ltp}</td>
                   <td className="py-1.5 px-2 text-right text-bearish whitespace-nowrap">
                     {p.stop_loss > 0 ? p.stop_loss : "none"} <span className="text-[10px]">{p.stop_loss > 0 && `(${pct(p.stop_loss - p.entry, p.entry)})`}</span>
+                    {p.half_booked && (
+                      <span
+                        className="ml-1 px-1 rounded text-[9px] font-bold bg-bullish/15 text-bullish"
+                        title="Half the lots were booked at +10%; the stop on the rest is at the entry price"
+                      >
+                        ½ BOOKED · BE
+                      </span>
+                    )}
                   </td>
                   <td className="py-1.5 px-2 text-right whitespace-nowrap">
                     {p.target ? (

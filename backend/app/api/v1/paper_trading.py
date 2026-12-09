@@ -85,6 +85,7 @@ nifty_xo_engine = PaperTradingEngine(
     initial_capital=nifty_xo_settings.capital,
     history_path=NIFTY_XO_HISTORY_FILE,
 )
+nifty_xo_engine.half_book = True    # same as the Paper Trading Terminal: half at +10%, the rest at break-even
 
 # MCX EMA 9 / EMA 18 crossover in a price range: its own paper account (data/mcx_cross/). Paper only, never live.
 MCX_XO_HISTORY_FILE = DEFAULT_HISTORY_FILE.parent / "mcx_cross" / "trade_history.jsonl"
@@ -543,7 +544,7 @@ def _mcx_ce_position(p: dict) -> dict:
         "lots": p["quantity"] // max(1, int(p.get("lot_size") or 1)), "entry": round(p["entry_price"], 2),
         "ltp": round(p.get("current_price") or 0.0, 2), "stop_loss": round(p.get("stop_loss") or 0.0, 2),
         "target": round(p["target_1"], 2) if p["target_1"] < paper_engine.NO_TARGET else None,
-        "own_levels": bool(p.get("manual_levels")),
+        "own_levels": bool(p.get("manual_levels")), "half_booked": bool(p.get("half_booked")),
         "invested": round(p["entry_price"] * p["quantity"], 2), "pnl": round(p.get("unrealized_pnl") or 0.0, 2),
         "opened_at": p["opened_at"].isoformat() if hasattr(p.get("opened_at"), "isoformat") else p.get("opened_at"),
         "live": (p.get("live") or {}).get("status"),

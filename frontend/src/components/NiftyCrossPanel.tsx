@@ -93,6 +93,10 @@ export default function NiftyCrossPanel() {
               <span className={`${chip} bg-surfaceHover border-surfaceBorder`}>
                 {d.settings.target_pct > 0 ? `Target +${d.settings.target_pct}%` : "No target"} · squared off {d.exit}
               </span>
+              <span className={`${chip} bg-bullish/10 text-bullish border-bullish/30`}>+10%: book 50%, rest at cost</span>
+              <span className={`${chip} bg-surfaceHover border-surfaceBorder`}>
+                Slippage &amp; statutory costs applied realistically
+              </span>
               <span className={`${chip} bg-warning/10 text-warning border-warning/30`}>
                 Expiry {d.option_expiry ? `${day(d.option_expiry)} (${daysLeft(d.option_expiry)}d)` : "—"}
               </span>
