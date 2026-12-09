@@ -62,6 +62,9 @@ class PaperTradingEngine:
         self.on_close = None  # optional callback(pos, exit_reason) after a position fully closes
         self.on_open = None   # optional callback(pos) after a new position opens (live order mirroring)
         self.on_exit = None   # optional callback(pos, qty, reason) for every exit, partial or full
+        # Paper Trading Terminal rule (main account only): at +HALF_BOOK_GAIN_PCT book HALF_BOOK_PCT of a
+        # bought position and move the stop on the rest to the entry price (break-even)
+        self.half_book = False
         self.trade_history: List[Dict] = []
         self.audit_log: List[Dict] = []
         self.trade_counter = 0
@@ -376,6 +379,14 @@ class PaperTradingEngine:
             # 1b. Trailing stop (long): once up trail_start_pct, keep the stop trail_pct below the peak
             self._trail_stop(pos, high)
 
+            # 1c. Half at +10% (Paper Trading Terminal): book half, the rest at break-even
+            if self.half_book and settings.HALF_BOOK_ENABLED and is_long and not pos.get("half_booked"):
+                level = round(pos["entry_price"] * (1 + settings.HALF_BOOK_GAIN_PCT / 100.0), 2)
+                if high >= level:
+                    self._book_half(pid, level)
+                    if pos["status"] != "OPEN":
+                        continue
+
             # 2. Book part at the target and let the rest run (High Volume trades)
             if pos.get("runner") and not pos.get("runner_active"):
                 if is_long and high >= pos["target_1"]:
@@ -414,6 +425,19 @@ class PaperTradingEngine:
             if pos["target_2_hit"]:
                 if (is_long and high >= pos["target_3"]) or ((not is_long) and low <= pos["target_3"]):
                     self._close_position(pid, pos["target_3"], exit_reason="TARGET_3")
+
+    def _book_half(self, position_id: str, price: float) -> None:
+        """Book HALF_BOOK_PCT of the lots at `price` and move the stop on the rest to the entry price.
+        One lot (or one share) can't be split: nothing is sold, only the stop moves to break-even."""
+        pos = self.positions[position_id]
+        lot = pos.get("lot_size", 1) or 1
+        book = int(pos["quantity"] // lot * settings.HALF_BOOK_PCT / 100.0) * lot
+        # state first: _book_partial saves the position, so a restart can't book the half twice
+        pos.update(half_booked=True, stop_loss=max(pos["stop_loss"], pos["entry_price"]))
+        if book > 0:
+            self._book_partial(position_id, price, book, "HALF_BOOKED")
+        else:
+            self.save_open_positions()
 
     def _start_runner(self, position_id: str, high: float) -> None:
         """Target hit: sell part of the lots, move the stop on the rest into profit and trail it."""

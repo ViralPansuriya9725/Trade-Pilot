@@ -86,6 +86,7 @@ class PaperPositionSchema(BaseModel):
     peak_price: Optional[float] = None
     runner: bool = False                  # High Volume: books part at the target, trails the rest
     runner_active: bool = False           # part already booked; the rest may be carried overnight
+    half_booked: bool = False             # half booked at +10%; the stop on the rest is at the entry price
     entry_no: int = 1                     # 2, 3... = re-entry after a stop loss today
     live_status: Optional[str] = None      # LIVE TRADING: FILLED / PARTIAL / BLOCKED / FAILED ... (None = paper only)
     live_filled: int = 0                   # quantity actually held, all live accounts together

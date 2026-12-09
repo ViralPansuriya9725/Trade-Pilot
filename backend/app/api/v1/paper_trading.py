@@ -35,6 +35,7 @@ paper_engine = PaperTradingEngine(
     initial_capital=settings.INITIAL_VIRTUAL_CAPITAL,
     history_path=DEFAULT_HISTORY_FILE,
 )
+paper_engine.half_book = True      # Paper Trading Terminal: half at +10%, the rest at break-even
 
 # MCX Chandelier Exit trades live in their own paper account: own capital, own open positions
 # and own trade history (data/mcx_chandelier/), never mixed with the main auto trades.
@@ -155,6 +156,7 @@ async def get_paper_positions():
                 entry_no=int(p.get("entry_no") or 1),
                 runner=bool(p.get("runner")),
                 runner_active=bool(p.get("runner_active")),
+                half_booked=bool(p.get("half_booked")),
                 live_status=(p.get("live") or {}).get("status"),
                 live_filled=int((p.get("live") or {}).get("filled", 0)) - int((p.get("live") or {}).get("sold", 0)),
                 live_detail=_live_detail(p),

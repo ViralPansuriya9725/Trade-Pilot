@@ -198,11 +198,15 @@ def test_every_buy_gets_10pct_stop_and_20pct_full_target(monkeypatch):
     # 1% budget ₹10,000 / (₹2 risk x 500) = 10 lots
     assert pos["quantity"] == 2000              # ₹50,000 fixed -> 4 lots
 
-    m.paper_engine.update_price_tick(pos["symbol"], 23.0, 23.0, 23.0)   # below target: still open
+    m.paper_engine.update_price_tick(pos["symbol"], 21.5, 21.5, 21.5)   # below +10% and the target: still open
     assert pos["status"] == "OPEN" and pos["quantity"] == 2000
-    m.paper_engine.update_price_tick(pos["symbol"], 24.1, 24.1, 24.1)   # target: whole position booked
+    m.paper_engine.update_price_tick(pos["symbol"], 23.0, 23.0, 23.0)   # +10%: half booked, the rest at cost
+    assert pos["status"] == "OPEN" and pos["quantity"] == 1000 and pos["stop_loss"] >= pos["entry_price"]  # trail may be higher
+    m.paper_engine.update_price_tick(pos["symbol"], 24.1, 24.1, 24.1)   # target: the rest booked
     assert pos["status"] == "CLOSED" and m.paper_engine.closed_trades[-1]["exit_reason"] == "TARGET"
-    assert m.paper_engine.closed_trades[-1]["exits"] == [{"reason": "TARGET", "quantity": 2000, "price": 24.0}]
+    half = round(pos["entry_price"] * 1.1, 2)
+    assert m.paper_engine.closed_trades[-1]["exits"] == [{"reason": "HALF_BOOKED", "quantity": 1000, "price": half},
+                                                         {"reason": "TARGET", "quantity": 1000, "price": 24.0}]
 
 
 def test_stop_at_10pct_closes_everything():

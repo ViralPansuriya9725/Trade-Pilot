@@ -166,6 +166,13 @@ class Settings(BaseSettings):
     MCX_CE_SL_PCT: float = 30.0             # safety stop on the option premium; the opposite signal is the main exit
     MCX_CE_MIN_DAYS_TO_EXPIRY: int = 2      # skip option expiries closer than this (theta)
 
+    # ---- Paper Trading Terminal (main paper account): when a bought position is up HALF_BOOK_GAIN_PCT,
+    # book HALF_BOOK_PCT of its lots there and move the stop on the rest to the entry price (break-even).
+    # A single lot can't be split: only its stop moves to break-even.
+    HALF_BOOK_ENABLED: bool = True
+    HALF_BOOK_GAIN_PCT: float = 10.0
+    HALF_BOOK_PCT: float = 50.0
+
     # ---- MCX evening range break (PAPER ONLY, its own account): after the 15:00-18:00 range, a 15m
     # close above it and above the EMA buys the ATM call, below both the ATM put; one trade a day each.
     MCX_RB_ENABLED: bool = False            # switched off 8 Dec 2026 (tab removed from the dashboard)

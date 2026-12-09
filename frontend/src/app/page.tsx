@@ -673,7 +673,21 @@ export default function TradePilotDashboard() {
     </div>
   );
 
-  const slLabel = (pos: PaperPosition) =>
+  const slLabel = (pos: PaperPosition) => (
+    <>
+      {slBase(pos)}
+      {pos.half_booked && (
+        <span
+          className="ml-1 px-1 rounded text-[9px] font-bold bg-bullish/15 text-bullish"
+          title="Half booked at +10%; the rest is sold at the cost price (break-even) if it falls back"
+        >
+          ½ BOOKED · BE
+        </span>
+      )}
+    </>
+  );
+
+  const slBase = (pos: PaperPosition) =>
     pos.spot_stop ? (
       <span title={`Exit when ${pos.underlying} falls to ₹${pos.spot_stop.toFixed(2)} (back below yesterday's high)`}>
         {pos.underlying} &lt; {pos.spot_stop.toFixed(2)}
@@ -1792,6 +1806,12 @@ export default function TradePilotDashboard() {
                   <span className="text-mutedText font-normal text-xs"> · automatic trades · manual trades are on the Manual Trading tab</span>
                 </h3>
                 <span className="text-xs text-mutedText font-mono">
+                  <span
+                    className="mr-2 px-1.5 py-0.5 rounded bg-bullish/10 text-bullish border border-bullish/30"
+                    title="Every bought position: at +10% half the lots are sold, and the stop on the rest moves to the cost price. A single lot can't be split, so only its stop moves to cost."
+                  >
+                    +10%: book 50%, rest at cost
+                  </span>
                   Slippage & statutory costs applied realistically
                 </span>
               </div>
