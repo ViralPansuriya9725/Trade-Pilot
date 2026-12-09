@@ -13,6 +13,9 @@ replayed on the real 1-minute prices of the option it would have bought, with th
                 runner that is carried on is left out)
   square-off    OPTION_EOD_EXIT; until then a trade still running is valued at its last price ("OPEN")
 
+Reversal: each skip is also replayed as the opposite option (a skipped call buys the ATM put, a put the
+call) with the same strategy's rules, so both directions can be compared.
+
 Charges as the paper engine works them out. A rough guide, not a fill: the live bot might have got a
 slightly different price. Nothing here ever places or changes a trade.
 """
@@ -130,16 +133,25 @@ class SkipReplay:
                 return {"status": "NO_DATA", "note": "no option expiry"}
             self._chains[sym] = (upcoming[0], await provider.options.get_option_chain(inst.id, upcoming[0]))
         expiry, chain = self._chains[sym]
-        legs = [(float(r["strike_price"]), (r.get("call_options" if side == "CE" else "put_options") or {}).get("instrument_key"))
-                for r in chain if r.get("strike_price")]
-        legs = [x for x in legs if x[1]]
-        if not legs:
-            return {"status": "NO_DATA", "note": "no option chain"}
-        strike, key = min(legs, key=lambda x: abs(x[0] - spot))
-        opt = self._minute_bars(await provider.historical.get_candles(key, timeframe="1m", limit=limit), now.date())
-        res = simulate(opt, hm, inst.lot_size or 1, self.rules(row["strategy"], settings),
-                       settings.OPTION_CAPITAL_PER_TRADE, charges)
-        return {**res, "option": f"{sym} {expiry} {strike:g} {side}", "spot": round(spot, 2)}
+        lot, rules = inst.lot_size or 1, self.rules(row["strategy"], settings)
+
+        async def leg(kind: str) -> dict:
+            legs = [(float(r["strike_price"]), (r.get("call_options" if kind == "CE" else "put_options") or {}).get("instrument_key"))
+                    for r in chain if r.get("strike_price")]
+            legs = [x for x in legs if x[1]]
+            if not legs:
+                return {"status": "NO_DATA", "note": "no option chain"}
+            strike, key = min(legs, key=lambda x: abs(x[0] - spot))
+            opt = self._minute_bars(await provider.historical.get_candles(key, timeframe="1m", limit=limit), now.date())
+            res = simulate(opt, hm, lot, rules, settings.OPTION_CAPITAL_PER_TRADE, charges)
+            return {**res, "option": f"{sym} {expiry} {strike:g} {kind}"}
+
+        res = await leg(side)
+        try:
+            rev = await leg("PE" if side == "CE" else "CE")
+        except Exception as exc:                          # the reversal never hides the main result
+            rev = {"status": "ERROR", "note": str(exc)[:120]}
+        return {**res, "spot": round(spot, 2), "reverse": rev}
 
     async def refresh(self, provider, rows: List[dict], settings, charges, now: Optional[datetime] = None) -> None:
         """Replay rows not finished yet. Safe to call often: it does nothing while a refresh is running."""
@@ -148,13 +160,16 @@ class SkipReplay:
         now = (now or datetime.now(IST)).astimezone(IST)
         if self.day != now.date().isoformat():
             self.day, self.results, self._chains = now.date().isoformat(), {}, {}
+        again = (None, "OPEN", "NO_DATA", "ERROR")
         todo = [r for r in rows if wanted(r)
-                and self.results.get(r["key"], {}).get("status") in (None, "OPEN", "NO_DATA", "ERROR")]
+                and (self.results.get(r["key"], {}).get("status") in again
+                     or (self.results[r["key"]].get("reverse") or {}).get("status") in again)]
         if not todo:
             self.updated = now
             return
         self.running = True
-        limit = max(1, min(375, now.hour * 60 + now.minute - (9 * 60 + 15)))   # today's 1-minute bars only
+        # today's 1-minute bars only; Upstox adds bars after 15:30 (to ~15:40), so allow for those
+        limit = max(1, min(420, now.hour * 60 + now.minute - (9 * 60 + 15)))
         sem = asyncio.Semaphore(CONCURRENCY)
 
         async def go(row):
@@ -180,20 +195,27 @@ class SkipReplay:
             if not wanted(r):
                 continue
             res = self.results.get(r["key"])
+            rev = (res or {}).get("reverse")
             group = f"{ {'PDH_BREAKOUT': 'PDH call', 'PDL_BREAKDOWN': 'PDL put', 'HV_ORB': 'High Volume'}[r['strategy']]} · {reason_group(r['reason'])}"
             out.append({**r, "group": group, "replay": res})
-            if res and res.get("net_pnl") is not None:
-                g = groups.setdefault(group, {"group": group, "trades": 0, "wins": 0, "net_pnl": 0.0, "open": 0})
-                g["trades"] += 1
-                g["wins"] += res["net_pnl"] > 0
-                g["net_pnl"] = round(g["net_pnl"] + res["net_pnl"], 2)
-                g["open"] += res["status"] == "OPEN"
+            for x, pre in ((res, ""), (rev, "rev_")):
+                if x and x.get("net_pnl") is not None:
+                    g = groups.setdefault(group, {"group": group, "trades": 0, "wins": 0, "net_pnl": 0.0, "open": 0,
+                                                  "rev_trades": 0, "rev_wins": 0, "rev_net_pnl": 0.0, "rev_open": 0})
+                    g[pre + "trades"] += 1
+                    g[pre + "wins"] += x["net_pnl"] > 0
+                    g[pre + "net_pnl"] = round(g[pre + "net_pnl"] + x["net_pnl"], 2)
+                    g[pre + "open"] += x["status"] == "OPEN"
         priced = [x["replay"] for x in out if x["replay"] and x["replay"].get("net_pnl") is not None]
+        rev = [x["replay"]["reverse"] for x in out if x["replay"] and (x["replay"].get("reverse") or {}).get("net_pnl") is not None]
         return {"day": self.day, "updated": self.updated.isoformat() if self.updated else None, "running": self.running,
                 "total": {"signals": len(out), "priced": len(priced), "wins": sum(p["net_pnl"] > 0 for p in priced),
                           "net_pnl": round(sum(p["net_pnl"] for p in priced), 2),
                           "open": sum(p["status"] == "OPEN" for p in priced),
                           "not_priced": len(out) - len(priced)},
+                "reverse": {"priced": len(rev), "wins": sum(p["net_pnl"] > 0 for p in rev),
+                            "net_pnl": round(sum(p["net_pnl"] for p in rev), 2),
+                            "open": sum(p["status"] == "OPEN" for p in rev)},
                 "groups": sorted(groups.values(), key=lambda g: g["net_pnl"], reverse=True),
                 "rows": sorted(out, key=lambda x: x["first"])}
 

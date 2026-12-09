@@ -515,6 +515,7 @@ export interface SkipReplay {
   quantity?: number;
   net_pnl?: number;
   pnl_pct?: number;
+  reverse?: SkipReplay;       // the same skip replayed as the opposite option
 }
 
 export interface SkippedReplayRow extends SkippedTrade {
@@ -528,7 +529,11 @@ export interface SkippedReplay {
   updated: string | null;
   running: boolean;
   total: { signals: number; priced: number; wins: number; net_pnl: number; open: number; not_priced: number };
-  groups: { group: string; trades: number; wins: number; net_pnl: number; open: number }[];
+  reverse?: { priced: number; wins: number; net_pnl: number; open: number };
+  groups: {
+    group: string; trades: number; wins: number; net_pnl: number; open: number;
+    rev_trades?: number; rev_wins?: number; rev_net_pnl?: number; rev_open?: number;
+  }[];
   rows: SkippedReplayRow[];
 }
 

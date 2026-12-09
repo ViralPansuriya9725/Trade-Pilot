@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { fetchSkippedReplay, SkippedReplay, SkippedReplayRow } from "@/lib/api";
+import { fetchSkippedReplay, SkipReplay, SkippedReplay } from "@/lib/api";
 
 const inr = (v: number) => `${v >= 0 ? "+" : "−"}₹${Math.abs(Math.round(v)).toLocaleString("en-IN")}`;
 const tone = (v: number) => (v > 0 ? "text-bullish" : v < 0 ? "text-bearish" : "text-mutedText");
@@ -24,8 +24,7 @@ function Card({ label, value, cls, sub }: { label: string; value: string; cls?: 
   );
 }
 
-function Result({ r }: { r: SkippedReplayRow }) {
-  const x = r.replay;
+function Result({ x }: { x: SkipReplay | null | undefined }) {
   if (!x) return <span className="text-mutedText">working out…</span>;
   if (x.net_pnl === undefined || x.net_pnl === null) return <span className="text-mutedText">{STATUS[x.status] ?? x.status}{x.note ? `: ${x.note}` : ""}</span>;
   return <span className={`font-bold ${tone(x.net_pnl)}`}>{inr(x.net_pnl)}</span>;
@@ -44,6 +43,7 @@ export default function SkippedResultPanel() {
   }, []);
 
   const t = d?.total;
+  const rv = d?.reverse;
   const rows = (d?.rows ?? []).filter(
     (r) => (filter === "ALL" || r.strategy === filter) && (!q || r.symbol.toLowerCase().includes(q.toLowerCase()))
   );
@@ -64,7 +64,7 @@ export default function SkippedResultPanel() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <Card label="If all were taken" value={t ? inr(t.net_pnl) : "…"} cls={t ? tone(t.net_pnl) : undefined}
               sub={t ? `net after charges · ${t.open} still running` : undefined} />
         <Card label="Trades it could buy" value={t ? `${t.priced}` : "…"} sub={t ? `of ${t.signals} skipped signals` : undefined} />
@@ -73,6 +73,8 @@ export default function SkippedResultPanel() {
         <Card label="Filters today" value={t ? (t.net_pnl < 0 ? "Saved money" : t.net_pnl > 0 ? "Cost money" : "—") : "…"}
               cls={t ? (t.net_pnl < 0 ? "text-bullish" : t.net_pnl > 0 ? "text-bearish" : undefined) : undefined}
               sub={t ? `${t.not_priced} not priced (cheap, old or no option price)` : undefined} />
+        <Card label="If reversed" value={rv ? inr(rv.net_pnl) : "…"} cls={rv ? tone(rv.net_pnl) : undefined}
+              sub={rv ? `opposite option · ${rv.priced} trades · ${rv.priced ? ((100 * rv.wins) / rv.priced).toFixed(0) : 0}% won${rv.open ? ` · ${rv.open} running` : ""}` : undefined} />
       </div>
 
       <div className="bg-surface border border-surfaceBorder rounded-lg p-4">
@@ -87,6 +89,12 @@ export default function SkippedResultPanel() {
               <div className="text-[11px] text-mutedText">
                 {g.trades} trades · {g.wins} won{g.open ? ` · ${g.open} running` : ""}
               </div>
+              {!!g.rev_trades && (
+                <div className="flex items-center justify-between gap-2 text-[11px] text-mutedText">
+                  <span>reversed: {g.rev_trades} trades · {g.rev_wins} won</span>
+                  <span className={`font-bold ${tone(g.rev_net_pnl ?? 0)}`}>{inr(g.rev_net_pnl ?? 0)}</span>
+                </div>
+              )}
             </div>
           ))}
           {d && d.groups.length === 0 && <div className="text-xs text-mutedText">Nothing priced yet.</div>}
@@ -126,11 +134,15 @@ export default function SkippedResultPanel() {
                 <th className="py-1 px-2 text-right">Buy → sell</th>
                 <th className="py-1 px-2">Exit</th>
                 <th className="py-1 px-2 text-right">Result</th>
+                <th className="py-1 px-2 border-l border-surfaceBorder">Reversed option</th>
+                <th className="py-1 px-2 text-right">Buy → sell</th>
+                <th className="py-1 px-2 text-right">Reversed</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-surfaceBorder/60">
               {rows.map((r) => {
                 const x = r.replay;
+                const y = x?.reverse;
                 return (
                   <tr key={r.key}>
                     <td className="py-1.5 px-2 whitespace-nowrap">{r.first.slice(0, 5)}</td>
@@ -146,14 +158,22 @@ export default function SkippedResultPanel() {
                       {x?.exit_reason ? `${x.exit_reason === "OPEN" ? "running" : x.exit_reason} ${x.exit_time ?? ""}` : "—"}
                     </td>
                     <td className="py-1.5 px-2 text-right">
-                      <Result r={r} />
+                      <Result x={x} />
+                    </td>
+                    <td className="py-1.5 px-2 whitespace-nowrap border-l border-surfaceBorder">{y?.option ?? "—"}</td>
+                    <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                      {y?.entry !== undefined ? `${y.entry} → ${y.exit}` : "—"}
+                      {y?.exit_reason && <span className="ml-1 text-mutedText">{y.exit_reason === "OPEN" ? "running" : y.exit_reason}</span>}
+                    </td>
+                    <td className="py-1.5 px-2 text-right">
+                      {x ? <Result x={y} /> : <span className="text-mutedText">—</span>}
                     </td>
                   </tr>
                 );
               })}
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="py-4 text-center text-mutedText">No skipped signals today.</td>
+                  <td colSpan={11} className="py-4 text-center text-mutedText">No skipped signals today.</td>
                 </tr>
               )}
             </tbody>
@@ -165,7 +185,8 @@ export default function SkippedResultPanel() {
         Each skipped PDH call, PDL put and High Volume signal is replayed on the real 1-minute prices of the ATM option it would have bought, with the live
         rules: bought at the next minute&apos;s open, ₹ per trade in whole lots, the same stop loss, target, trailing stop and 15:15 square-off, charges
         included. Options cheaper than the minimum, or not traded in the 3 minutes before, are left out as the bot would. High Volume is counted as fully
-        sold at its target (the carried runner is left out). A guide, not exact fills. Updates every 5 minutes.
+        sold at its target (the carried runner is left out). Reversed: the same skip replayed as the opposite ATM option (a skipped call buys the put,
+        a put the call) with the same strategy&apos;s rules, to compare both directions; nothing is traded. A guide, not exact fills. Updates every 5 minutes.
       </p>
     </div>
   );

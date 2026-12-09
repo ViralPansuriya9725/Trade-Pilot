@@ -104,6 +104,12 @@ def test_refresh_and_report_with_a_fake_provider():
     assert bb["replay"]["exit_reason"] == "SL" and bb["replay"]["net_pnl"] < 0
     assert rep["total"]["signals"] == 2 and rep["total"]["priced"] == 2 and rep["total"]["wins"] == 1
     assert {g["group"] for g in rep["groups"]} == {"PDH call · low volume", "PDL put · low volume"}
+    # reversal: the skipped call is also replayed as the put (lost), the skipped put as the call (won)
+    assert a["replay"]["reverse"]["option"] == "AXISBANK 2026-12-29 1400 PE" and a["replay"]["reverse"]["exit_reason"] == "SL"
+    assert bb["replay"]["reverse"]["option"] == "AXISBANK 2026-12-29 1400 CE" and bb["replay"]["reverse"]["exit_reason"] == "TARGET"
+    assert rep["reverse"]["priced"] == 2 and rep["reverse"]["wins"] == 1
+    assert rep["reverse"]["net_pnl"] == rep["total"]["net_pnl"]                # same two premiums, swapped
+    assert sum(g["rev_trades"] for g in rep["groups"]) == 2
     assert all(c[2] == 75 for c in Hist.calls)                                # today's minutes only (09:15 -> 10:30)
     n = len(Hist.calls)
     asyncio.run(r.refresh(prov, rows, CFG, FREE, now))                       # finished replays are kept
