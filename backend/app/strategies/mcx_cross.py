@@ -2,7 +2,7 @@
 MCX EMA 9 / EMA 18 crossover, one commodity at a time, inside a price range you set. PAPER ONLY: this
 account is never attached to Live Trading, and brokers/live.py refuses the strategy as well.
 
-Candles (MCX_XO_TIMEFRAME, 1h by default; 15m or 30m from the panel) of the future the option follows:
+Candles (MCX_XO_TIMEFRAME, 1h by default; 1m, 3m, 5m, 15m, 30m or 4h from the panel) of the future the option follows:
   Bullish cross   a candle closes with EMA MCX_XO_FAST above EMA MCX_XO_SLOW, the one before at or below
                   -> close a put held by this strategy, buy the ATM call
   Bearish cross   the fast EMA closes below the slow one after being at or above it
@@ -41,8 +41,10 @@ from app.strategies.nifty_cross import ema
 logger = logging.getLogger("tradepilot")
 
 STRATEGY = "MCX_XO"
-TIMEFRAMES = {"5m": 5, "15m": 15, "30m": 30, "1h": 60}          # MCX candles start at 09:00, on the clock
-BACKTEST = {"5m": "not backtested (no 5m history)", "15m": "+₹3.3L", "30m": "+₹3.9L", "1h": "+₹5.2L (best)"}
+TIMEFRAMES = {"1m": 1, "3m": 3, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "4h": 240}   # MCX candles start at 09:00
+BACKTEST = {"1m": "not backtested", "3m": "not backtested", "5m": "not backtested (no 5m history)", "15m": "+₹3.3L",
+            "30m": "+₹3.9L", "1h": "+₹5.2L (best)", "4h": "not backtested"}
+SESSION_OPEN = 9 * 60                    # Upstox's MCX 4h candles run 09:00, 13:00, 17:00, 21:00
 CANDLES = 200
 
 
@@ -55,6 +57,18 @@ def default_settings(settings) -> SimpleNamespace:
 
 def minutes(settings) -> int:
     return TIMEFRAMES.get(settings.MCX_XO_TIMEFRAME, 60)
+
+
+def bar_close(now: datetime, mins: int) -> datetime:
+    """The latest candle boundary at or before `now`. Up to 1h the candles sit on the clock; longer ones
+    (4h) count from the 09:00 open."""
+    if mins <= 60:
+        return bar_close_now(now, mins)
+    now = now.astimezone(IST)
+    base = now.replace(hour=SESSION_OPEN // 60, minute=SESSION_OPEN % 60, second=0, microsecond=0)
+    if now < base:
+        base -= timedelta(days=1)
+    return base + timedelta(minutes=mins) * ((now - base) // timedelta(minutes=mins))
 
 
 def in_range(price: float, rng: Optional[dict]) -> bool:
@@ -198,7 +212,7 @@ class McxCross:
                 return
         if not settings.MCX_XO_ENABLED:
             return
-        close = bar_close_now(now, minutes(settings))
+        close = bar_close(now, minutes(settings))
         if now - close < timedelta(seconds=SETTLE_SECONDS):
             return
         await mcx_master.ensure()

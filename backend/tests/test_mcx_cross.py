@@ -164,7 +164,7 @@ def test_timeframe_and_ranges_are_saved_and_checked(tmp_path):
     t.set_timeframe(cfg, "30m")
     t.set_range(cfg, "silverm", 0, 250000)
     with pytest.raises(ValueError):
-        t.set_timeframe(cfg, "3m")
+        t.set_timeframe(cfg, "2h")
     with pytest.raises(ValueError):
         t.set_range(cfg, "GOLDM", 200, 100)
     with pytest.raises(ValueError):
@@ -218,3 +218,13 @@ def test_five_minute_candles_can_be_picked():
     t.set_timeframe(cfg, "5m")
     assert cfg.MCX_XO_TIMEFRAME == "5m" and mod.minutes(cfg) == 5
     assert bar_close_now(at(9, 7, 30), 5) == at(9, 5) and bar_close_now(at(22, 59), 5) == at(22, 55)
+
+
+def test_every_timeframe_and_4h_candles_count_from_the_open():
+    from datetime import datetime
+    assert list(mod.TIMEFRAMES) == ["1m", "3m", "5m", "15m", "30m", "1h", "4h"]
+    at = lambda h, m: mod.IST.localize(datetime(2026, 12, 9, h, m)) if hasattr(mod.IST, "localize") else datetime(2026, 12, 9, h, m, tzinfo=mod.IST)
+    hm = lambda d: d.strftime("%H:%M")
+    assert hm(mod.bar_close(at(12, 59), 240)) == "09:00" and hm(mod.bar_close(at(13, 0), 240)) == "13:00"
+    assert hm(mod.bar_close(at(23, 10), 240)) == "21:00" and hm(mod.bar_close(at(17, 30), 240)) == "17:00"
+    assert hm(mod.bar_close(at(14, 7), 3)) == "14:06" and hm(mod.bar_close(at(14, 7), 1)) == "14:07"

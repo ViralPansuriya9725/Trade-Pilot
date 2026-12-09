@@ -244,7 +244,7 @@ class Settings(BaseSettings):
     MCX_XO_ENABLED: bool = True
     MCX_XO_CAPITAL: float = 1_000_000.0
     MCX_XO_SYMBOLS: str = "GOLDM,SILVERM,CRUDEOIL"   # CRUDEOIL lost in the backtest; added by choice
-    MCX_XO_TIMEFRAME: str = "1h"            # 15m, 30m or 1h (the panel choice wins)
+    MCX_XO_TIMEFRAME: str = "1h"            # 1m, 3m, 5m, 15m, 30m, 1h or 4h (the panel choice wins)
     MCX_XO_FAST: int = 9                    # EMA lengths
     MCX_XO_SLOW: int = 18
     MCX_XO_FIRST_ENTRY: str = "09:30"       # first candle close that may buy (a cross still closes a trade before it)
