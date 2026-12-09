@@ -641,7 +641,7 @@ export async function fetchPositionChart(
   id: string,
   view: "option" | "stock",
   timeframe: string,
-  account: "main" | "mcx" | "mcxrb" | "nifty" | "niftyxo" | "mcxxo" | "skiprev" = "main"
+  account: "main" | "mcx" | "mcxrb" | "nifty" | "niftyxo" | "mcxxo" | "skiprev" | "hvbtst" = "main"
 ): Promise<PositionChart> {
   const res = await fetch(`${API_BASE}/paper/positions/${encodeURIComponent(id)}/chart?view=${view}&timeframe=${timeframe}&account=${account}`, {
     cache: "no-store",
@@ -1153,6 +1153,14 @@ export interface HvBtst {
   booked_open: number;
   positions: HvBtstRow[];
   history: ClosedTrade[];
+  account?: McxAccountData["account"];   // its own paper account, apart from the Paper Trading Terminal
+}
+
+export async function exitHvBtst(id: string, portion: "all" | "half" = "all"): Promise<{ message: string }> {
+  const res = await fetch(`${API_BASE}/paper/hv-btst/positions/${encodeURIComponent(id)}/exit?portion=${portion}`, { method: "POST" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Exit failed");
+  return data;
 }
 
 export async function fetchHvBtst(): Promise<HvBtst> {

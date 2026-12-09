@@ -22,7 +22,7 @@ from app.api.v1.swifttrend import router as swifttrend_router, _st_engine, _sign
 from app.api.v1.options import router as options_router
 from app.api.v1.usd_index import router as usd_index_router
 from app.api.v1.paper_trading import router as paper_router, paper_engine, mcx_ce_engine, mcx_rb_engine, nifty_bk_engine, \
-    nifty_xo_engine, mcx_xo_engine, skip_rev_engine
+    nifty_xo_engine, mcx_xo_engine, skip_rev_engine, hv_engine
 from app.api.v1.charts import router as charts_router
 from app.api.v1.backtest import router as backtest_router
 from app.api.v1.system import router as system_router
@@ -193,7 +193,7 @@ async def _hv_orb_check(provider, now_ist: datetime, quotes: dict) -> None:
     nifty_side = 0 if not nq or not nq.open else (1 if nq.ltp > nq.open else -1 if nq.ltp < nq.open else 0)
     hot.sort(key=lambda s: volume_leaders.rvol(s, now_ist) or 0, reverse=True)     # highest volume first
     cap = settings.HV_ORB_MAX_PER_BAR
-    hv_count = lambda: sum(1 for p in paper_engine.positions.values() if p.get("strategy") == "HV_ORB")
+    hv_count = lambda: sum(1 for p in hv_engine.positions.values() if p.get("strategy") == "HV_ORB")
     bought = 0
     for sym in hot:
         q = quotes.get(sym)
@@ -204,9 +204,11 @@ async def _hv_orb_check(provider, now_ist: datetime, quotes: dict) -> None:
         if not side:
             continue
         hi, lo = hv_orb.range_for(sym, day)
-        blocked = (None if settings.ENABLE_AUTO_PAPER_TRADING and paper_engine.risk_manager.is_trading_allowed else
+        rm = hv_engine.risk_manager       # its own account; the main PAUSE TRADING switch still covers it
+        blocked = (None if settings.ENABLE_AUTO_PAPER_TRADING and paper_engine.risk_manager.is_trading_allowed
+                   and rm.is_trading_allowed else
                    "auto paper trading is off" if not settings.ENABLE_AUTO_PAPER_TRADING else
-                   "daily loss limit reached" if paper_engine.risk_manager._circuit_tripped else "auto trading paused")
+                   "daily loss limit reached" if rm._circuit_tripped else "auto trading paused")
         if blocked:
             # not marked as traded: it can still buy later today once trading is allowed again
             _skip("HV_ORB", sym, f"broke opening range {lo:.2f}-{hi:.2f} on {settings.HV_ORB_MIN_RVOL:g}x+ volume, "
@@ -225,7 +227,7 @@ async def _hv_orb_check(provider, now_ist: datetime, quotes: dict) -> None:
         before = hv_count()
         await _enter_options(provider, sym, side, "HV_ORB", {"underlying": sym, "range_high": hi, "range_low": lo},
                              min_premium=settings.HV_ORB_MIN_PREMIUM, target_pct=settings.HV_ORB_TARGET_PCT,
-                             sl_pct=settings.HV_ORB_SL_PCT, trail=False, stale=stale)
+                             sl_pct=settings.HV_ORB_SL_PCT, trail=False, stale=stale, engine=hv_engine)
         if stale:
             hv_orb.unmark_traded(sym)        # only the option's price was old: look again at the next bar
         bought += hv_count() > before
@@ -291,8 +293,8 @@ def _ensure_pdh_levels(provider, instruments, today) -> None:
         _pdh_loader = asyncio.create_task(_refresh_pdh_levels(provider, instruments, today))
 
 
-def pos_entry_price(pos_id: str) -> Optional[float]:
-    p = paper_engine.positions.get(pos_id)
+def pos_entry_price(pos_id: str, engine=None) -> Optional[float]:
+    p = (engine or paper_engine).positions.get(pos_id)
     return p["entry_price"] if p else None
 
 
@@ -323,11 +325,13 @@ async def _stale_price(provider, instrument_key: str, max_age: int) -> Tuple[Opt
 async def _enter_options(provider, underlying: str, option_type: str, strategy: str, context: dict,
                          min_premium: float = 0.0, target_pct: Optional[float] = None,
                          spot_stop: Optional[float] = None, sl_pct: Optional[float] = None,
-                         trail: bool = True, stale: Optional[list] = None) -> int:
+                         trail: bool = True, stale: Optional[list] = None, engine=None) -> int:
     """
     Paper-buy the configured strikes (e.g. ATM + OTM1) of `underlying`, nearest expiry.
     The per-trade risk budget is split equally across the strikes. Returns positions opened.
+    `engine`: the paper account to buy in (default: the main one; High Volume has its own).
     """
+    engine = engine or paper_engine
     get_option = getattr(provider, "get_option", None)
     if get_option is None:
         return 0  # demo provider: no real option chain to trade
@@ -364,7 +368,7 @@ async def _enter_options(provider, underlying: str, option_type: str, strategy: 
         tp = settings.OPTION_TARGET_PCT if target_pct is None else target_pct
         target = round(premium * (1 + tp / 100.0), 2)
         t1 = t2 = t3 = target
-        ok, msg, pos_id = paper_engine.execute_signal_entry(
+        ok, msg, pos_id = engine.execute_signal_entry(
             symbol=opt["name"], side="BUY", price=premium, stop_loss=sl,
             target_1=t1, target_2=t2, target_3=t3,
             lot_size=opt["lot_size"], is_option=True, strategy=strategy,
@@ -381,16 +385,16 @@ async def _enter_options(provider, underlying: str, option_type: str, strategy: 
             extra = {"spot_stop": spot_stop, "underlying": underlying} if spot_stop else {"underlying": underlying}
             if strategy == "HV_ORB":
                 from app.paper_trading.runner import entry_fields
-                p = paper_engine.positions[pos_id]
+                p = engine.positions[pos_id]
                 extra.update(entry_fields(p["quantity"], p.get("lot_size", 1), opt.get("expiry"),
                                           now_ist.date().isoformat(), settings))
             extra["entry_spot"] = opt.get("spot")      # stock price at the buy, for the position's stock chart
             extra["entry_no"] = max(1, pdh_detector.entries_today(underlying, now_ist.date())) if strategy in ("PDH_BREAKOUT", "PDL_BREAKDOWN") else 1
             if trail and settings.OPTION_TRAIL_SL_PCT > 0:
                 extra.update(trail_pct=settings.OPTION_TRAIL_SL_PCT, trail_start_pct=settings.OPTION_TRAIL_START_PCT,
-                             peak_price=pos_entry_price(pos_id))
-            paper_engine.set_position_fields(pos_id, expiry=opt.get("expiry"), **extra)
-            pos = paper_engine.positions.get(pos_id, {})
+                             peak_price=pos_entry_price(pos_id, engine))
+            engine.set_position_fields(pos_id, expiry=opt.get("expiry"), **extra)
+            pos = engine.positions.get(pos_id, {})
             await ws_hub.broadcast_channel("paper_trades", {
                 "action": "ORDER_FILLED", "symbol": opt["name"], "side": "BUY", "price": premium,
                 "quantity": pos.get("quantity"), "position_id": pos_id, "stop_loss": sl, "target_1": t1,
@@ -658,6 +662,7 @@ async def live_broadcast_worker():
             await _manage_option_positions(provider, now_ist, nifty_xo_engine)   # NIFTY EMA/SMA cross's own account (paper only)
             await _manage_option_positions(provider, now_ist, mcx_xo_engine)   # MCX EMA cross's own account (paper only)
             await _manage_option_positions(provider, now_ist, skip_rev_engine)   # Reverse Skips' own account (paper only)
+            await _manage_option_positions(provider, now_ist, hv_engine)   # High Volume BTST's own account
             if getattr(provider, "historical", None) is not None:
                 from app.strategies.mcx_chandelier import mcx_chandelier
                 from app.strategies.mcx_range import mcx_range
@@ -794,6 +799,7 @@ from app.brokers.live import live_trader
 from app.news.feed import _desktop_notify
 live_trader.notify = _desktop_notify
 live_trader.attach(paper_engine)
+live_trader.attach(hv_engine)          # High Volume BTST's own account: live like the main one when switched on
 live_trader.attach(mcx_ce_engine)      # mcx_rb, nifty_bk, nifty_xo, mcx_xo and skip_rev engines are never attached: paper only
 
 

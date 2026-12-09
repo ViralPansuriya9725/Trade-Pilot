@@ -46,8 +46,8 @@ def hv(monkeypatch):
     monkeypatch.setattr(settings, "OPTION_STRIKES", "ATM")
     monkeypatch.setattr(settings, "OPTION_STRIKES_CE", None)
     monkeypatch.setattr(settings, "OPTION_MAX_PRICE_AGE", 180)
-    m.paper_engine.positions.clear()
-    m.paper_engine.risk_manager._active_symbols.clear()
+    m.hv_engine.positions.clear()
+    m.hv_engine.risk_manager._active_symbols.clear()
     s.set_range("STLX", DAY, 1400.0, 1380.0)
     return s
 
@@ -55,7 +55,7 @@ def hv(monkeypatch):
 def check(prov, now):
     q = {"STLX": NS(ltp=1408.0, change_pct=2.1, is_demo=False, freshness="LIVE", high=1410, low=1379)}
     asyncio.run(m._hv_orb_check(prov, now, q))
-    return [p for p in m.paper_engine.positions.values() if p["symbol"].startswith("STLX")]
+    return [p for p in m.hv_engine.positions.values() if p["symbol"].startswith("STLX")]
 
 
 def test_old_price_is_skipped_then_bought_when_it_trades_again(hv, monkeypatch):

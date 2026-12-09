@@ -142,6 +142,8 @@ class Settings(BaseSettings):
     # rest of that candle's signals are skipped for the day. Year backtest: 1 a candle +19.7L, drawdown
     # -2.1L vs no limit +22.8L, -3.4L (7 Dec 2026: four IT calls bought at 09:40, three stopped out).
     HV_ORB_MAX_PER_BAR: int = 1
+    HV_BTST_CAPITAL: float = 1_000_000.0    # High Volume trades have their own paper account (data/hv_btst/),
+                                            # kept apart from the Paper Trading Terminal since 9 Dec 2026
     HV_ORB_SL_PCT: float = 20.0             # stop loss on the option premium
     HV_ORB_TARGET_PCT: float = 40.0         # target on the option premium: books HV_RUNNER_BOOK_PCT of the lots
     # After the target the rest is a "runner" (Dec 2026 backtest, see paper_trading/runner.py)

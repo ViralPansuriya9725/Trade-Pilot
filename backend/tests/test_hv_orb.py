@@ -80,17 +80,19 @@ def test_live_check_buys_call_with_20_40_exits_and_no_trailing(monkeypatch):
     monkeypatch.setattr(m.volume_leaders, "rvol", lambda sym, now: 3.4)
     monkeypatch.setattr(settings, "OPTION_STRIKES", "ATM")
     monkeypatch.setattr(settings, "OPTION_STRIKES_CE", None)
-    m.paper_engine.positions.clear()
-    m.paper_engine.risk_manager._active_symbols.clear()
+    m.hv_engine.positions.clear()
+    m.hv_engine.risk_manager._active_symbols.clear()
     s.set_range("HVX", DAY, 1400.0, 1380.0)
     quotes = {"HVX": NS(ltp=1408.0, change_pct=2.1, is_demo=False, freshness="LIVE", high=1410, low=1379)}
     asyncio.run(m._hv_orb_check(Prov(), at(9, 40, 3), quotes))
-    pos = [p for p in m.paper_engine.positions.values() if p["symbol"].startswith("HVX")]
+    pos = [p for p in m.hv_engine.positions.values() if p["symbol"].startswith("HVX")]
     assert len(pos) == 1 and pos[0]["strategy"] == "HV_ORB"
     assert pos[0]["stop_loss"] == 20.0 and pos[0]["target_1"] == 35.0       # premium 25: -20% / +40%
     assert not pos[0].get("trail_pct")
+    assert not any(p["symbol"].startswith("HVX") for p in m.paper_engine.positions.values())   # not in the terminal
+    assert m.hv_engine is not m.paper_engine and m.hv_engine.half_book
     asyncio.run(m._hv_orb_check(Prov(), at(9, 45, 3), quotes))              # same stock, later bar: no 2nd buy
-    assert len([p for p in m.paper_engine.positions.values() if p["symbol"].startswith("HVX")]) == 1
+    assert len([p for p in m.hv_engine.positions.values() if p["symbol"].startswith("HVX")]) == 1
 
 
 def test_one_buy_per_candle_highest_volume_first(monkeypatch):
@@ -103,24 +105,24 @@ def test_one_buy_per_candle_highest_volume_first(monkeypatch):
     monkeypatch.setattr(settings, "OPTION_STRIKES_CE", None)
     skipped = []
     monkeypatch.setattr(m, "_skip", lambda strat, sym, reason, side=None: skipped.append((sym, reason)))
-    m.paper_engine.positions.clear()
-    m.paper_engine.risk_manager._active_symbols.clear()
+    m.hv_engine.positions.clear()
+    m.hv_engine.risk_manager._active_symbols.clear()
     quotes = {}
     for sym in rv:
         s.set_range(sym, DAY, 1400.0, 1380.0)
         quotes[sym] = NS(ltp=1408.0, change_pct=2.1, is_demo=False, freshness="LIVE", high=1410, low=1379)
     asyncio.run(m._hv_orb_check(Prov(), at(9, 40, 3), quotes))
-    held = sorted(p["symbol"].split(" ")[0] for p in m.paper_engine.positions.values() if p.get("strategy") == "HV_ORB")
+    held = sorted(p["symbol"].split(" ")[0] for p in m.hv_engine.positions.values() if p.get("strategy") == "HV_ORB")
     assert held == ["BBB"]                                                    # 5x volume beats 4x and 3.2x
     assert [x[0] for x in skipped] == ["CCC", "AAA"] and all("this candle" in x[1] for x in skipped)
     from app.paper_trading.skip_replay import reason_group
     assert reason_group(skipped[0][1]) == "one per candle"
     asyncio.run(m._hv_orb_check(Prov(), at(9, 45, 3), quotes))              # skipped ones stay done for the day
-    assert len([p for p in m.paper_engine.positions.values() if p.get("strategy") == "HV_ORB"]) == 1
+    assert len([p for p in m.hv_engine.positions.values() if p.get("strategy") == "HV_ORB"]) == 1
     monkeypatch.setattr(settings, "HV_ORB_MAX_PER_BAR", 0)                   # 0 = no limit
-    m.paper_engine.positions.clear(); m.paper_engine.risk_manager._active_symbols.clear()
+    m.hv_engine.positions.clear(); m.hv_engine.risk_manager._active_symbols.clear()
     s2 = HVOpeningRangeBreak(); monkeypatch.setattr(m, "hv_orb", s2)
     for sym in rv:
         s2.set_range(sym, DAY, 1400.0, 1380.0)
     asyncio.run(m._hv_orb_check(Prov(), at(9, 40, 3), quotes))
-    assert len([p for p in m.paper_engine.positions.values() if p.get("strategy") == "HV_ORB"]) == 3
+    assert len([p for p in m.hv_engine.positions.values() if p.get("strategy") == "HV_ORB"]) == 3

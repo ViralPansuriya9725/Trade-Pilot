@@ -106,6 +106,16 @@ skip_rev_engine = PaperTradingEngine(
     initial_capital=settings.SKIP_REV_CAPITAL,
     history_path=SKIP_REV_HISTORY_FILE,
 )
+# High Volume BTST: its own paper account (data/hv_btst/), apart from the Paper Trading Terminal.
+# Same rules as before (part booking, runner, overnight carry, half at +10%); attached to Live Trading
+# like the main account, so a live switch still covers it.
+HV_BTST_HISTORY_FILE = DEFAULT_HISTORY_FILE.parent / "hv_btst" / "trade_history.jsonl"
+hv_engine = PaperTradingEngine(
+    initial_capital=settings.HV_BTST_CAPITAL,
+    history_path=HV_BTST_HISTORY_FILE,
+)
+hv_engine.half_book = True
+
 from app.paper_trading.skip_log import skip_log as _skip_log
 from app.strategies.skip_reverse import skip_reverse as _skip_rev
 _skip_log.listeners.append(_skip_rev.on_skip)
@@ -324,7 +334,7 @@ async def toggle_paper_trading_pause():
 
 @router.post("/close-all")
 async def emergency_close_all():
-    closed_count = paper_engine.close_all_positions()
+    closed_count = paper_engine.close_all_positions() + hv_engine.close_all_positions()
     return {"status": "SUCCESS", "closed_positions_count": closed_count}
 
 
@@ -395,7 +405,7 @@ async def get_position_chart(position_id: str, view: str = "option", timeframe: 
     from app.strategies.hv_orb import IST
     engine = {"mcx": mcx_ce_engine, "mcxrb": mcx_rb_engine, "nifty": nifty_bk_engine,
               "niftyxo": nifty_xo_engine, "mcxxo": mcx_xo_engine,
-              "skiprev": skip_rev_engine}.get(account, paper_engine)
+              "skiprev": skip_rev_engine, "hvbtst": hv_engine}.get(account, paper_engine)
     pos = engine.positions.get(position_id)
     if not pos or pos.get("status") != "OPEN":
         raise HTTPException(status_code=404, detail="Position not open")
@@ -914,7 +924,7 @@ class HvBtstUpdate(BaseModel):
 @router.get("/hv-btst")
 async def get_hv_btst():
     """High Volume trades only: settings, open positions by stage, and their own P&L and record.
-    They use the main paper account's cash (not a separate account)."""
+    They have their own paper account (hv_engine), apart from the Paper Trading Terminal."""
     from datetime import datetime
     import pytz
     from app.paper_trading.manual import market_open
@@ -924,11 +934,11 @@ async def get_hv_btst():
     now = datetime.now(pytz.timezone("Asia/Kolkata"))
     today = now.date().isoformat()
     rows = []
-    for p in paper_engine.positions.values():
+    for p in hv_engine.positions.values():
         if p["status"] != "OPEN" or not is_hv(p):
             continue
         lot = p.get("lot_size", 1) or 1
-        carried = paper_engine.is_carried_forward(p, now.date())
+        carried = hv_engine.is_carried_forward(p, now.date())
         runner = p.get("runner")
         if p.get("runner_active"):
             stage = "CARRIED" if carried else "RUNNER"
@@ -943,7 +953,7 @@ async def get_hv_btst():
             "entry": round(entry, 2), "ltp": round(p["current_price"], 2),
             "change_pct": round((p["current_price"] / entry - 1) * 100, 2) if entry else 0.0,
             "stop_loss": round(p["stop_loss"], 2),
-            "target": round(p["target_1"], 2) if p["target_1"] < paper_engine.NO_TARGET else None,
+            "target": round(p["target_1"], 2) if p["target_1"] < hv_engine.NO_TARGET else None,
             "peak": round(p["peak_price"], 2) if p.get("peak_price") else None,
             "trail_pct": p.get("trail_pct"), "expiry": p.get("expiry"), "days_to_expiry": left,
             "carry_tonight": keep_overnight(p, today, settings), "carry_ok": bool(p.get("carry_ok")),
@@ -951,20 +961,29 @@ async def get_hv_btst():
             "booked": round(sum(x["net_realized_pnl"] for x in p.get("partial_exits") or []), 2),
             "open_pnl": round(p["unrealized_pnl"], 2), "live": (p.get("live") or {}).get("status"),
         })
-    closed = sorted((t for t in paper_engine.closed_trades if is_hv(t)),
+    closed = sorted((t for t in hv_engine.closed_trades if is_hv(t)),
                     key=lambda t: str(t.get("closed_at") or ""), reverse=True)
     return {
         "enabled": settings.HV_ORB_ENABLED, "min_rvol": settings.HV_ORB_MIN_RVOL,
         "require_nifty": settings.HV_ORB_NIFTY_CALLS or settings.HV_ORB_NIFTY_PUTS,
         "nifty_calls": settings.HV_ORB_NIFTY_CALLS, "nifty_puts": settings.HV_ORB_NIFTY_PUTS, "eod_exit": settings.OPTION_EOD_EXIT,
         "market_open": market_open(now), "settings": runner_settings.as_dict(),
-        "today": paper_engine.today_pnl(where=is_hv), "summary": paper_engine.history_summary(closed),
+        "today": hv_engine.today_pnl(where=is_hv), "summary": hv_engine.history_summary(closed),
         "invested": round(sum(r["entry"] * r["quantity"] for r in rows), 2),
         "open_pnl": round(sum(r["open_pnl"] for r in rows), 2),
         "booked_open": round(sum(r["booked"] for r in rows), 2),
         "positions": sorted(rows, key=lambda r: ("CARRIED", "RUNNER", "FULL", "NO_SPLIT").index(r["stage"])),
         "history": closed[:100],
+        "account": _mcx_account(hv_engine),
     }
+
+
+@router.post("/hv-btst/positions/{position_id}/exit")
+async def hv_btst_exit(position_id: str, portion: str = "all"):
+    ok, msg = hv_engine.manual_exit(position_id, portion)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"status": "SUCCESS", "message": msg}
 
 
 @router.post("/hv-btst/settings")

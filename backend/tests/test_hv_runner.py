@@ -211,7 +211,7 @@ def test_settings_validate_save_and_reload(tmp_path):
 
 def test_panel_endpoint_shows_stages(monkeypatch):
     import app.api.v1.paper_trading as api
-    e = engine(); monkeypatch.setattr(api, "paper_engine", e)
+    e = engine(); monkeypatch.setattr(api, "hv_engine", e)
     p = buy(e)
     out = asyncio.run(api.get_hv_btst()); assert out["positions"][0]["stage"] == "FULL" and out["positions"][0]["book_lots"] == 1
     tick(e, 150); r = asyncio.run(api.get_hv_btst())["positions"][0]

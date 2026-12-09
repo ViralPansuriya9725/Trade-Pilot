@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { CandlestickChart, LineChart } from "lucide-react";
-import { exitPosition, fetchHvBtst, HvBtst, HvBtstRow, HvBtstSettings, setHvBtstSettings } from "@/lib/api";
+import { exitHvBtst, fetchHvBtst, HvBtst, HvBtstRow, HvBtstSettings, setHvBtstSettings } from "@/lib/api";
 import PositionChartModal from "@/components/PositionChartModal";
 
 const inr = (v: number, sign = false) =>
@@ -98,6 +98,16 @@ export default function HvBtstPanel() {
 
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="font-bold text-white text-lg">
+          High Volume BTST <span className="text-mutedText font-normal text-sm">· its own paper account, kept apart from the Paper Trading Terminal</span>
+        </h2>
+        {d?.account && (
+          <span className="text-[11px] font-mono text-mutedText">
+            Capital {inr(d.account.capital)} · Cash {inr(d.account.cash)} · Equity {inr(d.account.equity)}
+          </span>
+        )}
+      </div>
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         <Card label="Today's P&L" value={d ? inr(d.today.today_pnl, true) : "…"} cls={d ? tone(d.today.today_pnl) : undefined}
               sub={d ? `Closed today: ${d.today.today_closed_count}` : undefined} />
@@ -177,7 +187,7 @@ export default function HvBtstPanel() {
               Changes apply to new trades. {s.runner && s.carry
                 ? `At ${d.eod_exit} only runners are kept; they close by ${d.eod_exit} next session. Expiry within ${s.min_days} days is not carried.`
                 : `Nothing is carried: everything squares off at ${d.eod_exit}.`} A 1-lot trade can&apos;t be split and sells fully at the target.
-              The stop loss works only while TradePilot is running. Uses the main paper account&apos;s cash and trade size.
+              The stop loss works only while TradePilot is running. Its own paper account (separate cash and record); same trade size as the terminal.
             </div>
           </>
         )}
@@ -239,7 +249,7 @@ export default function HvBtstPanel() {
                     <td className="py-1.5 px-2 text-right">
                       <button
                         disabled={busy}
-                        onClick={() => confirm(`Exit ${p.symbol} now${p.live ? " (real order too)" : " (paper)"}?`) && run(() => exitPosition(p.id, "all"))}
+                        onClick={() => confirm(`Exit ${p.symbol} now${p.live ? " (real order too)" : " (paper)"}?`) && run(() => exitHvBtst(p.id, "all"))}
                         className="px-2 py-0.5 rounded text-[10px] font-bold bg-bearish/15 text-bearish border border-bearish/40 hover:bg-bearish hover:text-onAccent disabled:opacity-40"
                       >
                         Exit
@@ -289,7 +299,7 @@ export default function HvBtstPanel() {
       </div>
 
       {chart && (
-        <PositionChartModal key={chart.id + chart.view} positionId={chart.id} initialView={chart.view} isOption onClose={() => setChart(null)} />
+        <PositionChartModal key={chart.id + chart.view} positionId={chart.id} initialView={chart.view} isOption account="hvbtst" onClose={() => setChart(null)} />
       )}
     </div>
   );

@@ -57,4 +57,11 @@ def _no_real_account_files(monkeypatch):
     monkeypatch.setattr(nifty_bk_engine.history, "path", None)
     monkeypatch.setattr(nifty_bk_settings, "path", None)
     monkeypatch.setattr(nifty_break, "log_path", None)
+    from app.api.v1.paper_trading import hv_engine, mcx_xo_engine, nifty_xo_engine, skip_rev_engine
+    for e in (hv_engine, skip_rev_engine, nifty_xo_engine, mcx_xo_engine):
+        monkeypatch.setattr(e, "open_path", None)
+        monkeypatch.setattr(e.history, "path", None)
+    from app.strategies.skip_reverse import skip_reverse
+    monkeypatch.setattr(skip_reverse, "path", None)
+    monkeypatch.setattr(skip_reverse, "queue", [])
     yield
