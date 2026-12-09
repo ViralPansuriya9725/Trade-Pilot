@@ -49,9 +49,7 @@ import {
   setPositionLevels,
   fetchPdhFilters,
   fetchNews,
-  fetchLiveIndices,
   fetchLive,
-  LiveIndex,
   fetchBackupStatus,
   runBackupNow,
   BackupStatus,
@@ -94,14 +92,12 @@ import SkipReversePanel from "@/components/SkipReversePanel";
 import SkippedResultPanel from "@/components/SkippedResultPanel";
 import SkippedTradesBox from "@/components/SkippedTradesBox";
 import { setTheme, useTheme } from "@/lib/theme";
-import MostActiveOptions from "@/components/MostActiveOptions";
 import PositionChartModal from "@/components/PositionChartModal";
 import BrokersPanel from "@/components/BrokersPanel";
 import McxCrossPanel from "@/components/McxCrossPanel";
 import ManualTradePanel, { TradePreset } from "@/components/ManualTradePanel";
 import ManualTradeRecord from "@/components/ManualTradeRecord";
 import ManualOverview from "@/components/ManualOverview";
-import IndexLiveChart from "@/components/IndexLiveChart";
 
 const fmtDay = (d?: string | null) =>
   d ? new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : "—";
@@ -111,9 +107,7 @@ const heldLabel = (days?: number) => (days && days > 0 ? `${days}d` : "Today");
 export default function TradePilotDashboard() {
   // Navigation tabs
   const [activeTab, setActiveTab] = useState<
-    | "overview"
     | "options"
-    | "active"
     | "niftyxo"
     | "mcxxo"
     | "usdix"
@@ -126,8 +120,8 @@ export default function TradePilotDashboard() {
     | "brokers"
     | "history"
     | "settings"
-  >("overview");
-  // contract to open pre-filled in Manual Trading (Most Active Options' Buy button)
+  >("paper");
+  // contract to open pre-filled in Manual Trading
   const [tradePreset, setTradePreset] = useState<TradePreset | null>(null);
 
   // State
@@ -291,25 +285,6 @@ export default function TradePilotDashboard() {
   useEffect(() => {
     if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("broker")) setActiveTab("brokers");
   }, []);
-
-  // Overview: NIFTY / BANK NIFTY / SENSEX live charts, prices polled every second while the Overview is open
-  const [indexTf, setIndexTf] = useState("1m");
-  const [liveIdx, setLiveIdx] = useState<Record<string, LiveIndex>>({});
-  useEffect(() => {
-    if (activeTab !== "overview") return;
-    let busy = false;
-    const load = () => {
-      if (busy) return;
-      busy = true;
-      fetchLiveIndices()
-        .then((rows) => setLiveIdx(Object.fromEntries(rows.map((r) => [r.symbol, r]))))
-        .catch(() => {})
-        .finally(() => (busy = false));
-    };
-    load();
-    const t = setInterval(load, 1000);
-    return () => clearInterval(t);
-  }, [activeTab]);
 
   // Daily OneDrive backup (API & Daily Routine tab)
   const [backup, setBackup] = useState<BackupStatus | null>(null);
@@ -1099,9 +1074,7 @@ export default function TradePilotDashboard() {
       {/* Main Navigation Subheader */}
       <div className="bg-surface/80 border-b border-surfaceBorder px-4 py-1 flex items-center space-x-1 overflow-x-auto text-xs font-medium">
         {[
-          { id: "overview", label: "Overview", icon: Activity },
           { id: "options", label: "Options Scanner & Greeks", icon: Layers },
-          { id: "active", label: "Most Active Options", icon: Flame },
           { id: "niftyxo", label: "NIFTY EMA/SMA Cross", icon: Activity },
           { id: "mcxxo", label: "MCX EMA Cross", icon: Gem },
           { id: "usdix", label: "USD Index", icon: DollarSign },
@@ -1144,189 +1117,6 @@ export default function TradePilotDashboard() {
 
       {/* Main Content Area */}
       <main className="flex-1 p-4 overflow-y-auto">
-        {/* ======================= TAB 1: OVERVIEW ======================= */}
-        {activeTab === "overview" && (
-          <div className="space-y-4 max-w-7xl mx-auto">
-            {/* Top Metrics Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
-              {todayCard}
-              <div className="bg-surface border border-surfaceBorder rounded-lg p-3.5">
-                <div className="text-xs text-mutedText font-mono uppercase">Virtual Capital</div>
-                <div className="text-xl font-bold text-white mt-1 tabular-nums">
-                  ₹{paperAcct?.current_equity?.toLocaleString("en-IN") || "10,00,000.00"}
-                </div>
-                <div className="flex items-center justify-between text-xs mt-2 text-mutedText font-mono">
-                  <span>Free cash: ₹{paperAcct?.available_balance?.toLocaleString("en-IN", { maximumFractionDigits: 0 }) ?? "0"}</span>
-                  <span className="text-white font-semibold">
-                    Invested: ₹{paperAcct?.total_invested?.toLocaleString("en-IN", { maximumFractionDigits: 0 }) ?? "0"}
-                  </span>
-                </div>
-              </div>
-
-              <div className="bg-surface border border-warning/50 rounded-lg p-3.5">
-                <div className="text-xs text-mutedText font-mono uppercase">Invested Now</div>
-                <div className="text-xl font-bold text-white mt-1 tabular-nums">
-                  ₹{(paperAcct?.total_invested ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}
-                </div>
-                <div className="flex items-center justify-between text-xs mt-2 text-mutedText font-mono">
-                  <span>
-                    Worth now:{" "}
-                    <span className={(paperAcct?.current_value ?? 0) >= (paperAcct?.total_invested ?? 0) ? "text-bullish" : "text-bearish"}>
-                      ₹{(paperAcct?.current_value ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}
-                    </span>
-                  </span>
-                  <span>
-                    {paperAcct?.sizing_mode === "LOTS"
-                      ? `${paperAcct.lots_per_trade} lot${(paperAcct.lots_per_trade ?? 1) > 1 ? "s" : ""}/trade`
-                      : paperAcct?.capital_per_trade
-                      ? `₹${paperAcct.capital_per_trade.toLocaleString("en-IN", { maximumFractionDigits: 0 })}/trade`
-                      : "1% risk/trade"}
-                  </span>
-                </div>
-                <div className="text-xs mt-1 font-mono text-warning">
-                  Carried forward: {paperAcct?.carried_count ?? 0}
-                  {paperAcct?.carried_count ? ` (${inr0(paperAcct?.carried_invested)})` : ""}
-                </div>
-              </div>
-
-              <div className="bg-surface border border-surfaceBorder rounded-lg p-3.5">
-                <div className="text-xs text-mutedText font-mono uppercase">Unrealized P&L</div>
-                <div
-                  className={`text-xl font-bold mt-1 tabular-nums ${
-                    (paperAcct?.unrealized_pnl || 0) >= 0 ? "text-bullish" : "text-bearish"
-                  }`}
-                >
-                  {(paperAcct?.unrealized_pnl || 0) >= 0 ? "+" : ""}₹
-                  {paperAcct?.unrealized_pnl?.toFixed(2) || "0.00"}
-                </div>
-                <div className="flex items-center justify-between text-xs mt-2 text-mutedText font-mono">
-                  <span>Realized: ₹{paperAcct?.realized_pnl?.toFixed(2) || "0.00"}</span>
-                  <span>Open: {paperAcct?.open_positions_count || 0}</span>
-                </div>
-              </div>
-
-              <div className="bg-surface border border-surfaceBorder rounded-lg p-3.5">
-                <div className="text-xs text-mutedText font-mono uppercase">Paper Win Rate</div>
-                <div className="text-xl font-bold text-white mt-1 tabular-nums">
-                  {paperAcct?.win_rate_pct?.toFixed(1) || "0.0"}%
-                </div>
-                <div className="flex items-center justify-between text-xs mt-2 text-mutedText font-mono">
-                  <span>Trades: {paperAcct?.total_trades_count || 0}</span>
-                  <span>Profit Factor: {paperAcct?.profit_factor?.toFixed(2) || "1.0"}</span>
-                </div>
-              </div>
-
-            </div>
-
-            {/* Live index charts: NIFTY, BANK NIFTY, SENSEX */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-mutedText font-mono">Index charts · prices update every second from the live feed</span>
-                <div className="flex items-center gap-1 text-xs font-mono">
-                  {["1m", "3m", "5m", "15m"].map((tf) => (
-                    <button
-                      key={tf}
-                      onClick={() => setIndexTf(tf)}
-                      className={`px-2.5 py-1 rounded ${indexTf === tf ? "bg-bullish text-black font-bold" : "bg-surfaceHover text-mutedText hover:text-white"}`}
-                    >
-                      {tf}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="grid grid-cols-1 xl:grid-cols-3 gap-3">
-                {[
-                  { s: "NIFTY", l: "NIFTY 50" },
-                  { s: "BANKNIFTY", l: "BANK NIFTY" },
-                  { s: "SENSEX", l: "SENSEX" },
-                ].map((x) => (
-                  <IndexLiveChart key={x.s} symbol={x.s} label={x.l} timeframe={indexTf} live={liveIdx[x.s]} />
-                ))}
-              </div>
-            </div>
-
-            {/* Carried Forward Positions */}
-            <div className="bg-surface border border-warning/40 rounded-lg p-4">
-              <div className="flex items-center justify-between pb-3 border-b border-surfaceBorder mb-3">
-                <h3 className="font-bold text-sm text-white">
-                  Carried Forward Positions ({autoPositions.filter((p) => p.carried_forward).length})
-                </h3>
-                <span className="text-xs text-mutedText font-mono">
-                  Only High Volume runners are carried · any other leftover closes at the next market open
-                </span>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs font-mono">
-                  <thead className="bg-surfaceHover/80 text-mutedText uppercase">
-                    <tr>
-                      <th className="py-2.5 px-3">Symbol</th>
-                      <th className="py-2.5 px-3">Bought On</th>
-                      <th className="py-2.5 px-3">Held</th>
-                      <th className="py-2.5 px-3">Expiry</th>
-                      <th className="py-2.5 px-3">Qty</th>
-                      <th className="py-2.5 px-3">Entry → Now</th>
-                      <th className="py-2.5 px-3">Invested</th>
-                      <th className="py-2.5 px-3">SL / Target</th>
-                      <th className="py-2.5 px-3">P&L</th>
-                      <th className="py-2.5 px-3">Exit</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-surfaceBorder">
-                    {autoPositions
-                      .filter((p) => p.carried_forward)
-                      .map((pos) => (
-                        <tr key={pos.id} className="hover:bg-surfaceHover/50 transition">
-                          <td className="py-2.5 px-3 font-bold text-white whitespace-nowrap">
-                          {pos.symbol}
-                          {pos.live_status && (
-                            <span
-                              className={`ml-1.5 px-1 rounded text-[9px] font-bold ${pos.live_status === "FILLED" || pos.live_status === "PARTIAL" ? "bg-bearish text-onAccent" : "bg-surfaceHover text-mutedText"}`}
-                              title={`Live trading: ${pos.live_detail || `${pos.live_status}${pos.live_filled ? ` · ${pos.live_filled} held` : ""}`}`}
-                            >
-                              {pos.live_status === "FILLED" || pos.live_status === "PARTIAL" ? `LIVE ${pos.live_filled}` : `LIVE ${pos.live_status}`}
-                            </span>
-                          )}
-                          {(pos.entry_no ?? 1) > 1 && (
-                            <span className="ml-1.5 px-1 rounded text-[9px] font-bold bg-warning/15 text-warning" title="Bought again after a stop loss, on a fresh break of yesterday's high">
-                              RE-ENTRY #{pos.entry_no}
-                            </span>
-                          )}
-                        </td>
-                          <td className="py-2.5 px-3">{fmtDay(pos.opened_on)}</td>
-                          <td className="py-2.5 px-3 text-warning font-semibold">{heldLabel(pos.days_held)}</td>
-                          <td className="py-2.5 px-3">{fmtDay(pos.expiry)}</td>
-                          <td className="py-2.5 px-3 tabular-nums">
-                            {pos.quantity}
-                            {pos.lots ? <span className="text-mutedText"> ({pos.lots}L)</span> : null}
-                          </td>
-                          <td className="py-2.5 px-3 tabular-nums">
-                            {pos.entry_price.toFixed(2)} → <span className="text-white font-semibold">{pos.current_price.toFixed(2)}</span>
-                          </td>
-                          <td className="py-2.5 px-3 tabular-nums">{inr0(pos.invested_amount)}</td>
-                          <td className="py-2.5 px-3 tabular-nums">
-                            <span className="text-bearish">{slLabel(pos)}</span> /{" "}
-                            <span className="text-bullish">{targetCell(pos)}</span>
-                          </td>
-                          <td className={`py-2.5 px-3 font-bold tabular-nums ${pos.unrealized_pnl >= 0 ? "text-bullish" : "text-bearish"}`}>
-                            {pos.unrealized_pnl >= 0 ? "+" : ""}₹{pos.unrealized_pnl.toFixed(2)} ({pos.pnl_pct.toFixed(2)}%)
-                          </td>
-                          <td className="py-2.5 px-3">{exitButtons(pos)}</td>
-                        </tr>
-                      ))}
-                    {autoPositions.filter((p) => p.carried_forward).length === 0 && (
-                      <tr>
-                        <td colSpan={10} className="py-6 text-center text-mutedText text-xs font-mono">
-                          No positions carried forward. Today&apos;s buys appear here from the next trading day.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-        )}
-
         {/* ======================= TAB 5: OPTIONS SCANNER & GREEKS ======================= */}
         {activeTab === "options" && (
           <div className="space-y-4 max-w-7xl mx-auto">
@@ -1526,17 +1316,6 @@ export default function TradePilotDashboard() {
         {activeTab === "hvbtst" && (
           <div className="max-w-7xl mx-auto">
             <HvBtstPanel />
-          </div>
-        )}
-
-        {activeTab === "active" && (
-          <div className="max-w-7xl mx-auto">
-            <MostActiveOptions
-              onBuy={(c) => {
-                setTradePreset({ ...c, nonce: Date.now() });
-                setActiveTab("manual");
-              }}
-            />
           </div>
         )}
 
