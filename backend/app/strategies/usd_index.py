@@ -96,6 +96,58 @@ async def fetch(tf: str) -> dict:
     return {"bars": bars, "price": meta["regularMarketPrice"], "data_time": data_time}
 
 
+CHART_SECONDS = 15                  # the chart's Yahoo read is reused this long (several viewers, one request)
+_chart_cache: Dict[str, tuple] = {}
+
+
+async def chart_bars(tf: str, client_get=None) -> dict:
+    """Every candle for the chart, the one still forming included (Yahoo's aligned bars; the unaligned
+    trailing "latest" bar is folded into it), with Yahoo's last price and data time. Cached CHART_SECONDS."""
+    hit = _chart_cache.get(tf)
+    if hit and time.monotonic() - hit[0] < CHART_SECONDS:
+        return hit[1]
+    interval, rng = YAHOO_INTERVAL[tf]
+    if client_get is None:
+        async with httpx.AsyncClient(timeout=15, headers={"User-Agent": "Mozilla/5.0"}) as client:
+            r = await client.get(YAHOO_URL, params={"interval": interval, "range": rng})
+            r.raise_for_status()
+            res = r.json()["chart"]["result"][0]
+    else:
+        res = await client_get(interval, rng)
+    meta, q = res["meta"], res["indicators"]["quote"][0]
+    step = TIMEFRAMES[tf] * 60
+    bars: List[Bar] = []
+    for i, t in enumerate(res.get("timestamp") or []):
+        vals = [q[k][i] for k in ("open", "high", "low", "close")]
+        if None in vals:
+            continue
+        start = t - t % step
+        if bars and int(bars[-1].timestamp.timestamp()) == start:     # the trailing "latest" bar: same candle
+            b = bars[-1]
+            b.high, b.low, b.close = max(b.high, vals[1]), min(b.low, vals[2]), vals[3]
+        else:
+            bars.append(Bar(datetime.fromtimestamp(start, timezone.utc), *vals))
+    out = {"bars": bars, "price": float(meta["regularMarketPrice"]),
+           "data_time": datetime.fromtimestamp(meta["regularMarketTime"], timezone.utc)}
+    _chart_cache[tf] = (time.monotonic(), out)
+    return out
+
+
+def chart_lines(bars: List[Bar], tf: str, fast: int, slow: int) -> dict:
+    """EMA lines and the crosses on them (a cross is marked on the candle where it closed)."""
+    closes = [b.close for b in bars]
+    f, s = ema(closes, fast), ema(closes, slow)
+    t = [int(b.timestamp.timestamp()) for b in bars]
+    crosses = []
+    for i in range(slow, len(bars) - 1):          # the last candle is still forming: not a cross yet
+        before, now = f[i - 1] - s[i - 1], f[i] - s[i]
+        side = "LONG" if before <= 0 < now else "SHORT" if before >= 0 > now else None
+        if side:
+            crosses.append({"time": t[i], "side": side, "price": closes[i]})
+    return {"fast": [{"time": x, "value": round(v, 4)} for x, v in zip(t, f)][slow:],
+            "slow": [{"time": x, "value": round(v, 4)} for x, v in zip(t, s)][slow:], "crosses": crosses}
+
+
 def evaluate(bars: List[Bar], tf: str, fast: int = 9, slow: int = 18) -> Optional[dict]:
     """The EMAs now and the crosses of the last 24 hours, from completed bars."""
     if len(bars) < slow + 1:

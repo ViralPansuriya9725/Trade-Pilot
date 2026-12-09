@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { exitUsdIndex, fetchUsdIndex, setUsdIndexSettings, UsdIndex } from "@/lib/api";
 import { hhmm, when } from "@/components/McxAccount";
+import UsdIndexChart from "@/components/UsdIndexChart";
 
 const usd = (v: number | null | undefined, sign = false) =>
   v === null || v === undefined
@@ -183,6 +184,8 @@ export default function UsdIndexPanel() {
           </div>
         )}
       </div>
+
+      <UsdIndexChart strategyTf={d?.timeframe} />
 
       <div className="bg-surface border border-surfaceBorder rounded-lg p-4">
         <h3 className="font-bold text-white mb-2">Open position</h3>

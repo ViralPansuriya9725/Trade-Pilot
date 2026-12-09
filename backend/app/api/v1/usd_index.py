@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app.core.config import settings
-from app.strategies.usd_index import usd_index
+from app.strategies.usd_index import TIMEFRAMES, chart_bars, chart_lines, usd_index
 
 router = APIRouter(prefix="/usd-index", tags=["USD Index"])
 
@@ -22,6 +22,32 @@ class UsdIndexSettings(BaseModel):
 @router.get("")
 async def get_usd_index():
     return usd_index.snapshot(settings)
+
+
+@router.get("/chart")
+async def usd_index_chart(tf: Optional[str] = None, limit: int = 300):
+    """DXY candles (the forming one included), the EMA lines and their crosses, and the open trades' levels."""
+    tf = tf or usd_index.prefs.get("timeframe") or settings.USD_IX_TIMEFRAME
+    if tf not in TIMEFRAMES:
+        raise HTTPException(status_code=400, detail=f"timeframe must be one of {', '.join(TIMEFRAMES)}")
+    try:
+        data = await chart_bars(tf)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Yahoo DXY prices unavailable: {str(exc)[:150]}")
+    lines = chart_lines(data["bars"], tf, settings.USD_IX_FAST, settings.USD_IX_SLOW)
+    limit = max(50, min(limit, 1000))
+    bars = data["bars"][-limit:]
+    first = int(bars[0].timestamp.timestamp()) if bars else 0
+    keep = lambda rows: [r for r in rows if r["time"] >= first]
+    return {
+        "tf": tf, "fast_len": settings.USD_IX_FAST, "slow_len": settings.USD_IX_SLOW,
+        "price": data["price"], "data_time": data["data_time"].isoformat(),
+        "bars": [{"time": int(b.timestamp.timestamp()), "open": b.open, "high": b.high, "low": b.low, "close": b.close}
+                 for b in bars],
+        "fast": keep(lines["fast"]), "slow": keep(lines["slow"]), "crosses": keep(lines["crosses"]),
+        "positions": [{"side": p["side"], "entry": p["entry_price"], "stop_loss": p.get("stop_loss"),
+                       "target": p.get("target"), "contracts": p["contracts"]} for p in usd_index.positions],
+    }
 
 
 @router.post("/settings")

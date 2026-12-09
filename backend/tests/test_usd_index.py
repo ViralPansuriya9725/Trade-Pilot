@@ -148,3 +148,27 @@ def test_settings_are_checked(tmp_path):
 def test_paper_only():
     from app.brokers.live import PAPER_ONLY
     assert "USD_IX" in PAPER_ONLY
+
+
+def test_chart_bars_fold_the_trailing_bar_and_lines_mark_crosses():
+    import asyncio
+    from app.strategies import usd_index as ux
+    ux._chart_cache.clear()
+    base = 1_765_000_800 - 1_765_000_800 % 1800                       # aligned 30m
+    n = 40
+    closes = [100 + (i if i < 25 else 50 - i) * 0.1 for i in range(n)]   # up then down: one cross down
+    ts = [base + i * 1800 for i in range(n)] + [base + (n - 1) * 1800 + 600]   # trailing unaligned "latest" bar
+    cl = closes + [closes[-1] - 0.05]
+
+    async def get(interval, rng):
+        assert interval == "30m"
+        return {"meta": {"regularMarketPrice": cl[-1], "regularMarketTime": ts[-1]},
+                "timestamp": ts, "indicators": {"quote": [{"open": cl, "high": [c + .02 for c in cl],
+                                                           "low": [c - .1 for c in cl], "close": cl}]}}
+    data = asyncio.run(ux.chart_bars("30m", client_get=get))
+    assert len(data["bars"]) == n                                       # the trailing bar joined the last candle
+    assert data["bars"][-1].close == cl[-1] and data["bars"][-1].low == min(closes[-1] - .1, cl[-1] - .1)
+    lines = ux.chart_lines(data["bars"], "30m", 9, 18)
+    assert [c["side"] for c in lines["crosses"]] == ["SHORT"]
+    assert len(lines["fast"]) == len(lines["slow"]) == n - 18
+    assert asyncio.run(ux.chart_bars("30m", client_get=None)) is data   # cached: no second request

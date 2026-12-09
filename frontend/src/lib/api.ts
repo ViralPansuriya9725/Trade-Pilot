@@ -1214,6 +1214,26 @@ export interface UsdIndex {
   positions: UsdIndexPosition[]; history: UsdIndexTrade[];
 }
 
+export interface UsdIndexChartData {
+  tf: string;
+  fast_len: number;
+  slow_len: number;
+  price: number;
+  data_time: string;
+  bars: { time: number; open: number; high: number; low: number; close: number }[];
+  fast: { time: number; value: number }[];
+  slow: { time: number; value: number }[];
+  crosses: { time: number; side: "LONG" | "SHORT"; price: number }[];
+  positions: { side: "LONG" | "SHORT"; entry: number; stop_loss: number | null; target: number | null; contracts: number }[];
+}
+
+export async function fetchUsdIndexChart(tf?: string): Promise<UsdIndexChartData> {
+  const res = await fetch(`${API_BASE}/usd-index/chart${tf ? `?tf=${encodeURIComponent(tf)}` : ""}`, { cache: "no-store" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "DXY chart unavailable");
+  return data;
+}
+
 export async function fetchUsdIndex(): Promise<UsdIndex> {
   const res = await fetch(`${API_BASE}/usd-index`, { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to fetch USD Index");
