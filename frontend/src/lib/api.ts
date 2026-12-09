@@ -220,7 +220,7 @@ export interface McxCeSettings {
 
 /** Set one open trade's own target / stop loss in a strategy account. */
 export async function setStrategyLevels(
-  account: "mcx-chandelier" | "mcx-range" | "nifty-break" | "nifty-cross" | "mcx-cross",
+  account: "mcx-chandelier" | "mcx-range" | "nifty-break" | "nifty-cross" | "mcx-cross" | "skip-reverse",
   id: string,
   levels: { target?: number; stop_loss?: number; no_target?: boolean }
 ): Promise<{ message: string }> {
@@ -478,6 +478,47 @@ export async function setNiftyCrossSettings(body: Partial<McxCeSettings>): Promi
   return data;
 }
 
+export interface SkipReverseAction {
+  at: string;
+  symbol: string;
+  strategy: "PDH_BREAKOUT" | "PDL_BREAKDOWN" | "HV_ORB";
+  skipped: "CE" | "PE";       // what the main account would have bought
+  side: "CE" | "PE";          // what this account bought instead
+  reason: string;
+  group: string;
+  option: string | null;
+  action: string;
+}
+
+export interface SkipReverseRule { sl: number; tgt: number; trail: boolean; min_premium: number }
+
+export interface SkipReverse extends McxAccountData {
+  enabled: boolean;
+  market_open: boolean;
+  entry_start: string;
+  entry_cutoff: string;
+  exit: string;
+  amount: number;
+  rules: Record<string, SkipReverseRule>;
+  trail: { start: number; sl: number };
+  bought_today: number;
+  actions: SkipReverseAction[];
+  waiting: number;
+}
+
+export async function fetchSkipReverse(): Promise<SkipReverse> {
+  const res = await fetch(`${API_BASE}/paper/skip-reverse`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch Reverse Skips");
+  return res.json();
+}
+
+export async function exitSkipReverse(id: string): Promise<{ message: string }> {
+  const res = await fetch(`${API_BASE}/paper/skip-reverse/positions/${encodeURIComponent(id)}/exit`, { method: "POST" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Exit failed");
+  return data;
+}
+
 export async function exitNiftyCross(id: string): Promise<{ message: string }> {
   const res = await fetch(`${API_BASE}/paper/nifty-cross/positions/${encodeURIComponent(id)}/exit`, { method: "POST" });
   const data = await res.json().catch(() => ({}));
@@ -600,7 +641,7 @@ export async function fetchPositionChart(
   id: string,
   view: "option" | "stock",
   timeframe: string,
-  account: "main" | "mcx" | "mcxrb" | "nifty" | "niftyxo" | "mcxxo" = "main"
+  account: "main" | "mcx" | "mcxrb" | "nifty" | "niftyxo" | "mcxxo" | "skiprev" = "main"
 ): Promise<PositionChart> {
   const res = await fetch(`${API_BASE}/paper/positions/${encodeURIComponent(id)}/chart?view=${view}&timeframe=${timeframe}&account=${account}`, {
     cache: "no-store",

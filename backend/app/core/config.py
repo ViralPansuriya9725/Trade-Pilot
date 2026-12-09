@@ -228,6 +228,12 @@ class Settings(BaseSettings):
     NIFTY_XO_SL_PCT: float = 30.0           # safety stop on the premium; the opposite cross is the main exit
     NIFTY_XO_MIN_DAYS_TO_EXPIRY: int = 3
 
+    # Reverse Skips (PAPER ONLY, its own account, data/skip_reverse/): each new skipped PDH call, PDL put or
+    # High Volume signal buys the opposite ATM option with that strategy's stop loss and target.
+    # 9 Dec 2026 replay: the day's skips taken -Rs 1.25L, reversed +Rs 1.41L (one day only).
+    SKIP_REV_ENABLED: bool = True
+    SKIP_REV_CAPITAL: float = 1_000_000.0
+
     # MCX EMA 9 / EMA 18 crossover inside a price range (paper only, its own account, data/mcx_cross/).
     # Dec 2026 backtest, GOLDM + SILVERM held overnight: 1h +5.2L, 30m +3.9L, 15m +3.3L; squared off each
     # night every timeframe lost; CRUDEOIL lost every way. Timeframe and price ranges are picked on the panel.

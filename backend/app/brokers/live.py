@@ -43,7 +43,7 @@ IST = pytz.timezone("Asia/Kolkata")
 logger = logging.getLogger("tradepilot")
 
 LOG_PATH = Path(__file__).resolve().parents[2] / "data" / "live_orders.jsonl"
-PAPER_ONLY = ("MCX_RB", "NIFTY_BK", "NIFTY_XO", "MCX_XO", "USD_IX")      # strategies that may never place a real order
+PAPER_ONLY = ("MCX_RB", "NIFTY_BK", "NIFTY_XO", "MCX_XO", "USD_IX", "SKIP_REV")      # strategies that may never place a real order
 DEFAULT_MAX_ORDER_VALUE = 50000.0
 BUY_BUFFER, SELL_BUFFER = 0.02, 0.02
 FILL_WAIT_SECONDS = 30

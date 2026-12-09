@@ -26,6 +26,7 @@ class SkipLog:
         self.path = path
         self.day: str = ""
         self.rows: Dict[str, dict] = {}
+        self.listeners: List = []            # called with each new row (e.g. Reverse Skips); never with a repeat
         self._load()
 
     def _today(self, now: Optional[datetime] = None) -> str:
@@ -67,6 +68,11 @@ class SkipLog:
         else:
             self.rows[key] = {"key": key, "strategy": strategy, "symbol": symbol, "side": side,
                               "reason": reason, "first": t, "last": t, "count": 1}
+            for fn in self.listeners:
+                try:
+                    fn(self.rows[key], now)
+                except Exception:                # a listener never stops the skip being logged
+                    logger.exception("skip listener failed")
         self._save()
 
     def today(self) -> List[dict]:

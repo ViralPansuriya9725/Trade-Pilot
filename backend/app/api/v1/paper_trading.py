@@ -99,6 +99,17 @@ mcx_xo_engine = PaperTradingEngine(
     history_path=MCX_XO_HISTORY_FILE,
 )
 
+# Reverse Skips: each skipped main-account signal buys the opposite option, in its own paper account
+# (data/skip_reverse/). Paper only, never live.
+SKIP_REV_HISTORY_FILE = DEFAULT_HISTORY_FILE.parent / "skip_reverse" / "trade_history.jsonl"
+skip_rev_engine = PaperTradingEngine(
+    initial_capital=settings.SKIP_REV_CAPITAL,
+    history_path=SKIP_REV_HISTORY_FILE,
+)
+from app.paper_trading.skip_log import skip_log as _skip_log
+from app.strategies.skip_reverse import skip_reverse as _skip_rev
+_skip_log.listeners.append(_skip_rev.on_skip)
+
 
 @router.get("/account", response_model=PaperAccountSummary)
 async def get_paper_account(source: str = "all"):
@@ -383,7 +394,8 @@ async def get_position_chart(position_id: str, view: str = "option", timeframe: 
     from app.providers.factory import get_market_data_provider
     from app.strategies.hv_orb import IST
     engine = {"mcx": mcx_ce_engine, "mcxrb": mcx_rb_engine, "nifty": nifty_bk_engine,
-              "niftyxo": nifty_xo_engine, "mcxxo": mcx_xo_engine}.get(account, paper_engine)
+              "niftyxo": nifty_xo_engine, "mcxxo": mcx_xo_engine,
+              "skiprev": skip_rev_engine}.get(account, paper_engine)
     pos = engine.positions.get(position_id)
     if not pos or pos.get("status") != "OPEN":
         raise HTTPException(status_code=404, detail="Position not open")
@@ -717,6 +729,29 @@ async def set_nifty_cross_timeframe(body: TimeframeBody):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"status": "SUCCESS", "message": f"NIFTY cross now on {body.timeframe} candles.", "timeframe": body.timeframe}
+
+
+@router.get("/skip-reverse")
+async def skip_reverse_status():
+    """Reverse Skips: rules, today's skips and what this account did, its account, positions and history."""
+    out = _skip_rev.snapshot(settings)
+    out["account"] = _mcx_account(skip_rev_engine)
+    out["positions"] = [_mcx_ce_position(p) for p in skip_rev_engine.positions.values() if p["status"] == "OPEN"]
+    out["history"] = list(reversed(skip_rev_engine.closed_trades))[:300]
+    return out
+
+
+@router.post("/skip-reverse/positions/{position_id}/levels")
+async def skip_reverse_levels(position_id: str, body: ExitLevels):
+    return _set_levels(skip_rev_engine, position_id, body)
+
+
+@router.post("/skip-reverse/positions/{position_id}/exit")
+async def skip_reverse_exit(position_id: str, portion: str = "all"):
+    ok, msg = skip_rev_engine.manual_exit(position_id, portion)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"status": "SUCCESS", "message": msg}
 
 
 @router.post("/nifty-cross/positions/{position_id}/exit")
