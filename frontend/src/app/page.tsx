@@ -137,6 +137,22 @@ export default function TradePilotDashboard() {
     localStorage.setItem("tp.tabNames", JSON.stringify(next));
     setRenaming(null);
   }
+  // Your own tab order (drag a tab onto another to move it; kept in this browser)
+  const [tabOrder, setTabOrder] = useState<string[]>([]);
+  const [dragTab, setDragTab] = useState<string | null>(null);
+  const [dropTab, setDropTab] = useState<string | null>(null);
+  useEffect(() => {
+    try {
+      setTabOrder(JSON.parse(localStorage.getItem("tp.tabOrder") || "[]"));
+    } catch {}
+  }, []);
+  function moveTab(ids: string[], from: string, to: string) {
+    if (from === to) return;
+    const next = ids.filter((x) => x !== from);
+    next.splice(next.indexOf(to) + (ids.indexOf(from) < ids.indexOf(to) ? 1 : 0), 0, from);
+    setTabOrder(next);
+    localStorage.setItem("tp.tabOrder", JSON.stringify(next));
+  }
   // contract to open pre-filled in Manual Trading
   const [tradePreset, setTradePreset] = useState<TradePreset | null>(null);
 
@@ -1102,7 +1118,11 @@ export default function TradePilotDashboard() {
           { id: "skiprev", label: "Reverse Skips", icon: RefreshCw },
           { id: "brokers", label: "Brokers", icon: Briefcase },
           { id: "settings", label: "API & Daily Routine", icon: ExternalLink },
-        ].map((tab) => {
+        ]
+          .map((tab, i, all) => ({ tab, rank: tabOrder.includes(tab.id) ? tabOrder.indexOf(tab.id) : tabOrder.length + i, all }))
+          .sort((a, b) => a.rank - b.rank)
+          .map(({ tab }, _i, sorted) => {
+          const ids = sorted.map((x) => x.tab.id);
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
           if (renaming?.id === tab.id)
@@ -1131,8 +1151,31 @@ export default function TradePilotDashboard() {
                 setActiveTab(tab.id as any);
               }}
               onDoubleClick={() => setRenaming({ id: tab.id, text: tabNames[tab.id] ?? tab.label })}
-              title={tabNames[tab.id] ? `${tab.label} · double-click to rename` : "Double-click to rename"}
+              title={`${tabNames[tab.id] ? `${tab.label} · ` : ""}double-click to rename · drag to move`}
+              draggable
+              onDragStart={(e) => {
+                setDragTab(tab.id);
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData("text/plain", tab.id);
+              }}
+              onDragOver={(e) => {
+                if (!dragTab) return;
+                e.preventDefault();
+                if (dropTab !== tab.id) setDropTab(tab.id);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (dragTab) moveTab(ids, dragTab, tab.id);
+                setDragTab(null);
+                setDropTab(null);
+              }}
+              onDragEnd={() => {
+                setDragTab(null);
+                setDropTab(null);
+              }}
               className={`flex items-center space-x-1.5 px-3 py-1.5 rounded transition whitespace-nowrap ${
+                dragTab === tab.id ? "opacity-40" : ""
+              } ${dropTab === tab.id && dragTab !== tab.id ? "ring-1 ring-bullish" : ""} ${
                 isActive
                   ? "bg-surfaceHover text-white font-semibold border-b-2 border-bullish"
                   : "text-mutedText hover:text-lightText hover:bg-surfaceHover/50"
@@ -1148,6 +1191,21 @@ export default function TradePilotDashboard() {
             </button>
           );
         })}
+        {(tabOrder.length > 0 || Object.keys(tabNames).length > 0) && (
+          <button
+            onClick={() => {
+              if (!confirm("Put every tab back to its original name and position?")) return;
+              setTabOrder([]);
+              setTabNames({});
+              localStorage.removeItem("tp.tabOrder");
+              localStorage.removeItem("tp.tabNames");
+            }}
+            title="Original tab names and order"
+            className="ml-2 px-2 py-1 rounded text-[10px] text-mutedText border border-surfaceBorder hover:text-white whitespace-nowrap"
+          >
+            Reset tabs
+          </button>
+        )}
       </div>
 
       {/* Main Content Area */}
