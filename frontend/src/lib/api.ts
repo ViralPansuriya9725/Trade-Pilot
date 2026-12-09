@@ -513,6 +513,7 @@ export interface SkipReplay {
   exit_time?: string;
   lots?: number;
   quantity?: number;
+  invested?: number;          // premium paid x quantity
   net_pnl?: number;
   pnl_pct?: number;
   reverse?: SkipReplay;       // the same skip replayed as the opposite option
@@ -528,8 +529,8 @@ export interface SkippedReplay {
   day: string;
   updated: string | null;
   running: boolean;
-  total: { signals: number; priced: number; wins: number; net_pnl: number; open: number; not_priced: number };
-  reverse?: { priced: number; wins: number; net_pnl: number; open: number };
+  total: { signals: number; priced: number; wins: number; net_pnl: number; open: number; not_priced: number; invested?: number };
+  reverse?: { priced: number; wins: number; net_pnl: number; open: number; invested?: number };
   groups: {
     group: string; trades: number; wins: number; net_pnl: number; open: number;
     rev_trades?: number; rev_wins?: number; rev_net_pnl?: number; rev_open?: number;

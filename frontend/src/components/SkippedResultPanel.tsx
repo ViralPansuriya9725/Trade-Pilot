@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { fetchSkippedReplay, SkipReplay, SkippedReplay } from "@/lib/api";
 
 const inr = (v: number) => `${v >= 0 ? "+" : "−"}₹${Math.abs(Math.round(v)).toLocaleString("en-IN")}`;
+const amt = (v?: number) => (v === undefined || v === null ? "—" : `₹${Math.round(v).toLocaleString("en-IN")}`);
 const tone = (v: number) => (v > 0 ? "text-bullish" : v < 0 ? "text-bearish" : "text-mutedText");
 const STRAT: Record<string, string> = { PDH_BREAKOUT: "PDH call", PDL_BREAKDOWN: "PDL put", HV_ORB: "High Volume" };
 const FILTERS = ["ALL", "PDH_BREAKOUT", "PDL_BREAKDOWN", "HV_ORB"] as const;
@@ -66,7 +67,7 @@ export default function SkippedResultPanel() {
 
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <Card label="If all were taken" value={t ? inr(t.net_pnl) : "…"} cls={t ? tone(t.net_pnl) : undefined}
-              sub={t ? `net after charges · ${t.open} still running` : undefined} />
+              sub={t ? `net after charges · invested ${amt(t.invested)}${t.open ? ` · ${t.open} running` : ""}` : undefined} />
         <Card label="Trades it could buy" value={t ? `${t.priced}` : "…"} sub={t ? `of ${t.signals} skipped signals` : undefined} />
         <Card label="Win rate" value={t && t.priced ? `${((100 * t.wins) / t.priced).toFixed(0)}%` : "—"}
               sub={t ? `${t.wins} won / ${t.priced - t.wins} lost` : undefined} />
@@ -74,7 +75,7 @@ export default function SkippedResultPanel() {
               cls={t ? (t.net_pnl < 0 ? "text-bullish" : t.net_pnl > 0 ? "text-bearish" : undefined) : undefined}
               sub={t ? `${t.not_priced} not priced (cheap, old or no option price)` : undefined} />
         <Card label="If reversed" value={rv ? inr(rv.net_pnl) : "…"} cls={rv ? tone(rv.net_pnl) : undefined}
-              sub={rv ? `opposite option · ${rv.priced} trades · ${rv.priced ? ((100 * rv.wins) / rv.priced).toFixed(0) : 0}% won${rv.open ? ` · ${rv.open} running` : ""}` : undefined} />
+              sub={rv ? `opposite option · invested ${amt(rv.invested)} · ${rv.priced} trades · ${rv.priced ? ((100 * rv.wins) / rv.priced).toFixed(0) : 0}% won${rv.open ? ` · ${rv.open} running` : ""}` : undefined} />
       </div>
 
       <div className="bg-surface border border-surfaceBorder rounded-lg p-4">
@@ -131,10 +132,12 @@ export default function SkippedResultPanel() {
                 <th className="py-1 px-2">Strategy</th>
                 <th className="py-1 px-2">Skipped because</th>
                 <th className="py-1 px-2">Option</th>
+                <th className="py-1 px-2 text-right">Invested</th>
                 <th className="py-1 px-2 text-right">Buy → sell</th>
                 <th className="py-1 px-2">Exit</th>
                 <th className="py-1 px-2 text-right">Result</th>
                 <th className="py-1 px-2 border-l border-surfaceBorder">Reversed option</th>
+                <th className="py-1 px-2 text-right">Invested</th>
                 <th className="py-1 px-2 text-right">Buy → sell</th>
                 <th className="py-1 px-2 text-right">Reversed</th>
               </tr>
@@ -150,6 +153,9 @@ export default function SkippedResultPanel() {
                     <td className={`py-1.5 px-2 ${r.side === "CALL" ? "text-bullish" : "text-bearish"}`}>{STRAT[r.strategy] ?? r.strategy}</td>
                     <td className="py-1.5 px-2 text-mutedText">{r.reason}</td>
                     <td className="py-1.5 px-2 whitespace-nowrap">{x?.option ?? "—"}</td>
+                    <td className="py-1.5 px-2 text-right whitespace-nowrap" title={x?.lots ? `${x.lots} lot(s) · ${x.quantity} qty` : undefined}>
+                      {amt(x?.invested)}
+                    </td>
                     <td className="py-1.5 px-2 text-right whitespace-nowrap">
                       {x?.entry !== undefined ? `${x.entry} → ${x.exit}` : "—"}
                       {x?.pnl_pct !== undefined && <span className={`ml-1 ${tone(x.pnl_pct)}`}>({x.pnl_pct > 0 ? "+" : ""}{x.pnl_pct}%)</span>}
@@ -161,6 +167,9 @@ export default function SkippedResultPanel() {
                       <Result x={x} />
                     </td>
                     <td className="py-1.5 px-2 whitespace-nowrap border-l border-surfaceBorder">{y?.option ?? "—"}</td>
+                    <td className="py-1.5 px-2 text-right whitespace-nowrap" title={y?.lots ? `${y.lots} lot(s) · ${y.quantity} qty` : undefined}>
+                      {amt(y?.invested)}
+                    </td>
                     <td className="py-1.5 px-2 text-right whitespace-nowrap">
                       {y?.entry !== undefined ? `${y.entry} → ${y.exit}` : "—"}
                       {y?.exit_reason && <span className="ml-1 text-mutedText">{y.exit_reason === "OPEN" ? "running" : y.exit_reason}</span>}
@@ -173,7 +182,7 @@ export default function SkippedResultPanel() {
               })}
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={11} className="py-4 text-center text-mutedText">No skipped signals today.</td>
+                  <td colSpan={13} className="py-4 text-center text-mutedText">No skipped signals today.</td>
                 </tr>
               )}
             </tbody>

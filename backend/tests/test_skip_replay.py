@@ -110,6 +110,8 @@ def test_refresh_and_report_with_a_fake_provider():
     assert rep["reverse"]["priced"] == 2 and rep["reverse"]["wins"] == 1
     assert rep["reverse"]["net_pnl"] == rep["total"]["net_pnl"]                # same two premiums, swapped
     assert sum(g["rev_trades"] for g in rep["groups"]) == 2
+    assert a["replay"]["invested"] == a["replay"]["entry"] * a["replay"]["quantity"]
+    assert rep["total"]["invested"] == a["replay"]["invested"] + bb["replay"]["invested"] == rep["reverse"]["invested"]
     assert all(c[2] == 75 for c in Hist.calls)                                # today's minutes only (09:15 -> 10:30)
     n = len(Hist.calls)
     asyncio.run(r.refresh(prov, rows, CFG, FREE, now))                       # finished replays are kept

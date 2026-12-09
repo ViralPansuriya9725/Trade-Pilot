@@ -86,7 +86,8 @@ def simulate(bars: List[tuple], hm: str, lot: int, rules: dict, amount: float, c
     px, why, at = out
     pnl = (px - raw) * qty - charges("BUY", raw, qty) - charges("SELL", px, qty)
     return {"status": "DONE" if why != "OPEN" else "OPEN", "entry": round(raw, 2), "exit": round(px, 2),
-            "exit_reason": why, "exit_time": at, "lots": lots, "quantity": qty, "net_pnl": round(pnl, 2),
+            "exit_reason": why, "exit_time": at, "lots": lots, "quantity": qty, "invested": round(raw * qty, 2),
+            "net_pnl": round(pnl, 2),
             "pnl_pct": round((px / raw - 1) * 100, 1)}
 
 
@@ -211,10 +212,12 @@ class SkipReplay:
         return {"day": self.day, "updated": self.updated.isoformat() if self.updated else None, "running": self.running,
                 "total": {"signals": len(out), "priced": len(priced), "wins": sum(p["net_pnl"] > 0 for p in priced),
                           "net_pnl": round(sum(p["net_pnl"] for p in priced), 2),
+                          "invested": round(sum(p.get("invested", 0) for p in priced), 2),
                           "open": sum(p["status"] == "OPEN" for p in priced),
                           "not_priced": len(out) - len(priced)},
                 "reverse": {"priced": len(rev), "wins": sum(p["net_pnl"] > 0 for p in rev),
                             "net_pnl": round(sum(p["net_pnl"] for p in rev), 2),
+                            "invested": round(sum(p.get("invested", 0) for p in rev), 2),
                             "open": sum(p["status"] == "OPEN" for p in rev)},
                 "groups": sorted(groups.values(), key=lambda g: g["net_pnl"], reverse=True),
                 "rows": sorted(out, key=lambda x: x["first"])}
