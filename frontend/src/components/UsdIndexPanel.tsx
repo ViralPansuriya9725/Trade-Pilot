@@ -16,6 +16,7 @@ const MARKETS: { key: UsdMarket; label: string }[] = [
   { key: "xau", label: "Gold · XAUUSD" },
 ];
 const MARKET_KEY = "tp.usdMarket";
+const pct = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)}%`;
 const tone = (v: number | null | undefined) => (!v ? "text-white" : v > 0 ? "text-bullish" : "text-bearish");
 
 function Card({ label, value, cls = "text-white", sub }: { label: string; value: string; cls?: string; sub?: string }) {
@@ -115,12 +116,13 @@ export default function UsdIndexPanel() {
         ))}
         <span className="text-[10px] text-mutedText ml-1">each market has its own $ account and settings</span>
       </div>
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
         <Card label="Equity" value={usd(a?.equity)} sub={a ? `capital ${usd(a.capital)}` : undefined} />
         <Card label="Today" value={usd(a?.today, true)} cls={tone(a?.today)} />
         <Card label="Open P&L" value={usd(a?.unrealized, true)} cls={tone(a?.unrealized)} />
         <Card label="Booked P&L" value={usd(a?.realized, true)} cls={tone(a?.realized)}
           sub={a ? `${a.trades} trade(s)${a.win_rate !== null ? ` · ${a.win_rate}% won` : ""}` : undefined} />
+        <Card label="Invested" value={usd(a?.invested)} sub={a ? `controls ${usd(a.exposure)}` : undefined} />
         <Card label="Free cash" value={usd(a?.free_cash)} />
       </div>
 
@@ -228,7 +230,8 @@ export default function UsdIndexPanel() {
           <table className="w-full text-xs font-mono">
             <thead className="text-mutedText text-left">
               <tr>
-                <th>Side</th><th>Contracts</th><th>Entry</th><th>Now</th><th>Stop</th><th>Target</th><th>Opened</th><th>P&L</th><th />
+                <th>Side</th><th>Contracts</th><th title="Margin set aside for this trade">Invested</th><th title="What the contracts control at today's price">Value</th>
+                <th>Entry</th><th>Now</th><th>Stop</th><th>Target</th><th>Opened</th><th>P&L</th><th>Return</th><th />
               </tr>
             </thead>
             <tbody>
@@ -236,12 +239,15 @@ export default function UsdIndexPanel() {
                 <tr key={p.id} className="border-t border-surfaceBorder">
                   <td className={p.side === "LONG" ? "text-bullish font-bold" : "text-bearish font-bold"}>{p.side}</td>
                   <td>{p.contracts}</td>
+                  <td>{usd(p.invested)}</td>
+                  <td>{usd(p.value)}</td>
                   <td>{pts(p.entry_price)}</td>
                   <td>{pts(p.current_price)}</td>
                   <td>{pts(p.stop_loss)}</td>
                   <td>{pts(p.target)}</td>
                   <td>{when(p.opened_at)}</td>
                   <td className={tone(p.pnl)}>{usd(p.pnl, true)}</td>
+                  <td className={tone(p.pnl)}>{p.pnl != null && p.invested ? pct((100 * p.pnl) / p.invested) : "—"}</td>
                   <td>
                     <button onClick={() => exit(p.id)} className="px-2 py-0.5 rounded border border-bearish/40 text-bearish text-[10px] font-bold">
                       Exit
@@ -262,7 +268,8 @@ export default function UsdIndexPanel() {
           <table className="w-full text-xs font-mono">
             <thead className="text-mutedText text-left">
               <tr>
-                <th>Side</th><th>Contracts</th><th>Entry</th><th>Exit</th><th>Opened</th><th>Closed</th><th>Reason</th><th>P&L</th>
+                <th>Side</th><th>Contracts</th><th title="Margin set aside for this trade">Invested</th><th>Entry</th><th>Exit</th><th>Opened</th>
+                <th>Closed</th><th>Reason</th><th>P&L</th><th>Return</th>
               </tr>
             </thead>
             <tbody>
@@ -270,12 +277,14 @@ export default function UsdIndexPanel() {
                 <tr key={t.id + t.closed_at} className="border-t border-surfaceBorder">
                   <td className={t.side === "LONG" ? "text-bullish" : "text-bearish"}>{t.side}</td>
                   <td>{t.contracts}</td>
+                  <td>{usd(t.invested)}</td>
                   <td>{pts(t.entry_price)}</td>
                   <td>{pts(t.exit_price)}</td>
                   <td>{when(t.opened_at)}</td>
                   <td>{when(t.closed_at)}</td>
                   <td>{t.exit_reason}</td>
                   <td className={tone(t.pnl)}>{usd(t.pnl, true)}</td>
+                  <td className={tone(t.pnl)}>{t.return_pct != null ? pct(t.return_pct) : "—"}</td>
                 </tr>
               ))}
             </tbody>

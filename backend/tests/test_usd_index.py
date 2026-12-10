@@ -224,3 +224,19 @@ def test_nasdaq_is_one_micro_contract_at_2_dollars_a_point(tmp_path):
     assert nq.free_cash() == 10_000 - 3000 - 2.5
     assert nq.close(pos["id"], 26_050.0, T0, "MANUAL_EXIT")["pnl"] == 50 * 2.0 - 5.0
     assert set(mod.MARKETS) == {"nq", "btc", "eth", "xau"}
+
+
+def test_invested_amount_is_the_margin_set_aside(tmp_path):
+    nq = mod.UsdIndex(tmp_path / "nq", mod.NQ)
+    nq.load(CFG)
+    nq.prefs["contracts"] = 2
+    nq.price = 26_100.0
+    nq.open("LONG", 26_000.0, T0, "test")
+    snap = nq.snapshot(CFG, now=T0)
+    pos = snap["positions"][0]
+    assert pos["invested"] == 6000 and pos["entry_value"] == 104_000 and pos["value"] == 104_400
+    assert snap["account"]["invested"] == 6000 and snap["account"]["exposure"] == 104_400
+    nq.close(pos["id"], 26_100.0, T0, "MANUAL_EXIT")
+    t = nq.snapshot(CFG, now=T0)["history"][0]
+    assert t["invested"] == 6000 and t["return_pct"] == round(100 * (200 * 2 - 10) / 6000, 2)
+    assert nq.snapshot(CFG, now=T0)["account"]["invested"] == 0

@@ -513,7 +513,11 @@ class UsdIndex:
                     or ("being confirmed" if now - x["at"] < timedelta(seconds=FRESH_SECONDS)
                         else "came while TradePilot was not running")}
                    for x in s.get("crosses", [])]
-        positions = [{**p, "current_price": price, "pnl": round(self._pnl(p, price) - p["fees"], 2) if price else None}
+        # invested = the money set aside for the trade (margin); value = what the contracts control (notional)
+        inv = lambda t: round(t["contracts"] * i.margin, 2)
+        value = lambda t, px: round(px * t["contracts"] * i.point_value, 2) if px else None
+        positions = [{**p, "current_price": price, "pnl": round(self._pnl(p, price) - p["fees"], 2) if price else None,
+                      "invested": inv(p), "entry_value": value(p, p["entry_price"]), "value": value(p, price)}
                      for p in self.positions]
         unreal = sum(p["pnl"] or 0 for p in positions)
         today = now.astimezone(IST).date().isoformat()
@@ -539,10 +543,15 @@ class UsdIndex:
                               if self.last_join else None),
                 "account": {"capital": capital, "balance": round(self.balance, 2),
                             "equity": round(self.balance + unreal, 2), "free_cash": round(self.free_cash(), 2),
+                            "invested": round(sum(p["invested"] for p in positions), 2),
+                            "exposure": round(sum(p["value"] or 0 for p in positions), 2),
                             "realized": round(realized, 2), "unrealized": round(unreal, 2),
                             "today": round(today_pnl + unreal, 2), "trades": len(self.history),
                             "win_rate": round(100 * len(wins) / len(self.history), 1) if self.history else None},
-                "positions": positions, "history": list(reversed(self.history))[:300]}
+                "positions": positions,
+                "history": [{**t, "invested": inv(t), "entry_value": value(t, t["entry_price"]),
+                             "return_pct": round(100 * t["pnl"] / inv(t), 2) if inv(t) else None}
+                            for t in list(reversed(self.history))[:300]]}
 
 
 usd_index = UsdIndex()                                       # DXY: no longer runs; its record stays in data/usd_index/

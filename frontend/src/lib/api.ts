@@ -1205,10 +1205,12 @@ export interface UsdIndexCross { at: string; side: "LONG" | "SHORT"; price: numb
 export interface UsdIndexPosition {
   id: string; side: "LONG" | "SHORT"; contracts: number; entry_price: number; stop_loss: number | null; target: number | null;
   opened_at: string; fees: number; current_price: number | null; pnl: number | null;
+  invested: number; entry_value: number; value: number | null;
 }
 export interface UsdIndexTrade {
   id: string; side: "LONG" | "SHORT"; contracts: number; entry_price: number; exit_price: number; opened_at: string;
   closed_at: string; exit_reason: string; fees: number; pnl: number;
+  invested: number; entry_value: number; return_pct: number | null;
 }
 export interface UsdIndexSettings { contracts: number; sl_points: number; target_points: number; capital: number }
 export interface UsdIndex {
@@ -1218,7 +1220,8 @@ export interface UsdIndex {
   bar_close: string | null; error: string | null; timeframe: string; timeframes: { value: string; backtest: string }[];
   settings: UsdIndexSettings; point_value: number; fee: number; margin: number; crosses: UsdIndexCross[];
   sat_out: "LONG" | "SHORT" | null; last_join: { at: string; action: string } | null;
-  account: { capital: number; balance: number; equity: number; free_cash: number; realized: number; unrealized: number;
+  account: { capital: number; balance: number; equity: number; free_cash: number; invested: number; exposure: number;
+             realized: number; unrealized: number;
              today: number; trades: number; win_rate: number | null };
   positions: UsdIndexPosition[]; history: UsdIndexTrade[];
 }
