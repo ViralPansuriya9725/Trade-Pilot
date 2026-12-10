@@ -22,7 +22,7 @@ from app.api.v1.swifttrend import router as swifttrend_router, _st_engine, _sign
 from app.api.v1.options import router as options_router
 from app.api.v1.usd_index import router as usd_index_router
 from app.api.v1.paper_trading import router as paper_router, paper_engine, mcx_ce_engine, mcx_rb_engine, nifty_bk_engine, \
-    nifty_xo_engine, mcx_xo_engine, skip_rev_engine, hv_engine, manual_engine
+    nifty_xo_engine, mcx_xo_engine, skip_rev_engine, hv_engine, manual_engine, hv_panel
 from app.api.v1.charts import router as charts_router
 from app.api.v1.backtest import router as backtest_router
 from app.api.v1.system import router as system_router
@@ -653,7 +653,7 @@ async def live_broadcast_worker():
                         if settings.PDH_BUY_STOCK and not settings.OPTIONS_ONLY:
                             await _enter_breakout_stock(sym, event, q.ltp)
                 await _process_pending_breakouts(provider, now_ist, scan_quotes)
-                if settings.HV_ORB_ENABLED:
+                if settings.HV_ORB_ENABLED and hv_panel.active:      # off after the panel's Close
                     await _hv_orb_check(provider, now_ist, scan_quotes)
             await _manage_option_positions(provider, now_ist)
             await _manage_option_positions(provider, now_ist, mcx_ce_engine)   # MCX Chandelier's own account

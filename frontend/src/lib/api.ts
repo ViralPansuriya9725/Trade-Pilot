@@ -1158,6 +1158,7 @@ export interface HvBtstRow {
 
 export interface HvBtst {
   enabled: boolean;
+  active: boolean;
   min_rvol: number;
   require_nifty: boolean;
   nifty_calls?: boolean;
@@ -1173,6 +1174,14 @@ export interface HvBtst {
   positions: HvBtstRow[];
   history: ClosedTrade[];
   account?: McxAccountData["account"];   // its own paper account, apart from the Paper Trading Terminal
+}
+
+/** The High Volume BTST panel's Close (exit its trades, no new buys) or Resume. */
+export async function setHvBtstActive(active: boolean): Promise<{ message: string }> {
+  const res = await fetch(`${API_BASE}/paper/hv-btst/${active ? "resume" : "close"}`, { method: "POST" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Could not change High Volume BTST");
+  return data;
 }
 
 export async function exitHvBtst(id: string, portion: "all" | "half" = "all"): Promise<{ message: string }> {

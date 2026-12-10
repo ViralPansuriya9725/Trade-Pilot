@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { CandlestickChart, LineChart } from "lucide-react";
-import { exitHvBtst, fetchHvBtst, HvBtst, HvBtstRow, HvBtstSettings, setHvBtstSettings } from "@/lib/api";
+import { exitHvBtst, fetchHvBtst, HvBtst, HvBtstRow, HvBtstSettings, setHvBtstActive, setHvBtstSettings } from "@/lib/api";
 import PositionChartModal from "@/components/PositionChartModal";
 import HighVolumeStocks from "@/components/HighVolumeStocks";
 
@@ -129,6 +129,31 @@ export default function HvBtstPanel() {
           </h3>
           {s && (
             <div className="flex gap-2">
+              {d &&
+                (d.active ? (
+                  <button
+                    disabled={busy}
+                    onClick={() => {
+                      const n = d.positions.length;
+                      const live = d.positions.some((p) => p.live);
+                      if (!confirm(`Close High Volume BTST?\n\n${n ? `Its ${n} open trade(s) will be sold now at the current price${live ? " (real orders too)" : ""}, and n` : "N"}o new High Volume trades will be bought until you press Resume.`)) return;
+                      run(() => setHvBtstActive(false));
+                    }}
+                    className="px-3 py-1 rounded border border-bearish/50 bg-bearish/10 text-bearish text-[11px] font-mono font-bold"
+                    title="Sell this panel's open trade(s) now and buy no new High Volume trades until you resume"
+                  >
+                    ✕ Close High Volume
+                  </button>
+                ) : (
+                  <button
+                    disabled={busy}
+                    onClick={() => run(() => setHvBtstActive(true))}
+                    className="px-3 py-1 rounded border border-bullish/50 bg-bullish/10 text-bullish text-[11px] font-mono font-bold"
+                    title="Let High Volume BTST buy again from the next signal"
+                  >
+                    ▶ Resume High Volume
+                  </button>
+                ))}
               <Switch on={s.runner} label="Part booking" onClick={() => run(() => setHvBtstSettings({ runner: !s.runner }))} />
               <Switch
                 on={s.carry}

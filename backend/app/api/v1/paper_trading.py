@@ -118,6 +118,9 @@ hv_engine = PaperTradingEngine(
     history_path=HV_BTST_HISTORY_FILE,
 )
 hv_engine.half_book = True
+from app.paper_trading.panel_switch import PanelSwitch
+hv_panel = PanelSwitch(HV_BTST_HISTORY_FILE.parent / "panel.json", "High Volume BTST")   # the panel's Close / Resume
+_is_hv = lambda p: p.get("strategy") == "HV_ORB"
 
 # Manual Trading: the trades you place yourself, in their own paper account (data/manual/), shown only on the
 # Manual Trading tab. Attached to Live Trading like before (the "manual" switch on the Brokers tab).
@@ -917,7 +920,7 @@ async def get_high_volume():
     for row in out["calls"] + out["puts"]:
         row["traded"] = hv_orb.traded_today(row["symbol"], now.date())
     out["auto_trade"] = {
-        "enabled": settings.HV_ORB_ENABLED, "min_rvol": settings.HV_ORB_MIN_RVOL,
+        "enabled": settings.HV_ORB_ENABLED and hv_panel.active, "min_rvol": settings.HV_ORB_MIN_RVOL,
         "require_nifty": settings.HV_ORB_NIFTY_CALLS or settings.HV_ORB_NIFTY_PUTS,
         "nifty_calls": settings.HV_ORB_NIFTY_CALLS, "nifty_puts": settings.HV_ORB_NIFTY_PUTS, "sl_pct": settings.HV_ORB_SL_PCT,
         "target_pct": settings.HV_ORB_TARGET_PCT, "min_premium": settings.HV_ORB_MIN_PREMIUM,
@@ -1006,7 +1009,7 @@ async def get_hv_btst():
     closed = sorted((t for t in hv_engine.closed_trades if is_hv(t)),
                     key=lambda t: str(t.get("closed_at") or ""), reverse=True)
     return {
-        "enabled": settings.HV_ORB_ENABLED, "min_rvol": settings.HV_ORB_MIN_RVOL,
+        "enabled": settings.HV_ORB_ENABLED, "active": hv_panel.active, "min_rvol": settings.HV_ORB_MIN_RVOL,
         "require_nifty": settings.HV_ORB_NIFTY_CALLS or settings.HV_ORB_NIFTY_PUTS,
         "nifty_calls": settings.HV_ORB_NIFTY_CALLS, "nifty_puts": settings.HV_ORB_NIFTY_PUTS, "eod_exit": settings.OPTION_EOD_EXIT,
         "market_open": market_open(now), "settings": runner_settings.as_dict(),
@@ -1018,6 +1021,18 @@ async def get_hv_btst():
         "history": closed[:100],
         "account": _mcx_account(hv_engine),
     }
+
+
+@router.post("/hv-btst/close")
+async def hv_btst_close():
+    """The panel's Close: exit every open High Volume trade now (a live one gets its exit order too) and buy no
+    new ones until Resume."""
+    return {"status": "SUCCESS", "message": hv_panel.halt(hv_engine, _is_hv)}
+
+
+@router.post("/hv-btst/resume")
+async def hv_btst_resume():
+    return {"status": "SUCCESS", "message": hv_panel.resume()}
 
 
 @router.post("/hv-btst/positions/{position_id}/exit")
