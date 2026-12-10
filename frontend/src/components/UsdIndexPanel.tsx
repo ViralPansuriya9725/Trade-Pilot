@@ -17,6 +17,16 @@ const MARKETS: { key: UsdMarket; label: string }[] = [
 ];
 const MARKET_KEY = "tp.usdMarket";
 const pct = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)}%`;
+/** BUY (long) or SELL (short), as a coloured badge. */
+function Act({ side }: { side: "LONG" | "SHORT" }) {
+  const buy = side === "LONG";
+  return (
+    <span className={`px-1.5 py-px rounded font-bold text-[10px] ${buy ? "bg-bullish/15 text-bullish" : "bg-bearish/15 text-bearish"}`}
+      title={buy ? "Buy: a long trade, gains when the price rises" : "Sell: a short trade, gains when the price falls"}>
+      {buy ? "BUY" : "SELL"}
+    </span>
+  );
+}
 const tone = (v: number | null | undefined) => (!v ? "text-white" : v > 0 ? "text-bullish" : "text-bearish");
 
 function Card({ label, value, cls = "text-white", sub }: { label: string; value: string; cls?: string; sub?: string }) {
@@ -132,7 +142,7 @@ export default function UsdIndexPanel() {
         <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
           <h3 className="font-bold text-white">
             {d?.name ?? MARKETS.find((m) => m.key === market)?.label} {fastName} / {slowName} Cross{" "}
-            <span className="text-mutedText font-normal text-sm">· {d?.timeframe ?? "30m"} closes, long or short</span>
+            <span className="text-mutedText font-normal text-sm">· {d?.timeframe ?? "30m"} closes, buy or sell</span>
           </h3>
           {d && (
             <label className="flex items-center gap-1.5 text-[11px] font-mono text-mutedText">
@@ -162,10 +172,10 @@ export default function UsdIndexPanel() {
         {d && (
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono mb-3">
             <span className={`${chip} bg-bullish/10 text-bullish border-bullish/30`}>
-              {fastName} crosses above {slowName} → close short, go long
+              {fastName} crosses above {slowName} → close any SELL, BUY
             </span>
             <span className={`${chip} bg-bearish/10 text-bearish border-bearish/30`}>
-              {fastName} crosses below {slowName} → close long, go short
+              {fastName} crosses below {slowName} → close any BUY, SELL
             </span>
             <span className={`${chip} bg-bearish/10 text-bearish border-bearish/30`}>
               {d.settings.sl_points ? `Stop loss ${d.settings.sl_points} pts (${usd(d.settings.sl_points * d.point_value)}/contract)` : "No stop loss"}
@@ -183,7 +193,7 @@ export default function UsdIndexPanel() {
                 <span className="font-bold text-white text-sm">{d.symbol}</span>
                 {d.trend && (
                   <span className={`px-2 py-0.5 rounded font-bold text-[10px] ${up ? "bg-bullish/15 text-bullish" : "bg-bearish/15 text-bearish"}`}>
-                    {up ? `${fastName} above: long side` : `${fastName} below: short side`}
+                    {up ? `${fastName} above: BUY side` : `${fastName} below: SELL side`}
                   </span>
                 )}
               </div>
@@ -203,14 +213,14 @@ export default function UsdIndexPanel() {
               <div className="font-bold text-white text-xs mb-1">Crosses and entries, last 24 hours</div>
               {d.last_join && (
                 <div>
-                  {when(d.last_join.at)} · {d.last_join.action}
+                  {when(d.last_join.at)} {d.last_join.side && <Act side={d.last_join.side} />} · {d.last_join.action}
                 </div>
               )}
-              {d.sat_out && <div className="text-warning">Sitting out the {d.sat_out.toLowerCase()} side after an exit, until the trend turns</div>}
+              {d.sat_out && <div className="text-warning">Sitting out the {d.sat_out === "LONG" ? "BUY" : "SELL"} side after an exit, until the trend turns</div>}
               {d.crosses.length === 0 && "No cross"}
               {d.crosses.map((x) => (
                 <div key={x.at}>
-                  {when(x.at)} <span className={x.side === "LONG" ? "text-bullish font-bold" : "text-bearish font-bold"}>{x.side === "LONG" ? "UP" : "DOWN"}</span> @{" "}
+                  {when(x.at)} <Act side={x.side} /> @{" "}
                   {pts(x.price)} · {x.action}
                 </div>
               ))}
@@ -230,14 +240,14 @@ export default function UsdIndexPanel() {
           <table className="w-full text-xs font-mono">
             <thead className="text-mutedText text-left">
               <tr>
-                <th>Side</th><th>Contracts</th><th title="Margin set aside for this trade">Invested</th><th title="What the contracts control at today's price">Value</th>
+                <th>Buy / Sell</th><th>Contracts</th><th title="Margin set aside for this trade">Invested</th><th title="What the contracts control at today's price">Value</th>
                 <th>Entry</th><th>Now</th><th>Stop</th><th>Target</th><th>Opened</th><th>P&L</th><th>Return</th><th />
               </tr>
             </thead>
             <tbody>
               {d.positions.map((p) => (
                 <tr key={p.id} className="border-t border-surfaceBorder">
-                  <td className={p.side === "LONG" ? "text-bullish font-bold" : "text-bearish font-bold"}>{p.side}</td>
+                  <td><Act side={p.side} /></td>
                   <td>{p.contracts}</td>
                   <td>{usd(p.invested)}</td>
                   <td>{usd(p.value)}</td>
@@ -268,14 +278,14 @@ export default function UsdIndexPanel() {
           <table className="w-full text-xs font-mono">
             <thead className="text-mutedText text-left">
               <tr>
-                <th>Side</th><th>Contracts</th><th title="Margin set aside for this trade">Invested</th><th>Entry</th><th>Exit</th><th>Opened</th>
+                <th>Buy / Sell</th><th>Contracts</th><th title="Margin set aside for this trade">Invested</th><th>Entry</th><th>Exit</th><th>Opened</th>
                 <th>Closed</th><th>Reason</th><th>P&L</th><th>Return</th>
               </tr>
             </thead>
             <tbody>
               {d.history.map((t) => (
                 <tr key={t.id + t.closed_at} className="border-t border-surfaceBorder">
-                  <td className={t.side === "LONG" ? "text-bullish" : "text-bearish"}>{t.side}</td>
+                  <td><Act side={t.side} /></td>
                   <td>{t.contracts}</td>
                   <td>{usd(t.invested)}</td>
                   <td>{pts(t.entry_price)}</td>
@@ -297,7 +307,7 @@ export default function UsdIndexPanel() {
           Paper only: never places real orders, even with Live Trading ON, and never touches the rupee accounts. Prices: {d.source}; Upstox has
           none of these. A candle counts once Yahoo shows it complete and two reads agree. Each contract is {d.contract}, ${d.fee.toFixed(2)} a side,
           ${d.margin.toLocaleString("en-US")} set aside while open. Trading hours: {d.hours}. With nothing held it joins the current trend at the next
-          candle (long while {fastName} is above {slowName}, short while below), so a missed cross is not waited out; after a stop loss, target or
+          candle (BUY while {fastName} is above {slowName}, SELL while below), so a missed cross is not waited out; after a stop loss, target or
           Exit it sits out that side until the trend turns. Backtest (Yahoo data, 1 contract, always in the market):{" "}
           {d.timeframes.map((t) => `${t.value} ${t.backtest}`).join(", ")}. A guide, not a promise. Own record in data/usd_index/
           {d.instrument}/.

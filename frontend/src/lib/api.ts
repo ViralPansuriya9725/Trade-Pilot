@@ -1219,7 +1219,7 @@ export interface UsdIndex {
   fast_len: number; slow_len: number; fast: number | null; slow: number | null; trend: "UP" | "DOWN" | null;
   bar_close: string | null; error: string | null; timeframe: string; timeframes: { value: string; backtest: string }[];
   settings: UsdIndexSettings; point_value: number; fee: number; margin: number; crosses: UsdIndexCross[];
-  sat_out: "LONG" | "SHORT" | null; last_join: { at: string; action: string } | null;
+  sat_out: "LONG" | "SHORT" | null; last_join: { at: string; action: string; side?: "LONG" | "SHORT" } | null;
   account: { capital: number; balance: number; equity: number; free_cash: number; invested: number; exposure: number;
              realized: number; unrealized: number;
              today: number; trades: number; win_rate: number | null };

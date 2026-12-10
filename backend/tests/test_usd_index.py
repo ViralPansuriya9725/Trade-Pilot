@@ -68,7 +68,7 @@ def test_goes_long_then_reverses_short(tmp_path):
     assert [p["side"] for p in u.positions] == ["SHORT"]
     assert [t["exit_reason"] for t in u.history] == ["CROSS"]
     acts = [x["action"] for x in u.snapshot(CFG, bar_close(40))["crosses"]]
-    assert acts[0].startswith("went long 1") and acts[1].startswith("closed the long, went short")
+    assert acts[0].startswith("BUY 1") and acts[1].startswith("closed the BUY, SELL 1")
 
 
 def test_stop_loss_in_points_and_pnl_in_dollars(tmp_path):

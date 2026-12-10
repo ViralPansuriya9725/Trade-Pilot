@@ -70,6 +70,7 @@ TICK_SECONDS = 15
 NY = pytz.timezone("America/New_York")
 IST = pytz.timezone("Asia/Kolkata")
 DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "usd_index"
+BS = {"LONG": "BUY", "SHORT": "SELL"}   # how an entry is named on screen
 
 
 @dataclass(frozen=True)
@@ -499,10 +500,10 @@ class UsdIndex:
     def _act(self, settings, x: dict, now: datetime) -> str:
         side, other = x["side"], "SHORT" if x["side"] == "LONG" else "LONG"
         if any(p["side"] == side for p in self.positions):
-            return f"already {side.lower()}"
+            return f"already in a {BS[side]}"
         done = ""
         if self.close_all(self.price, now, "CROSS", other):
-            done = f"closed the {other.lower()}, "
+            done = f"closed the {BS[other]}, "
         if not settings.USD_IX_ENABLED:
             return f"{done}no entry: the strategy is off"
         if not settings.ENABLE_AUTO_PAPER_TRADING:
@@ -510,7 +511,7 @@ class UsdIndex:
         pos = self.open(side, self.price, now, f"EMA cross {side.lower()}")
         if pos is None:
             return f"{done}no entry: not enough free cash (${self.free_cash():,.0f})"
-        return f"{done}went {side.lower()} {pos['contracts']} contract(s) @ {pos['entry_price']:.{self.inst.decimals}f}"
+        return f"{done}{BS[side]} {pos['contracts']} contract(s) @ {pos['entry_price']:.{self.inst.decimals}f}"
 
     def _join(self, settings, ev: dict, now: datetime) -> None:
         """With nothing held, enter on the side of the current trend (no cross needed)."""
@@ -522,7 +523,7 @@ class UsdIndex:
             return
         pos = self.open(want, self.price, now, f"joined the {want.lower()} trend")
         if pos is not None:
-            self.last_join = (f"{_iso(now)}|joined the {'up' if want == 'LONG' else 'down'} trend: went {want.lower()} "
+            self.last_join = (f"{_iso(now)}|joined the {'up' if want == 'LONG' else 'down'} trend: {BS[want]} "
                               f"{pos['contracts']} contract(s) @ {pos['entry_price']:.{self.inst.decimals}f}")
             logger.info("%s: %s", self.inst.strategy, self.last_join.split("|")[1])
 
@@ -535,7 +536,7 @@ class UsdIndex:
         self.close_all(self.price, now, "CROSS", other)
         missed = [x for x in ev["crosses"] if x["side"] == want]
         if missed and self._key(missed[-1]["at"]) not in self.actions:
-            self.actions[self._key(missed[-1]["at"])] = f"closed the {other.lower()} late (this cross was missed while TradePilot was off or the Mac asleep)"
+            self.actions[self._key(missed[-1]["at"])] = f"closed the {BS[other]} late (this cross was missed while TradePilot was off or the Mac asleep)"
 
     def manual_exit(self, pos_id: str) -> str:
         if self.price is None:
@@ -543,7 +544,7 @@ class UsdIndex:
         trade = self.close(pos_id, self.price, datetime.now(timezone.utc), "MANUAL_EXIT")
         if trade is None:
             raise ValueError("no such open position")
-        return (f"Closed {trade['side'].lower()} {self.inst.symbol} @ {trade['exit_price']:.{self.inst.decimals}f}: "
+        return (f"Closed the {BS[trade['side']]} {self.inst.symbol} @ {trade['exit_price']:.{self.inst.decimals}f}: "
                 f"P&L ${trade['pnl']:,.2f}")
 
     # ---- background loop (independent of Upstox)
@@ -600,7 +601,8 @@ class UsdIndex:
                 "settings": {k: self.prefs[k] for k in ("contracts", "sl_points", "target_points", "capital")},
                 "point_value": i.point_value, "fee": i.fee, "margin": i.margin,
                 "crosses": crosses, "sat_out": self.sat_out,
-                "last_join": ({"at": self.last_join.split("|")[0], "action": self.last_join.split("|")[1]}
+                "last_join": ({"at": self.last_join.split("|")[0], "action": self.last_join.split("|")[1],
+                               "side": "LONG" if "up trend" in self.last_join else "SHORT"}
                               if self.last_join else None),
                 "account": {"capital": capital, "balance": round(self.balance, 2),
                             "equity": round(self.balance + unreal, 2), "free_cash": round(self.free_cash(), 2),

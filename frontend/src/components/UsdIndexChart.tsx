@@ -88,7 +88,7 @@ export default function UsdIndexChart({ strategyTf, market = "nq", symbol = "NAS
       position: x.side === "LONG" ? "belowBar" : "aboveBar",
       color: x.side === "LONG" ? "#089981" : "#f23645",
       shape: x.side === "LONG" ? "arrowUp" : "arrowDown",
-      text: x.side === "LONG" ? "Cross up" : "Cross down",
+      text: x.side === "LONG" ? "BUY" : "SELL",
     }));
     c.setMarkers(marks);
     linesRef.current.forEach((l) => c.removePriceLine(l));
@@ -97,7 +97,7 @@ export default function UsdIndexChart({ strategyTf, market = "nq", symbol = "NAS
       const add = (price: number | null, color: string, title: string, style: LineStyle) =>
         price != null &&
         linesRef.current.push(c.createPriceLine({ price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title }));
-      add(p.entry, "#2962ff", `${p.side} ${p.contracts}x`, LineStyle.Solid);
+      add(p.entry, "#2962ff", `${p.side === "LONG" ? "BUY" : "SELL"} ${p.contracts}x`, LineStyle.Solid);
       add(p.stop_loss, "#f23645", "Stop", LineStyle.Dashed);
       add(p.target, "#089981", "Target", LineStyle.Dashed);
     }
@@ -154,7 +154,7 @@ export default function UsdIndexChart({ strategyTf, market = "nq", symbol = "NAS
       {err && <div className="text-xs font-mono text-warning mb-2">{err}</div>}
       <div ref={boxRef} className="w-full" />
       <div className="mt-1 text-[10px] text-mutedText font-mono">
-        Times in IST · arrows mark EMA crosses on closed candles · lines show the open trade&apos;s entry, stop and target · • = the strategy&apos;s timeframe
+        Times in IST · arrows mark EMA crosses on closed candles (BUY / SELL) · lines show the open trade&apos;s entry, stop and target · • = the strategy&apos;s timeframe
       </div>
     </div>
   );
