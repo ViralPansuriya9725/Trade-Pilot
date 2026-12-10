@@ -1,7 +1,12 @@
 """
-US-dollar EMA 9 / EMA 18 crossover on four markets, each in its own US-dollar paper account: the US Dollar
-Index (DXY), Bitcoin (BTC-USD), Ether (ETH-USD) and gold (XAUUSD, read from COMEX gold futures). Everything below is said of DXY;
-INSTRUMENTS holds each market's contract, hours and backtest. PAPER ONLY: it never
+US-dollar EMA 9 / EMA 18 crossover on four markets, each in its own US-dollar paper account: the Nasdaq-100
+(NQ=F), Bitcoin (BTC-USD), Ether (ETH-USD) and gold (XAUUSD, read from COMEX gold futures). Nasdaq replaced the US
+Dollar Index (DXY) in Dec 2026: DXY is still defined below but no longer runs, and its record stays in
+data/usd_index/. Most of what follows is said of DXY; INSTRUMENTS holds each market's contract, hours and backtest.
+
+Nasdaq: Yahoo NQ=F (CME E-mini Nasdaq-100 future), about 10 min delayed, Sunday 18:00 - Friday 17:00 New York with a
+daily 17-18 break. A contract is the Micro E-mini (MNQ), $2 a point, $2.50 a side, $3,000 set aside. Backtest
+(Dec 2026, 1 MNQ): 30m +$7.1k, 15m +$3.8k, 5m -$7.0k over 71 days, 1h +$6.1k over 2.4 years. PAPER ONLY: it never
 touches a broker or the rupee accounts, and brokers/live.py lists it as paper only as well.
 
 Prices: Yahoo Finance's DX-Y.NYB (ICE US Dollar Index), about 10 minutes delayed. Upstox has no DXY.
@@ -93,6 +98,11 @@ BTC = Instrument("btc", "USD_BTC", "BTC", "Bitcoin", "BTC-USD", 0.1, 2.5, 1500.0
                  "30m", 1000.0, "0.1 BTC (CME Micro Bitcoin), $0.10 a $1 move", "Yahoo Finance BTC-USD",
                  {"5m": "−$4.0k / 60 days", "15m": "−$2.2k / 60 days", "30m": "+$0.1k / 60 days (best, about flat)",
                   "1h": "−$3.0k / 2 years"})
+NQ = Instrument("nq", "USD_NQ", "NASDAQ", "Nasdaq-100", "NQ=F", 2.0, 2.5, 3000.0, 2_000.0, 2, "ice",
+                "30m", 100.0, "Micro E-mini Nasdaq-100 (MNQ), $2 a point",
+                "Yahoo Finance NQ=F (CME E-mini Nasdaq-100 future), about 10 min delayed",
+                {"5m": "−$7.0k / 71 days", "15m": "+$3.8k / 71 days", "30m": "+$7.1k / 71 days (best)",
+                 "1h": "+$6.1k / 2.4 years"})
 ETH = Instrument("eth", "USD_ETH", "ETH", "Ether", "ETH-USD", 1.0, 2.5, 500.0, 5_000.0, 2, "24x7",
                  "30m", 50.0, "1 ETH, $1 a $1 move", "Yahoo Finance ETH-USD",
                  {"5m": "−$4.4k / 60 days", "15m": "−$0.8k / 60 days", "30m": "−$0.5k / 60 days (least bad)",
@@ -102,7 +112,7 @@ XAU = Instrument("xau", "USD_XAU", "XAUUSD", "Gold", "GC=F", 10.0, 2.5, 2000.0, 
                  "Yahoo Finance GC=F (COMEX gold future, tracks XAUUSD), about 10 min delayed",
                  {"5m": "−$0.2k / 71 days", "15m": "+$1.8k / 71 days", "30m": "+$0.2k / 71 days",
                   "1h": "+$23.8k / 2.4 years (best)"})
-INSTRUMENTS = {i.key: i for i in (DXY, BTC, ETH, XAU)}
+INSTRUMENTS = {i.key: i for i in (NQ, BTC, ETH, XAU, DXY)}
 
 
 def market_open(now: datetime, hours: str = "ice") -> bool:
@@ -535,8 +545,9 @@ class UsdIndex:
                 "positions": positions, "history": list(reversed(self.history))[:300]}
 
 
-usd_index = UsdIndex()                                       # DXY: its record stays in data/usd_index/
+usd_index = UsdIndex()                                       # DXY: no longer runs; its record stays in data/usd_index/
+nq_usd = UsdIndex(DATA_DIR / "nq", NQ)
 btc_usd = UsdIndex(DATA_DIR / "btc", BTC)
 eth_usd = UsdIndex(DATA_DIR / "eth", ETH)
 xau_usd = UsdIndex(DATA_DIR / "xau", XAU)
-MARKETS = {"dxy": usd_index, "btc": btc_usd, "eth": eth_usd, "xau": xau_usd}
+MARKETS = {"nq": nq_usd, "btc": btc_usd, "eth": eth_usd, "xau": xau_usd}         # the markets that run

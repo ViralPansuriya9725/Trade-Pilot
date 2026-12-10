@@ -1199,8 +1199,8 @@ export interface StrategySideSummary {
 }
 
 // ---- USD EMA cross on DXY, Bitcoin and gold: each its own US-dollar paper account (paper only)
-export type UsdMarket = "dxy" | "btc" | "eth" | "xau";
-const mk = (m?: UsdMarket) => `instrument=${m ?? "dxy"}`;
+export type UsdMarket = "nq" | "btc" | "eth" | "xau";
+const mk = (m?: UsdMarket) => `instrument=${m ?? "nq"}`;
 export interface UsdIndexCross { at: string; side: "LONG" | "SHORT"; price: number; action: string }
 export interface UsdIndexPosition {
   id: string; side: "LONG" | "SHORT"; contracts: number; entry_price: number; stop_loss: number | null; target: number | null;

@@ -9,11 +9,11 @@ const IST_OFFSET_SECONDS = 19800; // the chart draws UTC; shift so candles read 
 const TFS = ["5m", "15m", "30m", "1h"];
 const toIST = (t: number) => (t + IST_OFFSET_SECONDS) as Time;
 
-/** Live chart (DXY, Bitcoin, Ether or gold): candles (the forming one moves), the two EMAs, cross markers and the open trade's
+/** Live chart (Nasdaq, Bitcoin, Ether or gold): candles (the forming one moves), the two EMAs, cross markers and the open trade's
  *  levels. Refreshes every 15 s from Yahoo. */
-export default function UsdIndexChart({ strategyTf, market = "dxy", symbol = "DXY", decimals = 3, live = false }:
+export default function UsdIndexChart({ strategyTf, market = "nq", symbol = "NASDAQ", decimals = 3, live = false }:
   { strategyTf?: string; market?: UsdMarket; symbol?: string; decimals?: number; live?: boolean }) {
-  const every = live ? 3 : 15; // seconds between reads: crypto is real time on Yahoo, DXY / gold run ~10 min late
+  const every = live ? 3 : 15; // seconds between reads: crypto is real time on Yahoo, Nasdaq / gold run ~10 min late
   const boxRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);

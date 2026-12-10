@@ -147,7 +147,7 @@ def test_settings_are_checked(tmp_path):
 
 def test_paper_only():
     from app.brokers.live import PAPER_ONLY
-    assert {"USD_IX", "USD_BTC", "USD_ETH", "USD_XAU"} <= set(PAPER_ONLY)
+    assert {"USD_IX", "USD_NQ", "USD_BTC", "USD_ETH", "USD_XAU"} <= set(PAPER_ONLY)
 
 
 def test_chart_bars_fold_the_trailing_bar_and_lines_mark_crosses():
@@ -199,7 +199,9 @@ def test_bitcoin_trades_round_the_clock_gold_keeps_futures_hours():
 def test_api_picks_the_market():
     from app.api.v1.usd_index import _market
     assert _market("btc").inst.symbol == "BTC" and _market("XAU").inst.symbol == "XAUUSD"
-    assert _market("dxy") is mod.usd_index and _market("eth") is mod.eth_usd
+    assert _market("nq") is mod.nq_usd and _market("eth") is mod.eth_usd and _market("") is mod.nq_usd
+    with pytest.raises(Exception):
+        _market("dxy")                                                 # DXY was replaced by Nasdaq
     with pytest.raises(Exception):
         _market("sol")
 
@@ -211,3 +213,14 @@ def test_ether_is_one_eth_a_contract_round_the_clock(tmp_path):
     pos = eth.open("SHORT", 1500.0, T0, "test")
     assert pos["symbol"] == "ETH" and pos["strategy"] == "USD_ETH" and pos["stop_loss"] == 1550.0
     assert eth.close(pos["id"], 1480.0, T0, "MANUAL_EXIT")["pnl"] == 20.0 - 5.0
+
+
+def test_nasdaq_is_one_micro_contract_at_2_dollars_a_point(tmp_path):
+    nq = mod.UsdIndex(tmp_path / "nq", mod.NQ)
+    nq.load(CFG)
+    assert nq.prefs["timeframe"] == "30m" and nq.prefs["sl_points"] == 100.0
+    pos = nq.open("LONG", 26_000.0, T0, "test")
+    assert pos["symbol"] == "NASDAQ" and pos["strategy"] == "USD_NQ" and pos["stop_loss"] == 25_900.0
+    assert nq.free_cash() == 10_000 - 3000 - 2.5
+    assert nq.close(pos["id"], 26_050.0, T0, "MANUAL_EXIT")["pnl"] == 50 * 2.0 - 5.0
+    assert set(mod.MARKETS) == {"nq", "btc", "eth", "xau"}

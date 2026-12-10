@@ -863,7 +863,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     if settings.ONEDRIVE_BACKUP_ENABLED:
         daily_backup.start(settings)
 
-    # 7. USD EMA cross on DXY, Bitcoin, Ether and gold: each its own loop and USD paper account (Yahoo prices, not Upstox)
+    # 7. USD EMA cross on Nasdaq, Bitcoin, Ether and gold: each its own loop and USD paper account (Yahoo prices, not Upstox)
     from app.strategies.usd_index import MARKETS
     for m in MARKETS.values():
         m.start(settings)

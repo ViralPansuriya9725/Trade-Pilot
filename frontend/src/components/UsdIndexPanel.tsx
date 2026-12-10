@@ -10,7 +10,7 @@ const usd = (v: number | null | undefined, sign = false) =>
     ? "—"
     : `${sign && v > 0 ? "+" : v < 0 ? "−" : ""}$${Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const MARKETS: { key: UsdMarket; label: string }[] = [
-  { key: "dxy", label: "DXY" },
+  { key: "nq", label: "Nasdaq" },
   { key: "btc", label: "Bitcoin" },
   { key: "eth", label: "Ether · ETH" },
   { key: "xau", label: "Gold · XAUUSD" },
@@ -66,9 +66,9 @@ function SettingsBox({ d, market, onSaved, notify }: { d: UsdIndex; market: UsdM
   );
 }
 
-/** USD EMA cross on DXY, Bitcoin and gold: paper only, each market its own US-dollar account. */
+/** USD EMA cross on Nasdaq, Bitcoin, Ether and gold: paper only, each market its own US-dollar account. */
 export default function UsdIndexPanel() {
-  const [market, setMarket] = useState<UsdMarket>("dxy");
+  const [market, setMarket] = useState<UsdMarket>("nq");
   const [d, setD] = useState<UsdIndex | null>(null);
   const [msg, setMsg] = useState("");
   const load = () => fetchUsdIndex(market).then((x) => x.instrument === market && setD(x)).catch(() => {});
@@ -291,7 +291,7 @@ export default function UsdIndexPanel() {
           candle (long while {fastName} is above {slowName}, short while below), so a missed cross is not waited out; after a stop loss, target or
           Exit it sits out that side until the trend turns. Backtest (Yahoo data, 1 contract, always in the market):{" "}
           {d.timeframes.map((t) => `${t.value} ${t.backtest}`).join(", ")}. A guide, not a promise. Own record in data/usd_index/
-          {d.instrument === "dxy" ? "" : `${d.instrument}/`}.
+          {d.instrument}/.
         </p>
       )}
     </div>

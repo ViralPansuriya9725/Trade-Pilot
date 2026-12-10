@@ -1,4 +1,4 @@
-"""USD EMA cross on DXY, Bitcoin and gold (?instrument=dxy|btc|eth|xau), each its own US-dollar paper account.
+"""USD EMA cross on Nasdaq, Bitcoin, Ether and gold (?instrument=nq|btc|eth|xau), each its own US-dollar paper account.
 Paper only, never live."""
 
 from typing import Optional
@@ -22,19 +22,19 @@ class UsdIndexSettings(BaseModel):
 
 
 def _market(instrument: str) -> UsdIndex:
-    m = MARKETS.get((instrument or "dxy").lower())
+    m = MARKETS.get((instrument or "nq").lower())
     if m is None:
         raise HTTPException(status_code=400, detail=f"instrument must be one of {', '.join(MARKETS)}")
     return m
 
 
 @router.get("")
-async def get_usd_index(instrument: str = "dxy"):
+async def get_usd_index(instrument: str = "nq"):
     return _market(instrument).snapshot(settings)
 
 
 @router.get("/chart")
-async def usd_index_chart(tf: Optional[str] = None, limit: int = 300, instrument: str = "dxy"):
+async def usd_index_chart(tf: Optional[str] = None, limit: int = 300, instrument: str = "nq"):
     """Candles (the forming one included), the EMA lines and their crosses, and the open trades' levels."""
     usd_index = _market(instrument)
     tf = tf or usd_index.prefs.get("timeframe") or settings.USD_IX_TIMEFRAME
@@ -62,7 +62,7 @@ async def usd_index_chart(tf: Optional[str] = None, limit: int = 300, instrument
 
 
 @router.post("/settings")
-async def set_usd_index_settings(body: UsdIndexSettings, instrument: str = "dxy"):
+async def set_usd_index_settings(body: UsdIndexSettings, instrument: str = "nq"):
     usd_index = _market(instrument)
     try:
         p = usd_index.set_prefs(**body.model_dump())
@@ -75,7 +75,7 @@ async def set_usd_index_settings(body: UsdIndexSettings, instrument: str = "dxy"
 
 
 @router.post("/positions/{position_id}/exit")
-async def exit_usd_index(position_id: str, instrument: str = "dxy"):
+async def exit_usd_index(position_id: str, instrument: str = "nq"):
     usd_index = _market(instrument)
     try:
         return {"status": "SUCCESS", "message": usd_index.manual_exit(position_id)}
