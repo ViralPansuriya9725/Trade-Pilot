@@ -326,6 +326,10 @@ class UsdIndex:
                       "contracts": settings.USD_IX_CONTRACTS if dxy else 1,
                       "sl_points": settings.USD_IX_SL_POINTS if dxy else self.inst.sl_points,
                       "target_points": settings.USD_IX_TARGET_POINTS if dxy else 0.0,
+                      # trailing stop, as in the Paper Trading Terminal: once a trade is trail_start_points in profit
+                      # the stop follows trail_points behind the best price, only ever tightening (0 = off). Equal
+                      # values put the stop at break-even the moment trailing starts.
+                      "trail_start_points": self.inst.sl_points, "trail_points": self.inst.sl_points,
                       "capital": settings.USD_IX_CAPITAL}
         self.balance = float(settings.USD_IX_CAPITAL)
         if self.dir is None:
@@ -372,10 +376,10 @@ class UsdIndex:
                 v = int(v)
                 if not 1 <= v <= 20:
                     raise ValueError("contracts must be 1 to 20")
-            elif k in ("sl_points", "target_points"):
+            elif k in ("sl_points", "target_points", "trail_start_points", "trail_points"):
                 v = float(v)
                 if v < 0 or v > self.inst.max_points:
-                    raise ValueError(f"stop loss / target must be 0 to {self.inst.max_points:,g} points (0 = none)")
+                    raise ValueError(f"stop loss / target / trail must be 0 to {self.inst.max_points:,g} points (0 = none)")
             elif k == "capital":
                 v = float(v)
                 if v < self.inst.margin:
@@ -405,7 +409,9 @@ class UsdIndex:
         sl, tgt = float(self.prefs["sl_points"]), float(self.prefs["target_points"])
         sign = 1 if side == "LONG" else -1
         pos = {"id": uuid.uuid4().hex[:8], "symbol": i.symbol, "side": side, "contracts": n, "entry_price": price,
-               "stop_loss": round(price - sign * sl, 3) if sl else None,
+               "stop_loss": round(price - sign * sl, 3) if sl else None, "peak": price, "trailing": False,
+               "trail_start_points": float(self.prefs.get("trail_start_points") or 0),
+               "trail_points": float(self.prefs.get("trail_points") or 0),
                "target": round(price + sign * tgt, 3) if tgt else None,
                "opened_at": _iso(now), "fees": n * i.fee, "reason": why, "strategy": i.strategy}
         self.balance -= n * i.fee
@@ -422,7 +428,7 @@ class UsdIndex:
         gross = self._pnl(pos, price)
         self.balance += gross - fee
         self.positions.remove(pos)
-        if reason in ("STOP_LOSS", "TARGET", "MANUAL_EXIT"):
+        if reason in ("STOP_LOSS", "TRAIL_STOP", "TARGET", "MANUAL_EXIT"):
             self.sat_out = pos["side"]
         trade = {**pos, "exit_price": price, "closed_at": _iso(now), "exit_reason": reason,
                  "fees": pos["fees"] + fee, "pnl": round(gross - pos["fees"] - fee, 2)}
@@ -445,13 +451,39 @@ class UsdIndex:
             self.close(i, price, now, reason)
         return len(ids)
 
+    def trail(self, p: dict, price: float) -> bool:
+        """Move a trade's stop behind its best price once it is trail_start_points in profit; True if it moved."""
+        pick = lambda k: p[k] if k in p else self.prefs.get(k)       # trades opened before trailing use today's setting
+        step, start = float(pick("trail_points") or 0), float(pick("trail_start_points") or 0)
+        if not step:
+            return False
+        long = p["side"] == "LONG"
+        peak = p.get("peak", p["entry_price"])
+        p["peak"] = peak = max(peak, price) if long else min(peak, price)
+        if (peak - p["entry_price"] if long else p["entry_price"] - peak) < start:
+            return False
+        level = round(peak - step if long else peak + step, 3)
+        old = p.get("stop_loss")
+        if old is not None and (level <= old if long else level >= old):
+            return False                            # a stop only ever tightens
+        p["stop_loss"], p["trailing"] = level, True
+        logger.info("%s: trailing stop on the %s moved to %.3f (best %.3f)", self.inst.strategy, BS[p["side"]], level, peak)
+        return True
+
     def check_exits(self, price: float, now: datetime) -> None:
+        moved = False
         for p in list(self.positions):
             long = p["side"] == "LONG"
             if p.get("stop_loss") is not None and (price <= p["stop_loss"] if long else price >= p["stop_loss"]):
-                self.close(p["id"], price, now, "STOP_LOSS")
+                self.close(p["id"], price, now, "TRAIL_STOP" if p.get("trailing") else "STOP_LOSS")
+                continue
+            moved = self.trail(p, price) or moved
+            if p.get("stop_loss") is not None and (price <= p["stop_loss"] if long else price >= p["stop_loss"]):
+                self.close(p["id"], price, now, "TRAIL_STOP")
             elif p.get("target") is not None and (price >= p["target"] if long else price <= p["target"]):
                 self.close(p["id"], price, now, "TARGET")
+        if moved:
+            self._save()
 
     # ---- the strategy
     def _key(self, at: datetime) -> str:
@@ -624,7 +656,8 @@ class UsdIndex:
                 "bar_close": _iso(s["bar_close"]) if s.get("bar_close") else None, "error": s.get("error"),
                 "timeframe": self.prefs["timeframe"],
                 "timeframes": [{"value": k, "backtest": i.backtest.get(k, "")} for k in TIMEFRAMES],
-                "settings": {k: self.prefs[k] for k in ("contracts", "sl_points", "target_points", "capital")},
+                "settings": {k: self.prefs[k] for k in ("contracts", "sl_points", "target_points", "trail_start_points",
+                                                        "trail_points", "capital")},
                 "point_value": i.point_value, "fee": i.fee, "margin": i.margin,
                 "crosses": crosses, "sat_out": self.sat_out,
                 "last_join": ({"at": self.last_join.split("|")[0], "action": self.last_join.split("|")[1],

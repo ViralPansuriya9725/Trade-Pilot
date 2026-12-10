@@ -45,6 +45,8 @@ function SettingsBox({ d, market, onSaved, notify }: { d: UsdIndex; market: UsdM
     contracts: String(d.settings.contracts),
     sl_points: String(d.settings.sl_points),
     target_points: String(d.settings.target_points),
+    trail_start_points: String(d.settings.trail_start_points ?? 0),
+    trail_points: String(d.settings.trail_points ?? 0),
     capital: String(d.settings.capital),
   });
   const box = "w-24 bg-background border border-surfaceBorder rounded px-1.5 py-0.5 text-white";
@@ -59,6 +61,8 @@ function SettingsBox({ d, market, onSaved, notify }: { d: UsdIndex; market: UsdM
       contracts: Number(f.contracts),
       sl_points: Number(f.sl_points),
       target_points: Number(f.target_points),
+      trail_start_points: Number(f.trail_start_points),
+      trail_points: Number(f.trail_points),
       capital: Number(f.capital),
     }, market)
       .then((r) => (notify(r.message), onSaved()))
@@ -69,6 +73,8 @@ function SettingsBox({ d, market, onSaved, notify }: { d: UsdIndex; market: UsdM
       {field("contracts", "Contracts", `${d.contract}; $${d.margin.toLocaleString("en-US")} set aside per contract while open`)}
       {field("sl_points", "Stop loss (pts)", `Price points from entry, up to ${d.max_points.toLocaleString("en-US")}; 0 = none`)}
       {field("target_points", "Target (pts)", `Price points from entry, up to ${d.max_points.toLocaleString("en-US")}; 0 = none`)}
+      {field("trail_start_points", "Trail after (pts)", "Trailing starts once the trade is this many points in profit")}
+      {field("trail_points", "Trail by (pts)", "Then the stop follows this many points behind the best price, only tightening; 0 = no trailing")}
       {field("capital", "Capital $", "Starting capital; changing it moves the balance by the difference")}
       <button onClick={save} className="px-2 py-0.5 rounded bg-bullish/15 text-bullish border border-bullish/40 font-bold">
         Save
@@ -205,6 +211,11 @@ export default function UsdIndexPanel() {
               {d.settings.sl_points ? `Stop loss ${d.settings.sl_points} pts (${usd(d.settings.sl_points * d.point_value)}/contract)` : "No stop loss"}
             </span>
             <span className={`${chip} bg-surfaceHover border-surfaceBorder`}>
+              {d.settings.trail_points
+                ? `Trailing ${d.settings.trail_points} pts after +${d.settings.trail_start_points}`
+                : "No trailing stop"}
+            </span>
+            <span className={`${chip} bg-surfaceHover border-surfaceBorder`}>
               {d.settings.target_points ? `Target ${d.settings.target_points} pts` : "No target"} · {d.settings.contracts} contract(s) ×{" "}
               {usd(d.point_value).replace(".00", "")}/pt
             </span>
@@ -277,7 +288,10 @@ export default function UsdIndexPanel() {
                   <td>{usd(p.value)}</td>
                   <td>{pts(p.entry_price)}</td>
                   <td>{pts(p.current_price)}</td>
-                  <td>{pts(p.stop_loss)}</td>
+                  <td title={p.peak != null ? `best price ${pts(p.peak)}` : undefined}>
+                    {pts(p.stop_loss)}
+                    {p.trailing && <span className="ml-1 px-1 rounded bg-bullish/15 text-bullish text-[9px] font-bold">TRAILING</span>}
+                  </td>
                   <td>{pts(p.target)}</td>
                   <td>{when(p.opened_at)}</td>
                   <td className={tone(p.pnl)}>{usd(p.pnl, true)}</td>

@@ -20,6 +20,8 @@ class UsdIndexSettings(BaseModel):
     contracts: Optional[int] = None
     sl_points: Optional[float] = None
     target_points: Optional[float] = None
+    trail_start_points: Optional[float] = None
+    trail_points: Optional[float] = None
     capital: Optional[float] = None
 
 
@@ -82,6 +84,8 @@ async def set_usd_index_settings(body: UsdIndexSettings, instrument: str = "nq")
         raise HTTPException(status_code=400, detail=str(exc))
     sl = f"stop loss {p['sl_points']:g} pts" if p["sl_points"] else "no stop loss"
     tgt = f"target {p['target_points']:g} pts" if p["target_points"] else "no target"
+    tgt += (f", trailing {p['trail_points']:g} pts after +{p['trail_start_points']:g}" if p.get("trail_points")
+            else ", no trailing stop")
     return {"status": "SUCCESS", "message": f"Saved {usd_index.inst.symbol}: {p['timeframe']} candles, {p['contracts']} contract(s), {sl}, {tgt}, "
                                             f"capital ${p['capital']:,.0f}."}
 

@@ -128,6 +128,7 @@ def test_no_rejoin_after_a_stop_loss_until_the_trend_turns(tmp_path):
 
 def test_stop_loss_hit_on_the_way_down(tmp_path):
     u, at_bar = setup(tmp_path)                                            # 0.5 pt stop: long from 100.2
+    u.set_prefs(trail_points=0)                                            # the plain stop (trailing has its own test)
     at_bar(31)
     for n in range(32, 41):
         at_bar(n)
@@ -281,3 +282,39 @@ def test_close_from_the_panel_exits_and_stops_new_trades(tmp_path):
     again.price = 26_000.0
     again._join(CFG, ev, T0)
     assert again.active and again.positions[0]["side"] == "LONG"
+
+
+def test_trailing_stop_follows_the_best_price_like_the_terminal(tmp_path):
+    nq = mod.UsdIndex(tmp_path / "nq", mod.NQ)
+    nq.load(CFG)
+    assert nq.prefs["trail_start_points"] == nq.prefs["trail_points"] == 100.0
+    pos = nq.open("LONG", 26_000.0, T0, "test")
+    assert pos["stop_loss"] == 25_900.0
+    nq.check_exits(26_060.0, T0)
+    assert pos["stop_loss"] == 25_900.0 and not pos["trailing"]        # not 100 pts up yet
+    nq.check_exits(26_100.0, T0)
+    assert pos["stop_loss"] == 26_000.0 and pos["trailing"]            # break-even as trailing starts
+    nq.check_exits(26_250.0, T0)
+    assert pos["stop_loss"] == 26_150.0
+    nq.check_exits(26_200.0, T0)
+    assert pos["stop_loss"] == 26_150.0                                # never loosens
+    nq.check_exits(26_140.0, T0)
+    t = nq.history[-1]
+    assert t["exit_reason"] == "TRAIL_STOP" and t["pnl"] == 140 * 2.0 - 5.0 and nq.sat_out == "LONG"
+
+
+def test_trailing_stop_on_a_sell_and_switched_off(tmp_path):
+    x = mod.UsdIndex(tmp_path / "xau", mod.XAU)
+    x.load(CFG)
+    x.set_prefs(trail_start_points=10, trail_points=5)
+    pos = x.open("SHORT", 3800.0, T0, "test")
+    x.check_exits(3785.0, T0)
+    assert pos["stop_loss"] == 3790.0 and pos["peak"] == 3785.0
+    x.check_exits(3791.0, T0)
+    assert x.history[-1]["exit_reason"] == "TRAIL_STOP"
+    x.set_prefs(trail_points=0)
+    pos = x.open("SHORT", 3800.0, T0, "test")
+    x.check_exits(3700.0, T0)
+    assert pos["stop_loss"] == 3815.0 and not pos["trailing"]
+    with pytest.raises(ValueError):
+        x.set_prefs(trail_points=600)

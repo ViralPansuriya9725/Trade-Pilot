@@ -1242,13 +1242,16 @@ export interface UsdIndexPosition {
   id: string; side: "LONG" | "SHORT"; contracts: number; entry_price: number; stop_loss: number | null; target: number | null;
   opened_at: string; fees: number; current_price: number | null; pnl: number | null;
   invested: number; entry_value: number; value: number | null;
+  peak?: number; trailing?: boolean; trail_points?: number; trail_start_points?: number;
 }
 export interface UsdIndexTrade {
   id: string; side: "LONG" | "SHORT"; contracts: number; entry_price: number; exit_price: number; opened_at: string;
   closed_at: string; exit_reason: string; fees: number; pnl: number;
   invested: number; entry_value: number; return_pct: number | null;
 }
-export interface UsdIndexSettings { contracts: number; sl_points: number; target_points: number; capital: number }
+export interface UsdIndexSettings {
+  contracts: number; sl_points: number; target_points: number; trail_start_points: number; trail_points: number; capital: number;
+}
 export interface UsdIndex {
   enabled: boolean; active: boolean; market_open: boolean; instrument: UsdMarket; symbol: string; name: string; source: string; contract: string;
   hours: string; decimals: number; max_points: number; live: boolean; price: number | null; data_time: string | null;
