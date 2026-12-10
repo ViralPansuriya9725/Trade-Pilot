@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { exitNiftyCross, fetchNiftyCross, NiftyCross, setNiftyCrossSettings, setNiftyCrossTimeframe } from "@/lib/api";
+import { exitNiftyCross, fetchNiftyCross, NiftyCross, setNiftyCrossActive, setNiftyCrossSettings, setNiftyCrossTimeframe } from "@/lib/api";
 import { day, daysLeft, hhmm, McxAccountCards, McxAccountTables } from "@/components/McxAccount";
 import McxSettingsPanel from "@/components/McxSettingsPanel";
 
@@ -33,6 +33,13 @@ export default function NiftyCrossPanel() {
     setNiftyCrossTimeframe(tf)
       .then((r) => (setTfMsg(r.message), load()))
       .catch((e) => setTfMsg(e.message));
+  const closePanel = () => {
+    if (!d) return;
+    const n = d.positions.length;
+    if (!window.confirm(`Close NIFTY EMA/SMA Cross?\n\n${n ? `Its ${n} open trade(s) will be sold now at the current price, and n` : "N"}o new trades will be taken until you press Resume.`)) return;
+    setNiftyCrossActive(false).then((r) => (setTfMsg(r.message), load())).catch((e) => setTfMsg(e.message));
+  };
+  const resumePanel = () => setNiftyCrossActive(true).then((r) => (setTfMsg(r.message), load())).catch((e) => setTfMsg(e.message));
   useEffect(() => {
     load();
     const t = setInterval(load, 3000);
@@ -74,9 +81,26 @@ export default function NiftyCrossPanel() {
             <span className="px-2 py-0.5 mr-1.5 rounded bg-surfaceHover border border-surfaceBorder" title="This strategy never places real orders">
               PAPER ONLY
             </span>
-            {!d ? "Loading…" : !d.enabled ? "OFF" : PHASE[d.phase]} · separate account
+            {!d ? "Loading…" : !d.enabled ? "OFF" : !d.active ? "CLOSED FROM PANEL" : PHASE[d.phase]} · separate account
           </span>
+          {d &&
+            (d.active ? (
+              <button onClick={closePanel} className="px-3 py-1 rounded border border-bearish/50 bg-bearish/10 text-bearish text-[11px] font-mono font-bold"
+                title="Sell this panel's open trade(s) now and take no new NIFTY cross trades until you resume">
+                ✕ Close NIFTY cross
+              </button>
+            ) : (
+              <button onClick={resumePanel} className="px-3 py-1 rounded border border-bullish/50 bg-bullish/10 text-bullish text-[11px] font-mono font-bold"
+                title="Let NIFTY cross trade again from the next confirmed cross">
+                ▶ Resume NIFTY cross
+              </button>
+            ))}
         </div>
+        {d && !d.active && (
+          <div className="mb-2 px-3 py-2 rounded border border-bearish/40 bg-bearish/10 text-[11px] font-mono text-bearish">
+            NIFTY EMA/SMA Cross is closed: no open trades and no new trades. Press Resume to trade it again.
+          </div>
+        )}
         {d && (
           <>
             <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono mb-3">

@@ -126,6 +126,40 @@ class NiftyCross:
     def __init__(self):
         self.state = State()
         self.cfg: Optional[McxSettings] = None
+        self.active = True                  # False once the panel's Close button stopped it: no new trades
+        self.panel_path = None              # where that choice is kept across restarts
+
+    # ---- the panel's Close / Resume
+    def load_active(self, path) -> None:
+        self.panel_path = path
+        try:
+            self.active = bool(json.loads(path.read_text()).get("active", True))
+        except (OSError, ValueError):
+            self.active = True
+
+    def _save_active(self) -> None:
+        if self.panel_path is None:
+            return
+        try:
+            self.panel_path.parent.mkdir(parents=True, exist_ok=True)
+            self.panel_path.write_text(json.dumps({"active": self.active}))
+        except OSError:
+            logger.exception("NIFTY_XO: could not save the Close / Resume choice")
+
+    def halt(self, engine) -> str:
+        """Close every open NIFTY cross trade now (through the engine, so a live trade gets its exit order too)
+        and take no new ones until resume()."""
+        closed = engine.close_positions_where(self._mine, "PANEL_CLOSED")
+        self.active = False
+        self._save_active()
+        logger.info("NIFTY_XO: closed from the panel (%d trade(s) closed); no new trades", closed)
+        return f"NIFTY EMA/SMA Cross closed: {closed} open trade(s) closed; no new trades until you resume."
+
+    def resume(self) -> str:
+        self.active = True
+        self._save_active()
+        logger.info("NIFTY_XO: resumed from the panel")
+        return "NIFTY EMA/SMA Cross resumed: it buys again at the next confirmed cross."
 
     @staticmethod
     def _mine(p: dict) -> bool:
@@ -143,7 +177,7 @@ class NiftyCross:
             lambda p: self._mine(p) and (now.time() >= hhmm(settings.NIFTY_XO_EXIT) or opened_before(p, today)), "EOD_CLOSE")
         if closed:
             logger.info("NIFTY_XO square-off: closed %d position(s)", closed)
-        if not settings.NIFTY_XO_ENABLED or now.time() >= hhmm(settings.NIFTY_XO_EXIT):
+        if not settings.NIFTY_XO_ENABLED or not self.active or now.time() >= hhmm(settings.NIFTY_XO_EXIT):
             return
         close = bar_close(now, minutes(settings))
         st = self.state
@@ -190,6 +224,8 @@ class NiftyCross:
 
     async def _act(self, provider, engine, settings, x, now) -> str:
         side, cfg = x["side"], self.cfg or McxSettings(None, default_settings(settings))
+        if not self.active:
+            return "no buy: closed from its panel"
         held = self.held(engine)
         if any(p["symbol"].endswith(side) for p in held):
             return f"already holding a {side}"
@@ -254,7 +290,7 @@ class NiftyCross:
                 continue                     # still being confirmed
             crosses.append({"at": key, "side": x["side"], "price": r2(x["price"]), "ema": r2(x["ema"]),
                             "sma": r2(x["sma"]), "action": st.actions.get(key) or missed})
-        return {"enabled": settings.NIFTY_XO_ENABLED, "market_open": market_open(now), "settings": cfg.as_dict(),
+        return {"enabled": settings.NIFTY_XO_ENABLED, "active": self.active, "market_open": market_open(now), "settings": cfg.as_dict(),
                 "timeframe": settings.NIFTY_XO_TIMEFRAME,
                 "timeframes": [{"value": k, "backtest": BACKTEST[k]} for k in TIMEFRAMES], "fast": settings.NIFTY_XO_FAST, "slow": settings.NIFTY_XO_SLOW,
                 "first_entry": settings.NIFTY_XO_FIRST_ENTRY, "last_entry": settings.NIFTY_XO_LAST_ENTRY,

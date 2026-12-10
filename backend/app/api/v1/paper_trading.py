@@ -83,6 +83,7 @@ _nifty_xo.cfg = nifty_xo_settings
 NIFTY_XO_TIMEFRAME_FILE = NIFTY_XO_HISTORY_FILE.parent / "timeframe.json"
 from app.strategies.nifty_cross import load_timeframe as _xo_load_tf
 _xo_load_tf(settings, NIFTY_XO_TIMEFRAME_FILE)
+_nifty_xo.load_active(NIFTY_XO_HISTORY_FILE.parent / "panel.json")          # the panel's Close / Resume
 nifty_xo_engine = PaperTradingEngine(
     initial_capital=nifty_xo_settings.capital,
     history_path=NIFTY_XO_HISTORY_FILE,
@@ -780,6 +781,18 @@ async def skip_reverse_exit(position_id: str, portion: str = "all"):
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
     return {"status": "SUCCESS", "message": msg}
+
+
+@router.post("/nifty-cross/close")
+async def nifty_cross_close():
+    """The panel's Close: exit every open NIFTY cross trade now (a live one gets its exit order too) and take no
+    new trades until Resume."""
+    return {"status": "SUCCESS", "message": _nifty_xo.halt(nifty_xo_engine)}
+
+
+@router.post("/nifty-cross/resume")
+async def nifty_cross_resume():
+    return {"status": "SUCCESS", "message": _nifty_xo.resume()}
 
 
 @router.post("/nifty-cross/positions/{position_id}/exit")

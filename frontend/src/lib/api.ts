@@ -436,6 +436,7 @@ export async function exitNiftyBreak(id: string): Promise<{ message: string }> {
 export interface NiftyCross extends McxAccountData {
   settings: McxCeSettings;
   enabled: boolean;
+  active: boolean;
   market_open: boolean;
   timeframe: string;
   timeframes?: { value: string; backtest: string }[];
@@ -520,6 +521,14 @@ export async function exitSkipReverse(id: string): Promise<{ message: string }> 
   const res = await fetch(`${API_BASE}/paper/skip-reverse/positions/${encodeURIComponent(id)}/exit`, { method: "POST" });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.detail || "Exit failed");
+  return data;
+}
+
+/** The NIFTY cross panel's Close (exit its trades, no new ones) or Resume. */
+export async function setNiftyCrossActive(active: boolean): Promise<{ message: string }> {
+  const res = await fetch(`${API_BASE}/paper/nifty-cross/${active ? "resume" : "close"}`, { method: "POST" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Could not change NIFTY cross");
   return data;
 }
 

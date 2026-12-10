@@ -194,3 +194,22 @@ def test_switching_timeframe_is_saved_and_checked(tmp_path):
         trader.set_timeframe(cfg, "2m", path)
     snap = trader.snapshot(cfg, PaperTradingEngine(initial_capital=1.0, history_path=tmp_path / "h.jsonl"), at(10, 0))
     assert snap["timeframe"] == "30m" and [t["value"] for t in snap["timeframes"]][-1] == "1h"
+
+
+def test_close_from_the_panel_exits_and_stops_new_buys(monkeypatch, tmp_path):
+    b = setup(monkeypatch, tmp_path)
+    b.trader.load_active(tmp_path / "panel.json")
+    b.bar_close(10, 30)
+    assert len(b.open()) == 1
+    exits = []
+    b.eng.on_exit = lambda pos, qty, reason: exits.append(reason)   # what Live Trading hooks into
+    msg = b.trader.halt(b.eng)
+    assert "1 open trade(s) closed" in msg and b.open() == [] and exits == ["PANEL_CLOSED"]
+    assert b.eng.closed_trades[-1]["exit_reason"] == "PANEL_CLOSED"
+    b.bar_close(13, 0)                                               # the cross down: no put while closed
+    assert len(b.acted) == 1 and b.open() == []
+    again = mod.NiftyCross()
+    again.load_active(tmp_path / "panel.json")
+    assert again.active is False and again.snapshot(b.cfg, b.eng, at(13, 5))["active"] is False
+    again.resume()
+    assert mod.NiftyCross().active and (again.load_active(tmp_path / "panel.json") or again.active)
