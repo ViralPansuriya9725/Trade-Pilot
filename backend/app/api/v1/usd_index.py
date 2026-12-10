@@ -86,6 +86,20 @@ async def set_usd_index_settings(body: UsdIndexSettings, instrument: str = "nq")
                                             f"capital ${p['capital']:,.0f}."}
 
 
+@router.post("/close")
+async def close_usd_market(instrument: str = "nq"):
+    """Close this market's open trades and take no new ones (the panel's Close button)."""
+    try:
+        return {"status": "SUCCESS", "message": _market(instrument).halt()}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/resume")
+async def resume_usd_market(instrument: str = "nq"):
+    return {"status": "SUCCESS", "message": _market(instrument).resume()}
+
+
 @router.post("/positions/{position_id}/exit")
 async def exit_usd_index(position_id: str, instrument: str = "nq"):
     usd_index = _market(instrument)

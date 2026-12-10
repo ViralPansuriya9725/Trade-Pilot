@@ -259,3 +259,25 @@ def test_nasdaq_chart_fills_the_delayed_minutes_from_the_live_index():
     assert mod.live_fill(fut, 100.0, fut_time, proxy, "30m", now + timedelta(minutes=5)) is None      # stale
     closed = {**proxy, "meta": {**proxy["meta"], "currentTradingPeriod": {"regular": {"start": 0, "end": 1}}}}
     assert mod.live_fill(fut, 100.0, fut_time, closed, "30m", now) is None                         # cash market shut
+
+
+def test_close_from_the_panel_exits_and_stops_new_trades(tmp_path):
+    nq = mod.UsdIndex(tmp_path / "nq", mod.NQ)
+    nq.load(CFG)
+    nq.price = 26_000.0
+    nq.open("SHORT", 26_100.0, T0, "test")
+    msg = nq.halt()
+    assert "1 open trade(s) closed" in msg and not nq.positions and not nq.active
+    assert nq.history[-1]["exit_reason"] == "PANEL_CLOSED" and nq.history[-1]["pnl"] == 200 - 5
+    ev = {"trend": "UP", "crosses": []}
+    nq._join(CFG, ev, T0)
+    assert not nq.positions                                            # no new trade while closed
+    assert "closed from its panel" in nq._act(CFG, {"side": "LONG"}, T0)
+    assert mod.UsdIndex(tmp_path / "nq", mod.NQ).load(CFG) is None     # the stop is saved
+    again = mod.UsdIndex(tmp_path / "nq", mod.NQ)
+    again.load(CFG)
+    assert not again.active and again.snapshot(CFG, now=T0)["active"] is False
+    again.resume()
+    again.price = 26_000.0
+    again._join(CFG, ev, T0)
+    assert again.active and again.positions[0]["side"] == "LONG"

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { exitUsdIndex, fetchUsdIndex, setUsdIndexSettings, UsdIndex, UsdMarket } from "@/lib/api";
+import { exitUsdIndex, fetchUsdIndex, setUsdIndexSettings, setUsdMarketActive, UsdIndex, UsdMarket } from "@/lib/api";
 import { hhmm, when } from "@/components/McxAccount";
 import UsdIndexChart from "@/components/UsdIndexChart";
 
@@ -105,6 +105,13 @@ export default function UsdIndexPanel() {
     setMsg(m);
     setTimeout(() => setMsg(""), 6000);
   };
+  const closeMarket = () => {
+    if (!d) return;
+    const n = d.positions.length;
+    if (!window.confirm(`Close ${d.symbol}?\n\n${n ? `Its ${n} open trade(s) will be closed at the current price, and n` : "N"}o new ${d.symbol} trades will be taken until you press Resume.`)) return;
+    setUsdMarketActive(market, false).then((r) => (notify(r.message), load())).catch((e) => notify(e.message));
+  };
+  const resumeMarket = () => setUsdMarketActive(market, true).then((r) => (notify(r.message), load())).catch((e) => notify(e.message));
   const exit = (id: string) => exitUsdIndex(id, market).then((r) => (notify(r.message), load())).catch((e) => notify(e.message));
 
   const a = d?.account;
@@ -167,7 +174,24 @@ export default function UsdIndexPanel() {
             </span>
             {!d ? "Loading…" : !d.enabled ? "OFF" : `${d.symbol} ${d.market_open ? "open" : "closed"}`} · separate $ account
           </span>
+          {d &&
+            (d.active ? (
+              <button onClick={closeMarket} className="px-3 py-1 rounded border border-bearish/50 bg-bearish/10 text-bearish text-[11px] font-mono font-bold"
+                title={`Close ${d.symbol}'s open trade(s) now and take no new ${d.symbol} trades until you resume`}>
+                ✕ Close {d.symbol}
+              </button>
+            ) : (
+              <button onClick={resumeMarket} className="px-3 py-1 rounded border border-bullish/50 bg-bullish/10 text-bullish text-[11px] font-mono font-bold"
+                title={`Let ${d.symbol} trade again: it joins the current trend at the next confirmed candle`}>
+                ▶ Resume {d.symbol}
+              </button>
+            ))}
         </div>
+        {d && !d.active && (
+          <div className="mb-2 px-3 py-2 rounded border border-bearish/40 bg-bearish/10 text-[11px] font-mono text-bearish">
+            {d.symbol} is closed: no open trades and no new trades. Press Resume to trade it again.
+          </div>
+        )}
         {msg && <div className="mb-2 text-[11px] font-mono text-bullish">{msg}</div>}
         {d && (
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono mb-3">

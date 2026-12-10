@@ -504,6 +504,8 @@ class UsdIndex:
         done = ""
         if self.close_all(self.price, now, "CROSS", other):
             done = f"closed the {BS[other]}, "
+        if not self.active:
+            return f"{done}no entry: this market was closed from its panel"
         if not settings.USD_IX_ENABLED:
             return f"{done}no entry: the strategy is off"
         if not settings.ENABLE_AUTO_PAPER_TRADING:
@@ -518,7 +520,7 @@ class UsdIndex:
         want = {"UP": "LONG", "DOWN": "SHORT"}.get(ev["trend"])
         if self.sat_out and self.sat_out != want:
             self.sat_out = None                 # the trend turned: free to join again
-        if (self.positions or not want or want == self.sat_out or not settings.USD_IX_ENABLED
+        if (self.positions or not want or want == self.sat_out or not self.active or not settings.USD_IX_ENABLED
                 or not settings.ENABLE_AUTO_PAPER_TRADING):
             return
         pos = self.open(want, self.price, now, f"joined the {want.lower()} trend")
@@ -537,6 +539,30 @@ class UsdIndex:
         missed = [x for x in ev["crosses"] if x["side"] == want]
         if missed and self._key(missed[-1]["at"]) not in self.actions:
             self.actions[self._key(missed[-1]["at"])] = f"closed the {BS[other]} late (this cross was missed while TradePilot was off or the Mac asleep)"
+
+    @property
+    def active(self) -> bool:
+        """False once the panel's Close button stopped this market: no new trades until Resume."""
+        return bool(self.prefs.get("active", True))
+
+    def halt(self) -> str:
+        """The panel's Close: close every open trade here at the current price and take no new ones."""
+        if self.positions and self.price is None:
+            raise ValueError(f"no {self.inst.symbol} price yet: try again in a few seconds")
+        now = datetime.now(timezone.utc)
+        trades = [self.close(p["id"], self.price, now, "PANEL_CLOSED") for p in list(self.positions)]
+        self.prefs["active"] = False
+        self._save()
+        logger.info("%s: closed from the panel (%d trade(s) closed); no new trades", self.inst.strategy, len(trades))
+        booked = sum(t["pnl"] for t in trades if t)
+        return (f"{self.inst.symbol} closed: {len(trades)} open trade(s) closed"
+                + (f" (P&L ${booked:,.2f})" if trades else "") + "; no new trades until you resume.")
+
+    def resume(self) -> str:
+        self.prefs["active"] = True
+        self._save()
+        logger.info("%s: resumed from the panel", self.inst.strategy)
+        return f"{self.inst.symbol} resumed: it joins the current trend at the next confirmed candle."
 
     def manual_exit(self, pos_id: str) -> str:
         if self.price is None:
@@ -588,7 +614,7 @@ class UsdIndex:
                         if datetime.fromisoformat(t["closed_at"]).astimezone(IST).date().isoformat() == today)
         wins = [t for t in self.history if t["pnl"] > 0]
         capital = float(self.prefs.get("capital", settings.USD_IX_CAPITAL))
-        return {"enabled": settings.USD_IX_ENABLED, "market_open": market_open(now, i.hours),
+        return {"enabled": settings.USD_IX_ENABLED, "active": self.active, "market_open": market_open(now, i.hours),
                 "instrument": i.key, "symbol": i.symbol, "name": i.name, "source": i.source, "contract": i.contract,
                 "hours": "24 x 7" if i.hours == "24x7" else "Sun 18:00 - Fri 17:00 New York, 1-hour break daily",
                 "decimals": i.decimals, "max_points": i.max_points, "live": i.hours == "24x7",

@@ -1214,7 +1214,7 @@ export interface UsdIndexTrade {
 }
 export interface UsdIndexSettings { contracts: number; sl_points: number; target_points: number; capital: number }
 export interface UsdIndex {
-  enabled: boolean; market_open: boolean; instrument: UsdMarket; symbol: string; name: string; source: string; contract: string;
+  enabled: boolean; active: boolean; market_open: boolean; instrument: UsdMarket; symbol: string; name: string; source: string; contract: string;
   hours: string; decimals: number; max_points: number; live: boolean; price: number | null; data_time: string | null;
   fast_len: number; slow_len: number; fast: number | null; slow: number | null; trend: "UP" | "DOWN" | null;
   bar_close: string | null; error: string | null; timeframe: string; timeframes: { value: string; backtest: string }[];
@@ -1266,6 +1266,14 @@ export async function setUsdIndexSettings(
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.detail || "Could not save settings");
+  return data;
+}
+
+/** Close a USD market from its panel (exit its trades, take no new ones), or let it trade again. */
+export async function setUsdMarketActive(market: UsdMarket, active: boolean): Promise<{ message: string }> {
+  const res = await fetch(`${API_BASE}/usd-index/${active ? "resume" : "close"}?${mk(market)}`, { method: "POST" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Could not change this market");
   return data;
 }
 
