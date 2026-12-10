@@ -240,3 +240,22 @@ def test_invested_amount_is_the_margin_set_aside(tmp_path):
     t = nq.snapshot(CFG, now=T0)["history"][0]
     assert t["invested"] == 6000 and t["return_pct"] == round(100 * (200 * 2 - 10) / 6000, 2)
     assert nq.snapshot(CFG, now=T0)["account"]["invested"] == 0
+
+
+def test_nasdaq_chart_fills_the_delayed_minutes_from_the_live_index():
+    base = 1_796_929_200                                               # 30m aligned
+    fut = [mod.Bar(datetime.fromtimestamp(base - 1800 * k, timezone.utc), 100, 101, 99, 100) for k in (1, 0)]
+    fut_time = datetime.fromtimestamp(base + 600 + 20, timezone.utc)   # futures last quote 10:20 into the candle
+    ts = [base + 60 * m for m in range(0, 45)]                         # index minutes, one candle past the futures'
+    closes = [90.0 + 0.1 * m for m in range(45)]
+    proxy = {"meta": {"regularMarketTime": ts[-1] + 30, "regularMarketPrice": 95.0,
+                      "currentTradingPeriod": {"regular": {"start": base - 3600, "end": base + 7200}}},
+             "timestamp": ts, "indicators": {"quote": [{"open": closes, "high": closes, "low": closes, "close": closes}]}}
+    now = datetime.fromtimestamp(ts[-1] + 40, timezone.utc)
+    out = mod.live_fill(fut, 100.0, fut_time, proxy, "30m", now)
+    assert out["basis"] == round(100.0 - closes[10], 2)                 # premium at the futures' last quote
+    assert len(out["bars"]) == 3 and out["price"] == round(95.0 + out["basis"], 2)
+    assert out["bars"][-1].close == out["price"] and fut[-1].close == 100   # the cached bars are untouched
+    assert mod.live_fill(fut, 100.0, fut_time, proxy, "30m", now + timedelta(minutes=5)) is None      # stale
+    closed = {**proxy, "meta": {**proxy["meta"], "currentTradingPeriod": {"regular": {"start": 0, "end": 1}}}}
+    assert mod.live_fill(fut, 100.0, fut_time, closed, "30m", now) is None                         # cash market shut

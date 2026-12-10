@@ -7,8 +7,10 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app.core.config import settings
-from app.strategies.usd_index import (CHART_SECONDS, LIVE_CHART_SECONDS, MARKETS, TIMEFRAMES, UsdIndex, chart_bars,
-                                      chart_lines)
+from datetime import datetime, timezone
+
+from app.strategies.usd_index import (CHART_SECONDS, LIVE_CHART_SECONDS, LIVE_PROXY, MARKETS, TIMEFRAMES, UsdIndex,
+                                      chart_bars, chart_lines, live_fill, proxy_read)
 
 router = APIRouter(prefix="/usd-index", tags=["USD Index"])
 
@@ -45,13 +47,23 @@ async def usd_index_chart(tf: Optional[str] = None, limit: int = 300, instrument
         data = await chart_bars(tf, yahoo=usd_index.inst.yahoo, ttl=LIVE_CHART_SECONDS if live else CHART_SECONDS)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Yahoo {usd_index.inst.symbol} prices unavailable: {str(exc)[:150]}")
+    live_source, basis = ("Yahoo " + usd_index.inst.yahoo) if live else None, None
+    proxy = LIVE_PROXY.get(usd_index.inst.key)
+    if proxy:                                                     # Nasdaq: live from ^NDX while the cash market is open
+        try:
+            filled = live_fill(data["bars"], data["price"], data["data_time"], await proxy_read(proxy), tf,
+                               datetime.now(timezone.utc))
+        except Exception:
+            filled = None
+        if filled:
+            data, live, live_source, basis = filled, True, f"Nasdaq-100 index ({proxy}) + futures premium", filled["basis"]
     lines = chart_lines(data["bars"], tf, settings.USD_IX_FAST, settings.USD_IX_SLOW)
     limit = max(50, min(limit, 1000))
     bars = data["bars"][-limit:]
     first = int(bars[0].timestamp.timestamp()) if bars else 0
     keep = lambda rows: [r for r in rows if r["time"] >= first]
     return {
-        "tf": tf, "live": live, "fast_len": settings.USD_IX_FAST, "slow_len": settings.USD_IX_SLOW,
+        "tf": tf, "live": live, "live_source": live_source, "basis": basis, "fast_len": settings.USD_IX_FAST, "slow_len": settings.USD_IX_SLOW,
         "price": data["price"], "data_time": data["data_time"].isoformat(),
         "bars": [{"time": int(b.timestamp.timestamp()), "open": b.open, "high": b.high, "low": b.low, "close": b.close}
                  for b in bars],

@@ -13,7 +13,8 @@ const toIST = (t: number) => (t + IST_OFFSET_SECONDS) as Time;
  *  levels. Refreshes every 15 s from Yahoo. */
 export default function UsdIndexChart({ strategyTf, market = "nq", symbol = "NASDAQ", decimals = 3, live = false }:
   { strategyTf?: string; market?: UsdMarket; symbol?: string; decimals?: number; live?: boolean }) {
-  const every = live ? 3 : 15; // seconds between reads: crypto is real time on Yahoo, Nasdaq / gold run ~10 min late
+  // seconds between reads: crypto is real time on Yahoo; Nasdaq is live from ^NDX in US cash hours; gold runs ~10 min late
+  const every = live || market === "nq" ? 3 : 15;
   const boxRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -116,12 +117,14 @@ export default function UsdIndexChart({ strategyTf, market = "nq", symbol = "NAS
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
         <div className="flex flex-wrap items-baseline gap-3 font-mono text-xs">
           <span className="font-bold text-white text-sm">{symbol} chart</span>
-          {live ? (
-            <span className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-bullish/15 text-bullish text-[10px] font-bold">
+          {d?.live ?? live ? (
+            <span title={d?.live_source ? `Live from ${d.live_source}${d.basis != null ? ` (${d.basis >= 0 ? "+" : ""}${d.basis.toFixed(2)})` : ""}` : undefined}
+              className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-bullish/15 text-bullish text-[10px] font-bold">
               <span className="w-1.5 h-1.5 rounded-full bg-bullish animate-pulse" /> LIVE
             </span>
           ) : (
-            <span className="px-1.5 py-0.5 rounded bg-surfaceHover text-mutedText text-[10px] font-bold" title="Yahoo has no real-time feed for this">
+            <span className="px-1.5 py-0.5 rounded bg-surfaceHover text-mutedText text-[10px] font-bold"
+              title={market === "nq" ? "Live only while the US cash market is open (09:30-16:00 New York, about 20:00-02:30 IST)" : "Yahoo has no real-time feed for this"}>
               ~10 MIN DELAYED
             </span>
           )}

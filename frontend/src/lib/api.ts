@@ -1229,6 +1229,8 @@ export interface UsdIndex {
 export interface UsdIndexChartData {
   tf: string;
   live: boolean;
+  live_source: string | null;
+  basis: number | null;
   fast_len: number;
   slow_len: number;
   price: number;

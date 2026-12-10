@@ -198,6 +198,67 @@ async def chart_bars(tf: str, client_get=None, yahoo: str = YAHOO_SYMBOL, ttl: f
     return out
 
 
+# Yahoo's Nasdaq futures (NQ=F) run ~10 min late, but the Nasdaq-100 cash index (^NDX) is real time while the US
+# cash market is open (09:30-16:00 New York). The chart fills the futures' missing minutes from ^NDX plus the
+# futures' premium over it, so it moves live in those hours. Chart only: the strategy still trades NQ=F's own prices.
+LIVE_PROXY = {"nq": "^NDX"}
+LIVE_MAX_LAG = 90                   # seconds: an older ^NDX read is not live
+_proxy_cache: Dict[str, tuple] = {}
+
+
+async def proxy_read(yahoo: str, client_get=None) -> dict:
+    """Today's 1-minute bars of a real-time index, cached LIVE_CHART_SECONDS."""
+    hit = _proxy_cache.get(yahoo)
+    if hit and time.monotonic() - hit[0] < LIVE_CHART_SECONDS:
+        return hit[1]
+    if client_get is None:
+        async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "Mozilla/5.0"}) as client:
+            r = await client.get(_yahoo_url(yahoo), params={"interval": "1m", "range": "1d"})
+            r.raise_for_status()
+            res = r.json()["chart"]["result"][0]
+    else:
+        res = await client_get("1m", "1d")
+    _proxy_cache[yahoo] = (time.monotonic(), res)
+    return res
+
+
+def live_fill(bars: List[Bar], fut_price: float, fut_time: datetime, proxy: dict, tf: str,
+              now: datetime) -> Optional[dict]:
+    """The futures candles with the minutes after their last quote filled from the real-time index plus the
+    futures' premium; None when the index is not live (cash market closed, or its read is stale)."""
+    meta = proxy.get("meta") or {}
+    t_now = meta.get("regularMarketTime")
+    period = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
+    if not t_now or now.timestamp() - t_now > LIVE_MAX_LAG or not period.get("start", 0) <= t_now <= period.get("end", 0):
+        return None
+    q = proxy["indicators"]["quote"][0]
+    rows = [(t, q["open"][k], q["high"][k], q["low"][k], q["close"][k]) for k, t in enumerate(proxy.get("timestamp") or [])
+            if None not in (q["open"][k], q["high"][k], q["low"][k], q["close"][k])]
+    ref = [r[4] for r in rows if r[0] <= fut_time.timestamp()]
+    if not rows or not ref:
+        return None
+    basis = fut_price - ref[-1]                     # futures premium over the index at the futures' last quote
+    step = TIMEFRAMES[tf] * 60
+    out = [Bar(b.timestamp, b.open, b.high, b.low, b.close) for b in bars]      # never touch the cached bars
+    start = int(fut_time.timestamp()) - int(fut_time.timestamp()) % 60 + 60    # first whole minute the futures lack
+    for t, o, h, l, c in rows:
+        if t < start:
+            continue
+        o, h, l, c = o + basis, h + basis, l + basis, c + basis
+        bucket = t - t % step
+        if out and int(out[-1].timestamp.timestamp()) == bucket:
+            b = out[-1]
+            b.high, b.low, b.close = max(b.high, h), min(b.low, l), c
+        else:
+            out.append(Bar(datetime.fromtimestamp(bucket, timezone.utc), o, h, l, c))
+    price = float(meta.get("regularMarketPrice", rows[-1][4])) + basis
+    if out:
+        b = out[-1]
+        b.high, b.low, b.close = max(b.high, price), min(b.low, price), price
+    return {"bars": out, "price": round(price, 2), "data_time": datetime.fromtimestamp(t_now, timezone.utc),
+            "basis": round(basis, 2)}
+
+
 def chart_lines(bars: List[Bar], tf: str, fast: int, slow: int) -> dict:
     """EMA lines and the crosses on them (a cross is marked on the candle where it closed)."""
     closes = [b.close for b in bars]
