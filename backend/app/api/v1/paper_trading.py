@@ -37,6 +37,11 @@ paper_engine = PaperTradingEngine(
 )
 paper_engine.half_book = True      # Paper Trading Terminal: half at +10%, the rest at break-even
 paper_engine.half_trail_rest = True   # Paper Trading Terminal: after the half, no target; the rest trails
+from app.paper_trading.panel_switch import PanelSwitch
+# The terminal's Close / Resume: while closed, the main account takes no new trade from any strategy
+TERMINAL_CLOSED = "Paper Trading Terminal is closed from its panel"
+paper_panel = PanelSwitch(DEFAULT_HISTORY_FILE.parent / "terminal_panel.json", "Paper Trading Terminal")
+paper_engine.entries_blocked = None if paper_panel.active else TERMINAL_CLOSED
 
 # MCX Chandelier Exit trades live in their own paper account: own capital, own open positions
 # and own trade history (data/mcx_chandelier/), never mixed with the main auto trades.
@@ -118,7 +123,6 @@ hv_engine = PaperTradingEngine(
     history_path=HV_BTST_HISTORY_FILE,
 )
 hv_engine.half_book = True
-from app.paper_trading.panel_switch import PanelSwitch
 hv_panel = PanelSwitch(HV_BTST_HISTORY_FILE.parent / "panel.json", "High Volume BTST")   # the panel's Close / Resume
 _is_hv = lambda p: p.get("strategy") == "HV_ORB"
 
@@ -1021,6 +1025,28 @@ async def get_hv_btst():
         "history": closed[:100],
         "account": _mcx_account(hv_engine),
     }
+
+
+@router.get("/terminal/panel")
+async def terminal_panel():
+    """Whether the Paper Trading Terminal is closed from its panel, and how many trades it has open."""
+    return {"active": paper_panel.active,
+            "open": sum(1 for p in paper_engine.positions.values() if p["status"] == "OPEN")}
+
+
+@router.post("/terminal/close")
+async def terminal_close():
+    """The terminal's Close: exit every open trade in the main account now (live ones get exit orders too) and
+    take no new trade from any strategy until Resume."""
+    msg = paper_panel.halt(paper_engine, lambda p: True)
+    paper_engine.entries_blocked = TERMINAL_CLOSED
+    return {"status": "SUCCESS", "message": msg}
+
+
+@router.post("/terminal/resume")
+async def terminal_resume():
+    paper_engine.entries_blocked = None
+    return {"status": "SUCCESS", "message": paper_panel.resume()}
 
 
 @router.post("/hv-btst/close")

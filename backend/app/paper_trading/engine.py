@@ -62,6 +62,7 @@ class PaperTradingEngine:
         self.on_close = None  # optional callback(pos, exit_reason) after a position fully closes
         self.on_open = None   # optional callback(pos) after a new position opens (live order mirroring)
         self.on_exit = None   # optional callback(pos, qty, reason) for every exit, partial or full
+        self.entries_blocked: Optional[str] = None   # set (the reason) while the panel is closed: no new trades
         # Paper Trading Terminal rule (main account only): at +HALF_BOOK_GAIN_PCT book HALF_BOOK_PCT of a
         # bought position and move the stop on the rest to the entry price (break-even)
         self.half_book = False
@@ -242,6 +243,8 @@ class PaperTradingEngine:
         Calculates position size using risk budget and executes simulated order.
         Options: quantity is whole lots and the full premium is paid (no leverage).
         """
+        if self.entries_blocked:
+            return False, self.entries_blocked, None
         equity = self.get_current_equity()
         risk_per_unit = abs(price - stop_loss)
         if risk_per_unit <= 0:

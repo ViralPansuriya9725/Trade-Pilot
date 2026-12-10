@@ -88,6 +88,7 @@ import LiveNews, { isAlertWorthy } from "@/components/LiveNews";
 import HvBtstPanel from "@/components/HvBtstPanel";
 import NiftyCrossPanel from "@/components/NiftyCrossPanel";
 import UsdIndexPanel from "@/components/UsdIndexPanel";
+import TerminalCloseBar from "@/components/TerminalCloseBar";
 import SkipReversePanel from "@/components/SkipReversePanel";
 import SkippedResultPanel from "@/components/SkippedResultPanel";
 import SkippedTradesBox from "@/components/SkippedTradesBox";
@@ -1419,6 +1420,7 @@ export default function TradePilotDashboard() {
 
         {activeTab === "paper" && (
           <div className="space-y-4 max-w-7xl mx-auto">
+            <TerminalCloseBar />
             {/* Portfolio Summary Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
               {todayCard}

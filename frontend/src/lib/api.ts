@@ -1176,6 +1176,20 @@ export interface HvBtst {
   account?: McxAccountData["account"];   // its own paper account, apart from the Paper Trading Terminal
 }
 
+/** The Paper Trading Terminal's Close (exit every trade in the main account, no new ones) or Resume. */
+export async function fetchTerminalPanel(): Promise<{ active: boolean; open: number }> {
+  const res = await fetch(`${API_BASE}/paper/terminal/panel`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch terminal state");
+  return res.json();
+}
+
+export async function setTerminalActive(active: boolean): Promise<{ message: string }> {
+  const res = await fetch(`${API_BASE}/paper/terminal/${active ? "resume" : "close"}`, { method: "POST" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Could not change the Paper Trading Terminal");
+  return data;
+}
+
 /** The High Volume BTST panel's Close (exit its trades, no new buys) or Resume. */
 export async function setHvBtstActive(active: boolean): Promise<{ message: string }> {
   const res = await fetch(`${API_BASE}/paper/hv-btst/${active ? "resume" : "close"}`, { method: "POST" });

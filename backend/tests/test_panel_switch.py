@@ -30,3 +30,32 @@ def test_close_exits_only_the_panels_trades_and_is_kept(tmp_path):
 def test_main_skips_new_high_volume_buys_while_closed():
     src = open("app/main.py").read()
     assert "if settings.HV_ORB_ENABLED and hv_panel.active:" in src
+
+
+def test_terminal_close_blocks_every_new_entry_in_the_account(tmp_path):
+    eng = PaperTradingEngine(initial_capital=1_000_000.0, history_path=tmp_path / "h.jsonl")
+    _open(eng, "PDH_BREAKOUT")
+    sw = PanelSwitch(tmp_path / "terminal_panel.json", "Paper Trading Terminal")
+    sw.halt(eng, lambda p: True)
+    eng.entries_blocked = "closed from its panel"
+    ok, msg, pid = eng.execute_signal_entry(symbol="Y", side="BUY", price=100.0, stop_loss=90.0, target_1=110.0,
+                                            target_2=120.0, target_3=130.0, strategy="SWIFTTREND")
+    assert (ok, msg, pid) == (False, "closed from its panel", None)
+    assert not [p for p in eng.positions.values() if p["status"] == "OPEN"]
+    eng.entries_blocked = None
+    assert eng.execute_signal_entry(symbol="Y", side="BUY", price=100.0, stop_loss=90.0, target_1=110.0,
+                                    target_2=120.0, target_3=130.0, strategy="SWIFTTREND")[0]
+
+
+def test_terminal_endpoints(tmp_path, monkeypatch):
+    import asyncio
+    from app.api.v1 import paper_trading as pt
+    monkeypatch.setattr(pt, "paper_panel", PanelSwitch(tmp_path / "t.json", "Paper Trading Terminal"))
+    eng = PaperTradingEngine(initial_capital=1_000_000.0, history_path=tmp_path / "h.jsonl")
+    monkeypatch.setattr(pt, "paper_engine", eng)
+    _open(eng, "PDH_BREAKOUT")
+    assert asyncio.run(pt.terminal_panel()) == {"active": True, "open": 1}
+    asyncio.run(pt.terminal_close())
+    assert asyncio.run(pt.terminal_panel()) == {"active": False, "open": 0} and eng.entries_blocked
+    asyncio.run(pt.terminal_resume())
+    assert asyncio.run(pt.terminal_panel())["active"] and eng.entries_blocked is None
