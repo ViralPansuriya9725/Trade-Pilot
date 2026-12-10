@@ -116,6 +116,7 @@ class McxCross:
         self.prefs_path = None
         self.actions_path = None
         self.saved: Dict[str, Dict[str, Dict[str, str]]] = {}    # timeframe -> symbol -> cross close -> what was done
+        self.active = True                                       # False once the panel's Close stopped it
 
     # ---- what you pick on the panel (timeframe and price ranges), kept across restarts
     def load_prefs(self, settings, path) -> None:
@@ -131,12 +132,29 @@ class McxCross:
             return
         if data.get("timeframe") in TIMEFRAMES:
             settings.MCX_XO_TIMEFRAME = data["timeframe"]
+        self.active = bool(data.get("active", True))
         self.ranges = {k: v for k, v in (data.get("ranges") or {}).items() if isinstance(v, dict)}
 
     def _save_prefs(self, settings) -> None:
         if self.prefs_path is not None:
             self.prefs_path.parent.mkdir(parents=True, exist_ok=True)
-            self.prefs_path.write_text(json.dumps({"timeframe": settings.MCX_XO_TIMEFRAME, "ranges": self.ranges}))
+            self.prefs_path.write_text(json.dumps({"timeframe": settings.MCX_XO_TIMEFRAME, "ranges": self.ranges,
+                                                   "active": self.active}))
+
+    # ---- the panel's Close / Resume
+    def halt(self, settings, engine) -> str:
+        """Close every open MCX cross trade now, on every commodity, and take no new ones until resume()."""
+        closed = engine.close_positions_where(self._mine, "PANEL_CLOSED")
+        self.active = False
+        self._save_prefs(settings)
+        logger.info("MCX_XO: closed from the panel (%d trade(s) closed); no new trades", closed)
+        return f"MCX EMA Cross closed: {closed} open trade(s) closed; no new trades until you resume."
+
+    def resume(self, settings) -> str:
+        self.active = True
+        self._save_prefs(settings)
+        logger.info("MCX_XO: resumed from the panel")
+        return "MCX EMA Cross resumed: it buys again at the next confirmed cross."
 
     # ---- what each cross did, kept across restarts (for the panel)
     def _remember(self, settings, sym: str, key: str, what: str) -> None:
@@ -210,7 +228,7 @@ class McxCross:
                 logger.info("MCX_XO square-off: closed %d position(s)", closed)
             if now.time() >= hhmm(settings.MCX_XO_EXIT):
                 return
-        if not settings.MCX_XO_ENABLED:
+        if not settings.MCX_XO_ENABLED or not self.active:
             return
         close = bar_close(now, minutes(settings))
         if now - close < timedelta(seconds=SETTLE_SECONDS):
@@ -279,6 +297,8 @@ class McxCross:
 
     async def _act(self, provider, engine, settings, cfg, sym, x, now) -> str:
         side = x["side"]
+        if not self.active:
+            return "no buy: closed from its panel"
         held = self.held(engine, sym)
         if any(p["symbol"].endswith(side) for p in held):
             return f"already holding a {side}"
@@ -353,7 +373,7 @@ class McxCross:
     def snapshot(self, settings, engine, now: Optional[datetime] = None) -> dict:
         now = (now or datetime.now(IST)).astimezone(IST)
         cfg = self.cfg or McxSettings(None, default_settings(settings))
-        return {"enabled": settings.MCX_XO_ENABLED, "market_open": market_open(now), "settings": cfg.as_dict(),
+        return {"enabled": settings.MCX_XO_ENABLED, "active": self.active, "market_open": market_open(now), "settings": cfg.as_dict(),
                 "timeframe": settings.MCX_XO_TIMEFRAME,
                 "timeframes": [{"value": k, "backtest": BACKTEST[k]} for k in TIMEFRAMES],
                 "fast": settings.MCX_XO_FAST, "slow": settings.MCX_XO_SLOW, "carry": settings.MCX_XO_CARRY,

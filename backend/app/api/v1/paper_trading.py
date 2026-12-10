@@ -852,6 +852,17 @@ async def set_mcx_cross_range(body: McxXoRange):
     return {"status": "SUCCESS", "message": f"{body.symbol.upper()}: {text}.", "range": rng}
 
 
+@router.post("/mcx-cross/close")
+async def mcx_cross_close():
+    """The panel's Close: exit every open MCX cross trade now and take no new trades until Resume."""
+    return {"status": "SUCCESS", "message": _mcx_xo.halt(settings, mcx_xo_engine)}
+
+
+@router.post("/mcx-cross/resume")
+async def mcx_cross_resume():
+    return {"status": "SUCCESS", "message": _mcx_xo.resume(settings)}
+
+
 @router.post("/mcx-cross/positions/{position_id}/exit")
 async def mcx_cross_exit(position_id: str, portion: str = "all"):
     ok, msg = mcx_xo_engine.manual_exit(position_id, portion)

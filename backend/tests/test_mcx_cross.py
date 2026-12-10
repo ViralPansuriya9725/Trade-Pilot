@@ -228,3 +228,21 @@ def test_every_timeframe_and_4h_candles_count_from_the_open():
     assert hm(mod.bar_close(at(12, 59), 240)) == "09:00" and hm(mod.bar_close(at(13, 0), 240)) == "13:00"
     assert hm(mod.bar_close(at(23, 10), 240)) == "21:00" and hm(mod.bar_close(at(17, 30), 240)) == "17:00"
     assert hm(mod.bar_close(at(14, 7), 3)) == "14:06" and hm(mod.bar_close(at(14, 7), 1)) == "14:07"
+
+
+def test_close_from_the_panel_exits_and_stops_new_buys(monkeypatch, tmp_path):
+    b = setup(monkeypatch, tmp_path)
+    b.bar_close(13, 0)
+    assert len(b.open()) == 1
+    msg = b.trader.halt(b.cfg, b.eng)
+    assert "1 open trade(s) closed" in msg and b.open() == []
+    assert b.eng.closed_trades[-1]["exit_reason"] == "PANEL_CLOSED"
+    b.bar_close(19, 0)                                               # the cross down: no put while closed
+    assert len(b.acted) == 1 and b.open() == []
+    again = mod.McxCross()
+    again.load_prefs(b.cfg, tmp_path / "prefs.json")
+    assert again.active is False and again.snapshot(b.cfg, b.eng, at(19, 5))["active"] is False
+    again.resume(b.cfg)
+    fresh = mod.McxCross()
+    fresh.load_prefs(b.cfg, tmp_path / "prefs.json")
+    assert fresh.active is True

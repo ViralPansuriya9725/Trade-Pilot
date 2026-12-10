@@ -6,6 +6,7 @@ import {
   fetchMcxCross,
   McxCross,
   McxCrossSymbol,
+  setMcxCrossActive,
   setMcxCrossRange,
   setMcxCrossSettings,
   setMcxCrossTimeframe,
@@ -85,6 +86,13 @@ export default function McxCrossPanel() {
     setMsg(m);
     setTimeout(() => setMsg(""), 6000);
   };
+  const closePanel = () => {
+    if (!d) return;
+    const n = d.positions.length;
+    if (!window.confirm(`Close MCX EMA Cross?\n\n${n ? `Its ${n} open trade(s) will be sold now at the current price, and n` : "N"}o new trades will be taken on any commodity until you press Resume.`)) return;
+    setMcxCrossActive(false).then((r) => (notify(r.message), load())).catch((e) => notify(e.message));
+  };
+  const resumePanel = () => setMcxCrossActive(true).then((r) => (notify(r.message), load())).catch((e) => notify(e.message));
 
   const chip = "px-2 py-0.5 rounded border";
   const fastName = d ? `EMA ${d.fast}` : "EMA";
@@ -120,9 +128,26 @@ export default function McxCrossPanel() {
             <span className="px-2 py-0.5 mr-1.5 rounded bg-surfaceHover border border-surfaceBorder" title="This strategy never places real orders">
               PAPER ONLY
             </span>
-            {!d ? "Loading…" : !d.enabled ? "OFF" : d.market_open ? "MCX open" : "MCX closed"} · separate account
+            {!d ? "Loading…" : !d.enabled ? "OFF" : !d.active ? "CLOSED FROM PANEL" : d.market_open ? "MCX open" : "MCX closed"} · separate account
           </span>
+          {d &&
+            (d.active ? (
+              <button onClick={closePanel} className="px-3 py-1 rounded border border-bearish/50 bg-bearish/10 text-bearish text-[11px] font-mono font-bold"
+                title="Sell this panel's open trade(s) now and take no new MCX cross trades until you resume">
+                ✕ Close MCX cross
+              </button>
+            ) : (
+              <button onClick={resumePanel} className="px-3 py-1 rounded border border-bullish/50 bg-bullish/10 text-bullish text-[11px] font-mono font-bold"
+                title="Let MCX cross trade again from the next confirmed cross">
+                ▶ Resume MCX cross
+              </button>
+            ))}
         </div>
+        {d && !d.active && (
+          <div className="mb-2 px-3 py-2 rounded border border-bearish/40 bg-bearish/10 text-[11px] font-mono text-bearish">
+            MCX EMA Cross is closed: no open trades and no new trades on any commodity. Press Resume to trade it again.
+          </div>
+        )}
         {msg && <div className="mb-2 text-[11px] font-mono text-bullish">{msg}</div>}
         {d && (
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono mb-3">

@@ -327,6 +327,7 @@ export interface McxCrossSymbol {
 export interface McxCross extends McxAccountData {
   settings: McxCeSettings;
   enabled: boolean;
+  active: boolean;
   market_open: boolean;
   timeframe: string;
   timeframes: { value: string; backtest: string }[];
@@ -362,6 +363,9 @@ export const setMcxCrossTimeframe = (timeframe: string) =>
   postJson<{ message: string }>("/paper/mcx-cross/timeframe", { timeframe }, "Could not change the timeframe");
 export const setMcxCrossRange = (symbol: string, low: number | null, high: number | null) =>
   postJson<{ message: string }>("/paper/mcx-cross/range", { symbol, low, high }, "Could not save the range");
+/** The MCX cross panel's Close (exit its trades, no new ones) or Resume. */
+export const setMcxCrossActive = (active: boolean) =>
+  postJson<{ message: string }>(`/paper/mcx-cross/${active ? "resume" : "close"}`, undefined, "Could not change MCX cross");
 export const exitMcxCross = (id: string) =>
   postJson<{ message: string }>(`/paper/mcx-cross/positions/${encodeURIComponent(id)}/exit`, undefined, "Exit failed");
 
