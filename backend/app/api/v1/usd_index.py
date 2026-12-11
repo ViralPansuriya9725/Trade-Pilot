@@ -59,13 +59,14 @@ async def usd_index_chart(tf: Optional[str] = None, limit: int = 300, instrument
             filled = None
         if filled:
             data, live, live_source, basis = filled, True, f"Nasdaq-100 index ({proxy}) + futures premium", filled["basis"]
-    lines = chart_lines(data["bars"], tf, settings.USD_IX_FAST, settings.USD_IX_SLOW)
+    fast_len, slow_len, slow_kind = usd_index.inst.lines(settings)
+    lines = chart_lines(data["bars"], tf, fast_len, slow_len, slow_kind)
     limit = max(50, min(limit, 1000))
     bars = data["bars"][-limit:]
     first = int(bars[0].timestamp.timestamp()) if bars else 0
     keep = lambda rows: [r for r in rows if r["time"] >= first]
     return {
-        "tf": tf, "live": live, "live_source": live_source, "basis": basis, "fast_len": settings.USD_IX_FAST, "slow_len": settings.USD_IX_SLOW,
+        "tf": tf, "live": live, "live_source": live_source, "basis": basis, "fast_len": fast_len, "slow_len": slow_len, "slow_kind": slow_kind,
         "price": data["price"], "data_time": data["data_time"].isoformat(),
         "bars": [{"time": int(b.timestamp.timestamp()), "open": b.open, "high": b.high, "low": b.low, "close": b.close}
                  for b in bars],

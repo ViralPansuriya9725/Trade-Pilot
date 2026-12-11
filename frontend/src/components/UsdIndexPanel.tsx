@@ -123,7 +123,7 @@ export default function UsdIndexPanel() {
   const a = d?.account;
   const chip = "px-2 py-0.5 rounded border";
   const fastName = d ? `EMA ${d.fast_len}` : "EMA";
-  const slowName = d ? `EMA ${d.slow_len}` : "EMA";
+  const slowName = d ? `${d.slow_kind === "sma" ? "SMA" : "EMA"} ${d.slow_len}` : "EMA";
   const up = d?.trend === "UP";
   return (
     <div className="space-y-4">
@@ -164,7 +164,7 @@ export default function UsdIndexPanel() {
                 value={d.timeframe}
                 onChange={(e) => setUsdIndexSettings({ timeframe: e.target.value }, market).then((r) => (notify(r.message), load())).catch((er) => notify(er.message))}
                 className="bg-background border border-surfaceBorder rounded px-2 py-1 text-white"
-                title="Candle size for both EMAs. Backtest on Yahoo data, 1 contract, shown with each."
+                title="Candle size for both lines. Backtest on Yahoo data, 1 contract, shown with each."
               >
                 {d.timeframes.map((t) => (
                   <option key={t.value} value={t.value}>

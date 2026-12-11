@@ -130,7 +130,7 @@ export default function UsdIndexChart({ strategyTf, market = "nq", symbol = "NAS
           )}
           {last && <span className="text-white font-bold">{last.close.toFixed(decimals)}</span>}
           {lastFast != null && <span style={{ color: "#2962ff" }}>EMA {d?.fast_len} {lastFast.toFixed(decimals)}</span>}
-          {lastSlow != null && <span style={{ color: "#ff9800" }}>EMA {d?.slow_len} {lastSlow.toFixed(decimals)}</span>}
+          {lastSlow != null && <span style={{ color: "#ff9800" }}>{d?.slow_kind === "sma" ? "SMA" : "EMA"} {d?.slow_len} {lastSlow.toFixed(decimals)}</span>}
           {ageMin != null && (
             <span className="text-mutedText" title="Yahoo's prices can run up to about 10 minutes behind the exchange">
               data {ageMin} min old · updates every {every} s

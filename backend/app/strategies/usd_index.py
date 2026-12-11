@@ -1,5 +1,5 @@
 """
-US-dollar EMA 9 / EMA 18 crossover on four markets, each in its own US-dollar paper account: the Nasdaq-100
+US-dollar EMA 9 / EMA 18 crossover (gold: EMA 9 / SMA 50) on four markets, each in its own US-dollar paper account: the Nasdaq-100
 (NQ=F), Bitcoin (BTC-USD), Ether (ETH-USD) and gold (XAUUSD, read from COMEX gold futures). Nasdaq replaced the US
 Dollar Index (DXY) in Dec 2026: DXY is still defined below but no longer runs, and its record stays in
 data/usd_index/. Most of what follows is said of DXY; INSTRUMENTS holds each market's contract, hours and backtest.
@@ -50,7 +50,7 @@ from typing import Dict, List, Optional
 import httpx
 import pytz
 
-from app.strategies.nifty_cross import ema
+from app.strategies.nifty_cross import ema, sma
 
 logger = logging.getLogger("tradepilot")
 
@@ -91,6 +91,12 @@ class Instrument:
     contract: str
     source: str
     backtest: Dict[str, str] = field(default_factory=dict)
+    slow_len: int = 0           # 0: the slow line from settings (EMA 18)
+    slow_kind: str = "ema"      # "ema" or "sma"
+
+    def lines(self, settings) -> tuple:
+        """(fast length, slow length, slow kind) this market trades."""
+        return settings.USD_IX_FAST, self.slow_len or settings.USD_IX_SLOW, self.slow_kind
 
 
 DXY = Instrument("dxy", STRATEGY, SYMBOL, "US Dollar Index", YAHOO_SYMBOL, POINT_VALUE, FEE, MARGIN, 10.0, 3, "ice",
@@ -111,8 +117,9 @@ ETH = Instrument("eth", "USD_ETH", "ETH", "Ether", "ETH-USD", 1.0, 2.5, 500.0, 5
 XAU = Instrument("xau", "USD_XAU", "XAUUSD", "Gold", "GC=F", 10.0, 2.5, 2000.0, 500.0, 2, "ice",
                  "1h", 15.0, "10 oz (CME Micro Gold), $10 a $1 move",
                  "Yahoo Finance GC=F (COMEX gold future, tracks XAUUSD), about 10 min delayed",
-                 {"5m": "−$0.2k / 71 days", "15m": "+$1.8k / 71 days", "30m": "+$0.2k / 71 days",
-                  "1h": "+$23.8k / 2.4 years (best)"})
+                 {"5m": "+$2.0k / 71 days", "15m": "−$1.7k / 71 days", "30m": "+$6.8k / 71 days",
+                  "1h": "+$19.0k / 2.4 years (best)"},
+                 slow_len=50, slow_kind="sma")     # EMA 9 / SMA 50: backtest 11 Dec 2026 beat EMA 9 / 18 on gold
 INSTRUMENTS = {i.key: i for i in (NQ, BTC, ETH, XAU, DXY)}
 
 
@@ -260,10 +267,14 @@ def live_fill(bars: List[Bar], fut_price: float, fut_time: datetime, proxy: dict
             "basis": round(basis, 2)}
 
 
-def chart_lines(bars: List[Bar], tf: str, fast: int, slow: int) -> dict:
-    """EMA lines and the crosses on them (a cross is marked on the candle where it closed)."""
+def _lines(closes: List[float], fast: int, slow: int, kind: str) -> tuple:
+    return ema(closes, fast), (sma(closes, slow) if kind == "sma" else ema(closes, slow))
+
+
+def chart_lines(bars: List[Bar], tf: str, fast: int, slow: int, kind: str = "ema") -> dict:
+    """The fast EMA, the slow EMA / SMA and the crosses on them (a cross is marked on the candle where it closed)."""
     closes = [b.close for b in bars]
-    f, s = ema(closes, fast), ema(closes, slow)
+    f, s = _lines(closes, fast, slow, kind)
     t = [int(b.timestamp.timestamp()) for b in bars]
     crosses = []
     for i in range(slow, len(bars) - 1):          # the last candle is still forming: not a cross yet
@@ -271,17 +282,17 @@ def chart_lines(bars: List[Bar], tf: str, fast: int, slow: int) -> dict:
         side = "LONG" if before <= 0 < now else "SHORT" if before >= 0 > now else None
         if side:
             crosses.append({"time": t[i], "side": side, "price": closes[i]})
-    return {"fast": [{"time": x, "value": round(v, 4)} for x, v in zip(t, f)][slow:],
-            "slow": [{"time": x, "value": round(v, 4)} for x, v in zip(t, s)][slow:], "crosses": crosses}
+    return {"fast": [{"time": x, "value": round(v, 4)} for x, v in zip(t[slow:], f[slow:])],
+            "slow": [{"time": x, "value": round(v, 4)} for x, v in zip(t[slow:], s[slow:])], "crosses": crosses}
 
 
-def evaluate(bars: List[Bar], tf: str, fast: int = 9, slow: int = 18) -> Optional[dict]:
+def evaluate(bars: List[Bar], tf: str, fast: int = 9, slow: int = 18, kind: str = "ema") -> Optional[dict]:
     """The EMAs now and the crosses of the last 24 hours, from completed bars."""
     if len(bars) < slow + 1:
         return None
     step = timedelta(minutes=TIMEFRAMES[tf])
     closes = [b.close for b in bars]
-    f, s = ema(closes, fast), ema(closes, slow)
+    f, s = _lines(closes, fast, slow, kind)
     last = bars[-1].timestamp + step
     out = {"price": closes[-1], "bar_close": last, "fast": f[-1], "slow": s[-1],
            "trend": "UP" if f[-1] > s[-1] else "DOWN" if f[-1] < s[-1] else None, "crosses": []}
@@ -503,7 +514,7 @@ class UsdIndex:
             self.status = {**self.status, "error": f"Yahoo {self.inst.symbol} prices unavailable: {str(exc)[:150]}"}
             return
         self.price, self.data_time = float(data["price"]), data["data_time"]
-        ev = evaluate(data["bars"], tf, settings.USD_IX_FAST, settings.USD_IX_SLOW)
+        ev = evaluate(data["bars"], tf, *self.inst.lines(settings))
         self.status = {**ev, "error": None} if ev else {"error": "not enough candles yet"}
         if not is_open or ev is None:
             return
@@ -651,7 +662,7 @@ class UsdIndex:
                 "hours": "24 x 7" if i.hours == "24x7" else "Sun 18:00 - Fri 17:00 New York, 1-hour break daily",
                 "decimals": i.decimals, "max_points": i.max_points, "live": i.hours == "24x7",
                 "price": r3(price), "data_time": _iso(self.data_time) if self.data_time else None,
-                "fast_len": settings.USD_IX_FAST, "slow_len": settings.USD_IX_SLOW,
+                "fast_len": i.lines(settings)[0], "slow_len": i.lines(settings)[1], "slow_kind": i.slow_kind,
                 "fast": r3(s.get("fast")), "slow": r3(s.get("slow")), "trend": s.get("trend"),
                 "bar_close": _iso(s["bar_close"]) if s.get("bar_close") else None, "error": s.get("error"),
                 "timeframe": self.prefs["timeframe"],

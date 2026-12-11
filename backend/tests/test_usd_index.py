@@ -318,3 +318,16 @@ def test_trailing_stop_on_a_sell_and_switched_off(tmp_path):
     assert pos["stop_loss"] == 3815.0 and not pos["trailing"]
     with pytest.raises(ValueError):
         x.set_prefs(trail_points=600)
+
+
+def test_gold_trades_ema_9_against_sma_50():
+    from types import SimpleNamespace
+    s = SimpleNamespace(USD_IX_FAST=9, USD_IX_SLOW=18)
+    assert mod.XAU.lines(s) == (9, 50, "sma") and mod.NQ.lines(s) == (9, 18, "ema")
+    closes = [100.0] * 60 + [100.0 + k for k in range(1, 11)]          # flat, then a rise: EMA 9 crosses up through SMA 50
+    ev = mod.evaluate(bars(closes), "30m", 9, 50, "sma")
+    assert abs(ev["slow"] - sum(closes[-50:]) / 50) < 1e-9
+    assert [c["side"] for c in ev["crosses"]] == ["LONG"]
+    assert mod.evaluate(bars(closes[:50]), "30m", 9, 50, "sma") is None
+    lines = mod.chart_lines(bars(closes), "30m", 9, 50, "sma")             # the chart: no empty SMA start
+    assert len(lines["slow"]) == 20 and [c["side"] for c in lines["crosses"]] == ["LONG"]

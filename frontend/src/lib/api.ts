@@ -1255,7 +1255,7 @@ export interface UsdIndexSettings {
 export interface UsdIndex {
   enabled: boolean; active: boolean; market_open: boolean; instrument: UsdMarket; symbol: string; name: string; source: string; contract: string;
   hours: string; decimals: number; max_points: number; live: boolean; price: number | null; data_time: string | null;
-  fast_len: number; slow_len: number; fast: number | null; slow: number | null; trend: "UP" | "DOWN" | null;
+  fast_len: number; slow_len: number; slow_kind?: "ema" | "sma"; fast: number | null; slow: number | null; trend: "UP" | "DOWN" | null;
   bar_close: string | null; error: string | null; timeframe: string; timeframes: { value: string; backtest: string }[];
   settings: UsdIndexSettings; point_value: number; fee: number; margin: number; crosses: UsdIndexCross[];
   sat_out: "LONG" | "SHORT" | null; last_join: { at: string; action: string; side?: "LONG" | "SHORT" } | null;
@@ -1272,6 +1272,7 @@ export interface UsdIndexChartData {
   basis: number | null;
   fast_len: number;
   slow_len: number;
+  slow_kind?: "ema" | "sma";
   price: number;
   data_time: string;
   bars: { time: number; open: number; high: number; low: number; close: number }[];
