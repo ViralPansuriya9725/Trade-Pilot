@@ -12,7 +12,7 @@ from app.paper_trading.engine import PaperTradingEngine
 from app.strategies import mcx_cross as mod
 
 IST = pytz.timezone("Asia/Kolkata")
-CFG = Settings(_env_file=None)
+CFG = Settings(_env_file=None, MCX_XO_SLOW=18, MCX_XO_SLOW_KIND="ema")   # the mechanics, on the old EMA 9 / 18
 DAY = datetime(2026, 12, 1)
 # Today's 1h closes from the 09:00 candle: flat, a rise from the 12:00 candle (fast EMA crosses above the slow
 # one on its 13:00 close), then a fall from the 16:00 candle (crosses back below on the 19:00 close).
@@ -184,7 +184,7 @@ def test_can_never_go_live_and_has_its_own_account():
     lt = LiveTrader(store=SimpleNamespace(setting=lambda k, d=None: True), log_path=None)
     assert not lt.wanted({"strategy": "MCX_XO"})
     out = asyncio.run(api.get_mcx_cross())
-    assert (out["fast"], out["slow"]) == (9, 18) and out["carry"] is True
+    assert (out["fast"], out["slow"], out["slow_kind"]) == (9, 50, "sma") and out["carry"] is True
     assert [s["symbol"] for s in out["symbols"]] == ["GOLDM", "SILVERM", "CRUDEOIL"]
     assert api.MCX_XO_HISTORY_FILE.parent.name == "mcx_cross"
 
@@ -246,3 +246,16 @@ def test_close_from_the_panel_exits_and_stops_new_buys(monkeypatch, tmp_path):
     fresh = mod.McxCross()
     fresh.load_prefs(b.cfg, tmp_path / "prefs.json")
     assert fresh.active is True
+
+
+def test_live_default_is_ema_9_against_sma_50():
+    cfg = Settings(_env_file=None)
+    assert (cfg.MCX_XO_FAST, cfg.MCX_XO_SLOW, cfg.MCX_XO_SLOW_KIND) == (9, 50, "sma")
+    t = at(9, 0)
+    prev = [bar(t - timedelta(hours=60 - i), 100.0) for i in range(60)]
+    rise = [bar(t + timedelta(hours=i), 100.0 + i + 1) for i in range(5)]
+    ev = mod.evaluate(prev + rise, cfg)
+    closes = [b.close for b in prev + rise]
+    assert abs(ev["slow"] - sum(closes[-50:]) / 50) < 1e-9 and ev["trend"] == "UP"
+    assert [x["side"] for x in ev["crosses"]] == ["CE"]
+    assert mod.evaluate(prev[:50], cfg) is None

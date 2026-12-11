@@ -1,9 +1,10 @@
 """
-MCX EMA 9 / EMA 18 crossover, one commodity at a time, inside a price range you set. PAPER ONLY: this
+MCX EMA 9 / SMA 50 crossover (EMA 18 before 11 Dec 2026), one commodity at a time, inside a price range you set. PAPER ONLY: this
 account is never attached to Live Trading, and brokers/live.py refuses the strategy as well.
 
 Candles (MCX_XO_TIMEFRAME, 1h by default; 1m, 3m, 5m, 15m, 30m or 4h from the panel) of the future the option follows:
-  Bullish cross   a candle closes with EMA MCX_XO_FAST above EMA MCX_XO_SLOW, the one before at or below
+  Bullish cross   a candle closes with EMA MCX_XO_FAST above the MCX_XO_SLOW line (SMA, or EMA with
+                  MCX_XO_SLOW_KIND=ema), the one before at or below
                   -> close a put held by this strategy, buy the ATM call
   Bearish cross   the fast EMA closes below the slow one after being at or above it
                   -> close a call held, buy the ATM put
@@ -18,6 +19,8 @@ MCX_XO_EXIT the same night.
 Dec 2026 backtest on futures (Apr/Jun - Dec 2026, premiums modelled), GOLDM + SILVERM held overnight:
 1h +Rs 5.2L (PF ~1.9), 30m +Rs 3.9L, 15m +Rs 3.3L; squared off each night every timeframe lost; CRUDEOIL
 lost every way (traded anyway by choice). A guide only: most of the profit came from a few big trends.
+11 Dec 2026, EMA 9 / SMA 50 vs EMA 9 / 18, GOLDM + SILVERM + CRUDEOIL held overnight (Apr/Jul/Aug - Dec 2026):
+1h +Rs 3.4L vs +Rs 2.2L, 30m +Rs 1.8L vs +Rs 0.2L, 15m about equal (+Rs 0.5L); crude still lost.
 
 The crosses come from the candles alone, so a restart never trades an old one, and a candle counts only
 once its final price is confirmed (see mcx_chandelier).
@@ -36,14 +39,14 @@ from app.paper_trading.mcx import IST, buy_option, fetch_quotes, market_open, mc
 from app.strategies.mcx_chandelier import (FRESH_SECONDS, REFETCH_SECONDS, SETTLE_SECONDS, McxChandelier, McxSettings,
                                            bar_close_now, pick_expiry)
 from app.strategies.mcx_range import hhmm
-from app.strategies.nifty_cross import ema
+from app.strategies.nifty_cross import ema, sma
 
 logger = logging.getLogger("tradepilot")
 
 STRATEGY = "MCX_XO"
 TIMEFRAMES = {"1m": 1, "3m": 3, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "4h": 240}   # MCX candles start at 09:00
-BACKTEST = {"1m": "not backtested", "3m": "not backtested", "5m": "not backtested (no 5m history)", "15m": "+₹3.3L",
-            "30m": "+₹3.9L", "1h": "+₹5.2L (best)", "4h": "not backtested"}
+BACKTEST = {"1m": "not backtested", "3m": "not backtested", "5m": "not backtested (no 5m history)", "15m": "+₹0.5L",
+            "30m": "+₹1.8L", "1h": "+₹3.4L (best)", "4h": "not backtested"}   # EMA 9 / SMA 50, all three, held overnight
 SESSION_OPEN = 9 * 60                    # Upstox's MCX 4h candles run 09:00, 13:00, 17:00, 21:00
 CANDLES = 200
 
@@ -78,13 +81,14 @@ def in_range(price: float, rng: Optional[dict]) -> bool:
 
 
 def evaluate(bars, settings) -> Optional[dict]:
-    """The fast / slow EMA now and the crosses of the latest day, from completed bars (oldest first)."""
+    """The fast EMA / slow line now and the crosses of the latest day, from completed bars (oldest first)."""
     fast, slow = settings.MCX_XO_FAST, settings.MCX_XO_SLOW
     if len(bars) < slow + 1:
         return None
     tf = timedelta(minutes=minutes(settings))
     closes = [b.close for b in bars]
-    f, s = ema(closes, fast), ema(closes, slow)
+    f = ema(closes, fast)
+    s = sma(closes, slow) if getattr(settings, "MCX_XO_SLOW_KIND", "ema") == "sma" else ema(closes, slow)
     at = [b.timestamp.astimezone(IST) for b in bars]
     day = at[-1].date()
     out = {"day": day.isoformat(), "price": closes[-1], "bar_close": at[-1] + tf, "fast": f[-1], "slow": s[-1],
@@ -376,7 +380,8 @@ class McxCross:
         return {"enabled": settings.MCX_XO_ENABLED, "active": self.active, "market_open": market_open(now), "settings": cfg.as_dict(),
                 "timeframe": settings.MCX_XO_TIMEFRAME,
                 "timeframes": [{"value": k, "backtest": BACKTEST[k]} for k in TIMEFRAMES],
-                "fast": settings.MCX_XO_FAST, "slow": settings.MCX_XO_SLOW, "carry": settings.MCX_XO_CARRY,
+                "fast": settings.MCX_XO_FAST, "slow": settings.MCX_XO_SLOW, "slow_kind": settings.MCX_XO_SLOW_KIND,
+                "carry": settings.MCX_XO_CARRY,
                 "first_entry": settings.MCX_XO_FIRST_ENTRY, "last_entry": settings.MCX_XO_LAST_ENTRY,
                 "exit": settings.MCX_XO_EXIT,
                 "symbols": [self._symbol(s, settings, engine, cfg, now) for s in self.symbols(settings)]}

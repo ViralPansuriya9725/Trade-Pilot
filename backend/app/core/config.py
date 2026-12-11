@@ -245,8 +245,9 @@ class Settings(BaseSettings):
     MCX_XO_CAPITAL: float = 1_000_000.0
     MCX_XO_SYMBOLS: str = "GOLDM,SILVERM,CRUDEOIL"   # CRUDEOIL lost in the backtest; added by choice
     MCX_XO_TIMEFRAME: str = "1h"            # 1m, 3m, 5m, 15m, 30m, 1h or 4h (the panel choice wins)
-    MCX_XO_FAST: int = 9                    # EMA lengths
-    MCX_XO_SLOW: int = 18
+    MCX_XO_FAST: int = 9                    # fast EMA
+    MCX_XO_SLOW: int = 50                   # slow line: SMA 50 since 11 Dec 2026 (backtest beat EMA 18 on 1h)
+    MCX_XO_SLOW_KIND: str = "sma"           # "sma" or "ema"
     MCX_XO_FIRST_ENTRY: str = "09:30"       # first candle close that may buy (a cross still closes a trade before it)
     MCX_XO_LAST_ENTRY: str = "22:00"        # last candle close that may buy
     MCX_XO_CARRY: bool = True               # hold overnight until the opposite cross, stop loss or expiry day

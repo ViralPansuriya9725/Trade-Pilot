@@ -333,6 +333,7 @@ export interface McxCross extends McxAccountData {
   timeframes: { value: string; backtest: string }[];
   fast: number;
   slow: number;
+  slow_kind?: "ema" | "sma";
   carry: boolean;
   first_entry: string;
   last_entry: string;

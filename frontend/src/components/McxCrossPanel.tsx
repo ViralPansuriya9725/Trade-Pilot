@@ -72,7 +72,7 @@ function RangeEditor({ c, onSaved, notify }: { c: McxCrossSymbol; onSaved: () =>
   );
 }
 
-/** MCX EMA 9 / EMA 18 cross inside a price range: paper only, with its own account. */
+/** MCX EMA 9 / SMA 50 cross inside a price range: paper only, with its own account. */
 export default function McxCrossPanel() {
   const [d, setD] = useState<McxCross | null>(null);
   const [msg, setMsg] = useState("");
@@ -96,7 +96,7 @@ export default function McxCrossPanel() {
 
   const chip = "px-2 py-0.5 rounded border";
   const fastName = d ? `EMA ${d.fast}` : "EMA";
-  const slowName = d ? `EMA ${d.slow}` : "EMA";
+  const slowName = d ? `${d.slow_kind === "sma" ? "SMA" : "EMA"} ${d.slow}` : "EMA";
   return (
     <div className="space-y-4">
       <McxAccountCards d={d} />
@@ -114,7 +114,7 @@ export default function McxCrossPanel() {
                 value={d.timeframe}
                 onChange={(e) => setMcxCrossTimeframe(e.target.value).then((r) => (notify(r.message), load())).catch((er) => notify(er.message))}
                 className="bg-background border border-surfaceBorder rounded px-2 py-1 text-white"
-                title="Candle size for both EMAs. Backtest (gold + silver, held overnight) shown with each."
+                title="Candle size for both lines. Backtest (gold + silver + crude, held overnight) shown with each."
               >
                 {d.timeframes.map((t) => (
                   <option key={t.value} value={t.value}>
