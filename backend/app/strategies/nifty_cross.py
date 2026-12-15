@@ -2,7 +2,7 @@
 NIFTY EMA / SMA crossover. PAPER ONLY: this account is never attached to Live Trading, and
 brokers/live.py refuses the strategy as well.
 
-NIFTY candles (NIFTY_XO_TIMEFRAME, 15m by default), EMA NIFTY_XO_FAST (9) and SMA NIFTY_XO_SLOW (18)
+NIFTY candles (NIFTY_XO_TIMEFRAME, 15m by default), EMA NIFTY_XO_FAST (9) and SMA NIFTY_XO_SLOW (50; 18 before 11 Dec 2026)
 of the closes, worked out over the last few days so the lines carry on from yesterday:
   Bullish cross   a candle closes with the EMA above the SMA, the one before at or below it
                   -> close a put held by this strategy, buy the ATM call
@@ -14,6 +14,8 @@ loss on the premium, an optional target, and NIFTY_XO_EXIT (intraday).
 
 Oct 2025 - Oct 2026 backtest (premiums modelled): 15m from 10:00, SL 30% +Rs 88k, PF 1.41, 1.4 trades
 a day; 5m -Rs 89k to -Rs 1L; 3m -Rs 3.5L; 30m -Rs 24k; 1h +Rs 4k. Pick it on the panel.
+11 Dec 2026, same rules, EMA 9 / SMA 50 (per lot): 5m +Rs 84k, PF 1.33 (best; 9/18 lost Rs 1.03L there); 3m -Rs 8k;
+15m -Rs 19k (9/18 +Rs 79k); 30m +Rs 8k; 1h +Rs 29k on only 25 trades.
 
 The day's crosses come from the candles alone, so a restart never trades an old one, and a candle
 counts only once its final price is confirmed (see mcx_chandelier).
@@ -36,8 +38,8 @@ logger = logging.getLogger("tradepilot")
 
 STRATEGY = "NIFTY_XO"
 TIMEFRAMES = {"3m": 3, "5m": 5, "15m": 15, "30m": 30, "1h": 60}
-# Oct 2025 - Oct 2026 backtest (EMA 9 / SMA 18, from 10:00, SL 30%, premiums modelled), shown with the choice
-BACKTEST = {"3m": "-₹3.49L", "5m": "-₹0.9L to -₹1.03L", "15m": "+₹88k (best)", "30m": "-₹24k", "1h": "+₹4k"}
+# Oct 2025 - Oct 2026 backtest (EMA 9 / SMA 50, from 10:00, SL 30%, premiums modelled, 1 lot), shown with the choice
+BACKTEST = {"3m": "-₹8k", "5m": "+₹84k (best)", "15m": "-₹19k", "30m": "+₹8k", "1h": "+₹29k (25 trades)"}
 SESSION_START = 9 * 60 + 15  # NSE candles start at 09:15
 CANDLES = 150
 

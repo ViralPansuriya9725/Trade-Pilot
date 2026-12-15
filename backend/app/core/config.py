@@ -224,7 +224,7 @@ class Settings(BaseSettings):
     NIFTY_XO_CAPITAL: float = 1_000_000.0
     NIFTY_XO_TIMEFRAME: str = "15m"         # 3m, 5m, 15m, 30m or 1h (the panel choice wins)
     NIFTY_XO_FAST: int = 9                  # EMA length
-    NIFTY_XO_SLOW: int = 18                 # SMA length
+    NIFTY_XO_SLOW: int = 50                 # SMA length (18 before 11 Dec 2026; 50 won the backtest on 5m)
     NIFTY_XO_FIRST_ENTRY: str = "10:00"     # first candle close that may buy (a cross still closes a trade before it)
     NIFTY_XO_LAST_ENTRY: str = "15:00"      # last candle close that may buy
     NIFTY_XO_EXIT: str = "15:15"            # intraday square-off

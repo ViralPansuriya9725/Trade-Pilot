@@ -11,7 +11,7 @@ from app.paper_trading.engine import PaperTradingEngine
 from app.strategies import nifty_cross as mod
 
 IST = pytz.timezone("Asia/Kolkata")
-CFG = Settings(_env_file=None)
+CFG = Settings(_env_file=None, NIFTY_XO_SLOW=18)   # the mechanics, on the old SMA 18
 DAY = datetime(2026, 12, 2)
 
 # Today's 15m closes from 09:15: flat, a rise from the 10:15 bar (EMA 9 crosses above SMA 18 on the
@@ -166,7 +166,7 @@ def test_api_has_its_own_account_and_settings():
     import app.main  # noqa: F401
     from app.api.v1 import paper_trading as api
     out = asyncio.run(api.get_nifty_cross())
-    assert out["timeframe"] in mod.TIMEFRAMES and (out["fast"], out["slow"]) == (9, 18)
+    assert out["timeframe"] in mod.TIMEFRAMES and (out["fast"], out["slow"]) == (9, 50)
     assert out["settings"]["sl_pct"] == 30.0 and out["account"]["capital"] == 1_000_000.0
     assert api.NIFTY_XO_HISTORY_FILE.parent.name == "nifty_cross"
 
