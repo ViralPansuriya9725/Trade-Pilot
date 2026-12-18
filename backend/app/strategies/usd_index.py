@@ -365,8 +365,10 @@ class UsdIndex:
             return
         try:
             self.dir.mkdir(parents=True, exist_ok=True)
-            cutoff = _iso(datetime.now(timezone.utc) - timedelta(days=5))
-            self.actions = {k: v for k, v in self.actions.items() if k.split("|")[-1] >= cutoff}
+            if self.actions:                 # keep 5 days back from the newest cross (not the clock: tests replay old days)
+                newest = max(k.split("|")[-1] for k in self.actions)
+                cutoff = _iso(datetime.fromisoformat(newest) - timedelta(days=5))
+                self.actions = {k: v for k, v in self.actions.items() if k.split("|")[-1] >= cutoff}
             tmp = self.dir / "state.json.tmp"
             tmp.write_text(json.dumps({"prefs": self.prefs, "balance": self.balance, "positions": self.positions,
                                        "actions": self.actions, "sat_out": self.sat_out,
