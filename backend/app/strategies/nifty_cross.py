@@ -32,6 +32,7 @@ from typing import Dict, List, Optional
 from app.paper_trading.engine import opened_before
 from app.paper_trading.manual import IST, buy_option, market_open
 from app.strategies.mcx_chandelier import FRESH_SECONDS, REFETCH_SECONDS, SETTLE_SECONDS, McxSettings
+from app.strategies.missed import no_login
 from app.strategies.nifty_break import KEY, SYMBOL, hhmm, pick_expiry
 
 logger = logging.getLogger("tradepilot")
@@ -174,6 +175,7 @@ class NiftyCross:
         now = (now or datetime.now(IST)).astimezone(IST)
         if not market_open(now):
             return
+        no_login.note(provider, now)         # no Upstox login: the panel says so for a missed signal
         today = now.date().isoformat()
         closed = engine.close_positions_where(
             lambda p: self._mine(p) and (now.time() >= hhmm(settings.NIFTY_XO_EXIT) or opened_before(p, today)), "EOD_CLOSE")
@@ -284,14 +286,13 @@ class NiftyCross:
         else:
             phase = "WATCHING"
         r2 = lambda v: round(v, 2) if v is not None else None
-        missed = "came while TradePilot was not running or the Mac was asleep"
         crosses = []
         for x in s.get("crosses", []):
             key = x["at"].isoformat()
             if key not in st.actions and now - x["at"] < timedelta(seconds=120):
                 continue                     # still being confirmed
             crosses.append({"at": key, "side": x["side"], "price": r2(x["price"]), "ema": r2(x["ema"]),
-                            "sma": r2(x["sma"]), "action": st.actions.get(key) or missed})
+                            "sma": r2(x["sma"]), "action": st.actions.get(key) or no_login.reason(x["at"])})
         return {"enabled": settings.NIFTY_XO_ENABLED, "active": self.active, "market_open": market_open(now), "settings": cfg.as_dict(),
                 "timeframe": settings.NIFTY_XO_TIMEFRAME,
                 "timeframes": [{"value": k, "backtest": BACKTEST[k]} for k in TIMEFRAMES], "fast": settings.NIFTY_XO_FAST, "slow": settings.NIFTY_XO_SLOW,

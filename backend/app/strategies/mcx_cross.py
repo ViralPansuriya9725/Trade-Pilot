@@ -38,6 +38,7 @@ from app.paper_trading.engine import opened_before
 from app.paper_trading.mcx import IST, buy_option, fetch_quotes, market_open, mcx_master
 from app.strategies.mcx_chandelier import (FRESH_SECONDS, REFETCH_SECONDS, SETTLE_SECONDS, McxChandelier, McxSettings,
                                            bar_close_now, pick_expiry)
+from app.strategies.missed import no_login
 from app.strategies.mcx_range import hhmm
 from app.strategies.nifty_cross import ema, sma
 
@@ -223,6 +224,7 @@ class McxCross:
         now = (now or datetime.now(IST)).astimezone(IST)
         if not market_open(now):
             return
+        no_login.note(provider, now)         # no Upstox login: the panel says so for a missed signal
         if not settings.MCX_XO_CARRY:            # exits first, so trades still close when switched off
             today = now.date().isoformat()
             closed = engine.close_positions_where(
@@ -367,7 +369,7 @@ class McxCross:
                 continue                     # still being confirmed
             crosses.append({"at": key, "side": x["side"], "price": r2(x["price"]), "fast": r2(x["fast"]),
                             "slow": r2(x["slow"]), "action": st.actions.get(key)
-                            or self._from_record(engine, sym, x["at"]) or "came while TradePilot was not running or the Mac was asleep"})
+                            or self._from_record(engine, sym, x["at"]) or no_login.reason(x["at"])})
         return {"symbol": sym, "error": s.get("error"), "future": s.get("future"), "price": r2(price),
                 "fast": r2(s.get("fast")), "slow": r2(s.get("slow")), "trend": s.get("trend"),
                 "bar_close": s["bar_close"].isoformat() if s.get("bar_close") else None,

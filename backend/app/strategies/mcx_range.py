@@ -25,6 +25,7 @@ from typing import Dict, List, Optional
 
 from app.paper_trading.engine import opened_before
 from app.paper_trading.mcx import IST, buy_option, fetch_quotes, market_open, mcx_master
+from app.strategies.missed import no_login
 from app.strategies.mcx_chandelier import (FRESH_SECONDS, REFETCH_SECONDS, SETTLE_SECONDS, McxChandelier, McxSettings,
                                            bar_close_now, pick_expiry)
 
@@ -132,6 +133,7 @@ class McxRange:
         now = (now or datetime.now(IST)).astimezone(IST)
         if not market_open(now):
             return
+        no_login.note(provider, now)         # no Upstox login: the panel says so for a missed signal
         # Exits first, so trades still close when the strategy is switched off
         today = now.date().isoformat()
         closed = engine.close_positions_where(
@@ -246,7 +248,7 @@ class McxRange:
                 "high": r2(s.get("high")), "low": r2(s.get("low")), "ema": r2(s.get("ema")),
                 "breaks": [{"at": b["at"].isoformat(), "side": b["side"], "price": b["price"], "agrees": b["agrees"],
                             "action": st.actions.get(b["at"].isoformat())
-                            or ("traded" if traded and b is sig else "came while TradePilot was not running or the Mac was asleep"
+                            or ("traded" if traded and b is sig else no_login.reason(b["at"])
                                 if b["agrees"] else f"not traded: wrong side of the EMA {settings.MCX_RB_EMA}")}
                            for b in s.get("breaks", []) if b["at"] < now - timedelta(seconds=120)
                            or b["at"].isoformat() in st.actions],

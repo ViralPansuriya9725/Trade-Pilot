@@ -27,6 +27,7 @@ from typing import Dict, List, Optional
 
 from app.paper_trading.manual import IST, buy_option, market_open
 from app.paper_trading.engine import opened_before
+from app.strategies.missed import no_login
 from app.strategies.mcx_chandelier import FRESH_SECONDS, REFETCH_SECONDS, SETTLE_SECONDS, McxSettings, bar_close_now
 
 logger = logging.getLogger("tradepilot")
@@ -158,6 +159,7 @@ class NiftyBreak:
         now = (now or datetime.now(IST)).astimezone(IST)
         if not market_open(now):
             return
+        no_login.note(provider, now)         # no Upstox login: the panel says so for a missed signal
         today = now.date().isoformat()
         closed = engine.close_positions_where(
             lambda p: self._mine(p) and (now.time() >= hhmm(settings.NIFTY_BK_EXIT) or opened_before(p, today)), "EOD_CLOSE")
@@ -284,14 +286,13 @@ class NiftyBreak:
         else:
             phase = "WATCHING"
         r2 = lambda v: round(v, 2) if v is not None else None
-        missed = "came while TradePilot was not running or the Mac was asleep"
         breaks = []
         for b in s.get("breaks", []):
             key = b["at"].isoformat()
             if key not in st.actions and now - b["at"] < timedelta(seconds=120):
                 continue                     # still being confirmed
             breaks.append({**b, "at": key, "action": st.actions.get(key)
-                           or ("traded" if self.traded_today(engine, b["side"], now) else missed)})
+                           or ("traded" if self.traded_today(engine, b["side"], now) else no_login.reason(b["at"]))})
         return {"enabled": settings.NIFTY_BK_ENABLED, "market_open": market_open(now), "settings": cfg.as_dict(),
                 "range_end": settings.NIFTY_BK_RANGE_END, "last_entry": settings.NIFTY_BK_LAST_ENTRY,
                 "exit": settings.NIFTY_BK_EXIT, "phase": phase, "error": s.get("error"),
