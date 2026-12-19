@@ -12,6 +12,7 @@ import logging
 import uuid
 
 from app.core.config import settings
+from app.paper_trading import events
 from app.paper_trading.risk_manager import RiskManager
 from app.paper_trading.trade_history import TradeHistoryStore
 logger = logging.getLogger(__name__)
@@ -63,6 +64,7 @@ class PaperTradingEngine:
         self.on_open = None   # optional callback(pos) after a new position opens (live order mirroring)
         self.on_exit = None   # optional callback(pos, qty, reason) for every exit, partial or full
         self.entries_blocked: Optional[str] = None   # set (the reason) while the panel is closed: no new trades
+        self.name = "Paper account"                  # which panel, in alerts (set where each account is made)
         # Paper Trading Terminal rule (main account only): at +HALF_BOOK_GAIN_PCT book HALF_BOOK_PCT of a
         # bought position and move the stop on the rest to the entry price (break-even)
         self.half_book = False
@@ -238,6 +240,7 @@ class PaperTradingEngine:
         book_full_at_target: bool = False,
         capital_per_trade: Optional[float] = None,
         fixed_lots: Optional[int] = None,
+        extra: Optional[Dict[str, Any]] = None,
     ) -> Tuple[bool, Optional[str], Optional[str]]:
         """
         Calculates position size using risk budget and executes simulated order.
@@ -332,11 +335,13 @@ class PaperTradingEngine:
             "is_option": is_option,
             "strategy": strategy,
             "instrument_key": instrument_key,
+            **(extra or {}),                 # e.g. a label and paper_only, set before live mirroring sees it
         }
 
         self.risk_manager.register_position_opened(symbol)
         self.save_open_positions()
         self._fire(self.on_open, self.positions[position_id])
+        events.emit("open", account=self.name, pos=dict(self.positions[position_id]))
         return True, "Simulated order filled successfully.", position_id
 
     @staticmethod
@@ -439,6 +444,7 @@ class PaperTradingEngine:
         book = int(pos["quantity"] // lot * settings.HALF_BOOK_PCT / 100.0) * lot
         # state first: _book_partial saves the position, so a restart can't book the half twice
         pos.update(half_booked=True, stop_loss=max(pos["stop_loss"], pos["entry_price"]))
+        events.emit("stop", account=self.name, pos=dict(pos), stop=pos["stop_loss"], why="moved to break-even (half booked)")
         if self.half_trail_rest:
             trail = pos.get("trail_pct") or settings.OPTION_TRAIL_SL_PCT or 10.0
             pos.update(target_1=self.NO_TARGET, target_2=self.NO_TARGET, target_3=self.NO_TARGET,
@@ -477,6 +483,8 @@ class PaperTradingEngine:
             pos["stop_loss"] = new_stop
             if not pos.get("trailing_active"):
                 pos["trailing_active"] = True
+                events.emit("stop", account=self.name, pos=dict(pos), stop=new_stop,
+                            why=f"trailing started ({trail:g}% below the best price)")
             self.save_open_positions()
 
     @staticmethod
@@ -535,6 +543,8 @@ class PaperTradingEngine:
         # complete even when TradePilot restarts between the part booking and the last exit
         pos.setdefault("partial_exits", []).append({
             "price": exit_price, "quantity": qty_to_book, "net_realized_pnl": net_pnl, "exit_reason": reason})
+        events.emit("exit", account=self.name, pos=dict(pos), qty=qty_to_book, price=exit_price, reason=reason,
+                    pnl=net_pnl, partial=True)
 
         self.trade_counter += 1
         self.audit_log.append({
@@ -589,6 +599,8 @@ class PaperTradingEngine:
         self.risk_manager.register_position_closed(pos["symbol"], net_pnl, self.get_current_equity())
         self._record_closed_trade(pos)
         self.save_open_positions()
+        events.emit("exit", account=self.name, pos=dict(pos), qty=qty, price=exit_price, reason=exit_reason,
+                    pnl=self.closed_trades[-1]["net_pnl"] if self.closed_trades else net_pnl, partial=False)
         if self.on_close:
             try:
                 self.on_close(pos, exit_reason)
@@ -610,6 +622,7 @@ class PaperTradingEngine:
             "id": pos["id"],
             "symbol": pos["symbol"],
             "strategy": pos.get("strategy"),
+            "label": pos.get("label"),
             "is_option": pos.get("is_option", False),
             "side": pos["side"],
             "quantity": qty,
@@ -772,6 +785,10 @@ class PaperTradingEngine:
             parts.append(f"stop loss \u20b9{stop_loss:.2f}")
         pos["manual_levels"] = True
         self.save_open_positions()
+        if stop_loss is not None:
+            events.emit("stop", account=self.name, pos=dict(pos), stop=stop_loss, why="changed by hand")
+        if new_t is not None:
+            events.emit("target", account=self.name, pos=dict(pos), target=None if no_target else new_t)
         return True, f"{pos['symbol']}: " + ", ".join(parts) + "."
 
     def manual_exit_group(self, which: str, today_ist_date=None) -> int:

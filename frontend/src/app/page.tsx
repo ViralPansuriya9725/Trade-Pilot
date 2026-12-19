@@ -95,6 +95,7 @@ import SkippedTradesBox from "@/components/SkippedTradesBox";
 import { setTheme, useTheme } from "@/lib/theme";
 import PositionChartModal from "@/components/PositionChartModal";
 import BrokersPanel from "@/components/BrokersPanel";
+import TelegramCard from "@/components/TelegramCard";
 import McxCrossPanel from "@/components/McxCrossPanel";
 import ManualTradePanel, { TradePreset } from "@/components/ManualTradePanel";
 import ManualTradeRecord from "@/components/ManualTradeRecord";
@@ -1371,7 +1372,8 @@ export default function TradePilotDashboard() {
         )}
 
         {activeTab === "brokers" && (
-          <div className="max-w-6xl mx-auto">
+          <div className="max-w-6xl mx-auto space-y-4">
+            <TelegramCard />
             <BrokersPanel />
           </div>
         )}

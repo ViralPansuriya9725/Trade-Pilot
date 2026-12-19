@@ -21,6 +21,7 @@ from app.api.v1.market import router as market_router
 from app.api.v1.swifttrend import router as swifttrend_router, _st_engine, _signal_engine
 from app.api.v1.options import router as options_router
 from app.api.v1.usd_index import router as usd_index_router
+from app.api.v1.telegram import router as telegram_router
 from app.api.v1.paper_trading import router as paper_router, paper_engine, mcx_ce_engine, mcx_rb_engine, nifty_bk_engine, \
     nifty_xo_engine, mcx_xo_engine, skip_rev_engine, hv_engine, manual_engine, hv_panel
 from app.api.v1.charts import router as charts_router
@@ -872,9 +873,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     if settings.KEEP_MAC_AWAKE:
         keep_awake.start(settings)
 
+    # 9. Telegram bot: updates out, paper trades in (needs TELEGRAM_BOT_TOKEN in .env)
+    from app.notify.telegram import telegram_bot
+    telegram_bot.start(settings, get_market_data_provider)
+
     yield
 
     # Teardown
+    telegram_bot.stop()
     keep_awake.stop()
     for m in MARKETS.values():
         m.stop()
@@ -915,6 +921,7 @@ app.include_router(system_router, prefix="/api/v1")
 app.include_router(news_router, prefix="/api/v1")
 app.include_router(brokers_router, prefix="/api/v1")
 app.include_router(usd_index_router, prefix="/api/v1")
+app.include_router(telegram_router, prefix="/api/v1")
 
 # Mount WebSocket Router
 app.include_router(ws_router)

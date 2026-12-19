@@ -168,7 +168,7 @@ class LiveTrader:
         return {"MANUAL": "manual", "MCX_CE": "mcx", "NIFTY_XO": "niftyxo"}.get(strategy, "auto")
 
     def wanted(self, pos: dict) -> bool:
-        if pos.get("strategy") in PAPER_ONLY:
+        if pos.get("strategy") in PAPER_ONLY or pos.get("paper_only"):   # e.g. trades taken from Telegram
             return False
         s = self.settings()
         return s["enabled"] and s[self.panel(pos)]

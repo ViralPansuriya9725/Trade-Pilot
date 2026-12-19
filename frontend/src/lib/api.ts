@@ -1004,6 +1004,7 @@ export interface ClosedTrade {
   id: string;
   symbol: string;
   strategy: string | null;
+  label?: string | null;
   is_option: boolean;
   side: "LONG" | "SHORT";
   quantity: number;
@@ -1324,3 +1325,22 @@ export async function exitUsdIndex(id: string, market?: UsdMarket): Promise<{ me
   if (!res.ok) throw new Error(data.detail || "Exit failed");
   return data;
 }
+
+// ---- Telegram bot
+export interface TelegramStatus {
+  configured: boolean; running: boolean; paired: boolean; pair_code: string | null; bot: string | null;
+  alerts: { key: string; label: string; on: boolean }[]; sent: number; error: string | null;
+}
+async function tgCall(path: string, init?: RequestInit) {
+  const res = await fetch(`${API_BASE}/telegram${path}`, { cache: "no-store", ...init });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Telegram request failed");
+  return data;
+}
+export const fetchTelegram = (): Promise<TelegramStatus> => tgCall("");
+export const setTelegramAlert = (key: string, on: boolean): Promise<TelegramStatus> =>
+  tgCall("/alerts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key, on }) });
+export const saveTelegramToken = (token: string): Promise<TelegramStatus> =>
+  tgCall("/token", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) });
+export const sendTelegramTest = () => tgCall("/test", { method: "POST" });
+export const unpairTelegram = () => tgCall("/unpair", { method: "POST" });

@@ -185,6 +185,7 @@ export interface PaperPosition {
   lots: number | null;
   is_option: boolean;
   strategy: string | null;
+  label?: string | null;
   expiry?: string | null;
   opened_on?: string | null;
   days_held?: number;

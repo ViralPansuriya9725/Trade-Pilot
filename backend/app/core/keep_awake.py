@@ -123,6 +123,9 @@ class KeepAwake:
                 if gap and want:
                     logger.warning("The Mac was asleep for about %.0f min until %s: no entries, stops or exits ran",
                                    gap / 60, now.strftime("%H:%M"))
+                    from app.paper_trading import events
+                    events.emit("system", text=f"The Mac was asleep for about {gap / 60:.0f} min until "
+                                               f"{now.strftime('%H:%M')}: no entries, stops or exits ran meanwhile.")
                 self.apply(want)
                 if getattr(settings, "KEEP_AWAKE_LID_CLOSED", False) or self.lid_awake:
                     self.set_lid(want and getattr(settings, "KEEP_AWAKE_LID_CLOSED", False), settings)

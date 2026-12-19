@@ -1,0 +1,584 @@
+"""
+Telegram bot: TradePilot's important updates out, paper trades in.
+
+Out (to the one paired chat): trades bought, exits (stop loss, trailing stop, target, cross, end of day, by
+hand) with P&L, stop-loss moves (break-even, trailing started, changed by hand), strategy signals (with what
+the panel did) and system warnings (Upstox not logged in, the Mac was asleep). Each kind can be switched off.
+
+In (only from the paired chat):
+  tap "Paper trade" under a signal      buys that side's ATM option, 1 or 2 lots
+  /buy NIFTY 25650 CE 2                 your own trade: symbol, strike (or ATM), CE/PE, lots
+      optional: sl 30  tgt 50  exp 2026-12-29
+  /positions  /exit 2 [half]  /exitall  /sl 2 120  /target 2 200 (or off)  /pnl  /status  /alerts  /help
+Every trade taken here goes into the Manual Trading account, labelled "Telegram · <signal>" or
+"Telegram · my trade", and is PAPER ONLY: it is never sent to a broker, even with Live Trading on.
+
+Setup: put TELEGRAM_BOT_TOKEN (from @BotFather) in .env, restart TradePilot, then send the bot
+/pair <code> with the code shown on the dashboard's Telegram card. Only that chat is answered afterwards.
+"""
+
+import asyncio
+import html
+import json
+import logging
+import re
+import secrets
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import httpx
+import pytz
+
+from app.paper_trading import events
+
+logger = logging.getLogger("tradepilot")
+IST = pytz.timezone("Asia/Kolkata")
+API = "https://api.telegram.org/bot{token}/{method}"
+DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "telegram"
+ENV_FILE = Path(__file__).resolve().parents[3] / ".env"          # the project's .env (git-ignored)
+TOKEN_RE = re.compile(r"\d{5,}:[A-Za-z0-9_-]{30,}")
+
+
+def write_env_token(token: str, env_file: Path = ENV_FILE) -> None:
+    """Put TELEGRAM_BOT_TOKEN=<token> in .env: replace the line if there is one, else add it. Other lines kept."""
+    lines = env_file.read_text().splitlines() if env_file.exists() else []
+    lines = [ln for ln in lines if not re.match(r"\s*(export\s+)?TELEGRAM_BOT_TOKEN\s*=", ln)]
+    lines.append(f"TELEGRAM_BOT_TOKEN={token}")
+    tmp = env_file.with_name(env_file.name + ".tmp")
+    tmp.write_text("\n".join(lines) + "\n")
+    tmp.chmod(0o600)
+    tmp.replace(env_file)
+ALERTS = {"trades": "trades bought", "exits": "exits with P&L", "stops": "stop-loss moves",
+          "signals": "strategy signals", "system": "warnings (no login, Mac asleep)"}
+SIGNAL_TTL = 15 * 60          # a signal's Paper trade button works this long
+REASONS = {
+    "STOP_LOSS": "stop loss hit", "TRAIL_STOP": "trailing stop hit", "TRAIL": "trailing stop hit",
+    "TARGET": "target hit", "TARGET_1": "target 1 hit", "TARGET_2": "target 2 hit", "TARGET_3": "target 3 hit",
+    "TARGET_PARTIAL": "part booked at the target", "HALF_BOOKED": "half booked at +10%",
+    "CROSS": "opposite cross", "EOD_CLOSE": "end-of-day square-off", "EOD": "end-of-day square-off",
+    "EXPIRY_CLOSE": "expiry-day exit", "EXPIRY": "expiry-day exit", "MANUAL_EXIT": "exited by hand",
+    "MANUAL_PARTIAL": "half exited by hand", "MANUAL_CLOSE_ALL": "all closed by hand", "PANEL_CLOSED": "panel closed",
+}
+HELP = (
+    "<b>TradePilot bot</b> (paper trades only)\n\n"
+    "Tap <b>Paper trade</b> under a signal to buy that side's ATM option.\n\n"
+    "/buy NIFTY 25650 CE 2 · your own trade (strike or ATM, CE/PE, lots)\n"
+    "  options: <code>sl 30</code> <code>tgt 50</code> <code>exp 2026-12-29</code>\n"
+    "/positions · your Telegram/manual trades, numbered\n"
+    "/exit 2 · exit trade 2 (<code>/exit 2 half</code> for half)\n"
+    "/exitall · exit all your manual trades\n"
+    "/sl 2 120 · move trade 2's stop loss\n"
+    "/target 2 200 · set trade 2's target (<code>off</code> for none)\n"
+    "/open · open trades in every panel\n"
+    "/pnl · today's P&L by panel\n"
+    "/status · Upstox login, market, alerts\n"
+    "/alerts signals off · switch an alert kind on/off\n"
+    "/unpair · stop this chat"
+)
+
+
+def esc(v: Any) -> str:
+    return html.escape(str(v), quote=False)
+
+
+def money(v: Optional[float], usd: bool = False, sign: bool = False) -> str:
+    if v is None:
+        return "—"
+    cur = "$" if usd else "₹"
+    s = f"{abs(v):,.0f}" if sign and abs(v) >= 1000 else f"{abs(v):,.2f}"     # prices to the paisa, big P&L whole
+    if sign:
+        return f"{'+' if v >= 0 else '−'}{cur}{s}"
+    return f"{'−' if v < 0 else ''}{cur}{s}"
+
+
+def side_word(pos: dict) -> str:
+    return "BUY" if pos.get("side") in ("LONG", "BUY") else "SELL"
+
+
+def fmt_event(kind: str, d: dict) -> Optional[str]:
+    """The message for one event (None: nothing worth sending)."""
+    if kind == "system":
+        return f"⚠️ {esc(d['text'])}"
+    if kind == "signal":
+        side = d.get("side")
+        word = {"CE": "BUY CALL", "PE": "BUY PUT"}.get(side, side)
+        at = d.get("at")
+        at = at.astimezone(IST).strftime("%H:%M") if hasattr(at, "astimezone") else ""
+        lines = [f"📶 <b>{esc(d['strategy'])}</b> · {esc(word)} signal",
+                 f"{esc(d.get('symbol'))} {d.get('price', 0):,.2f} at {at} · {esc(d.get('detail') or '')}".rstrip(" ·"),
+                 f"Panel: {esc(d.get('action') or '—')}"]
+        return "\n".join(lines)
+    pos = d.get("pos") or {}
+    usd = bool(pos.get("usd"))
+    sym = esc(pos.get("symbol"))
+    acct = f"<i>{esc(d.get('account') or '')}</i>"
+    label = f"\n🏷 {esc(pos['label'])}" if pos.get("label") else ""
+    if kind == "open":
+        tgt = pos.get("target_1", pos.get("target"))
+        tgt = None if tgt is None or tgt >= 1e11 else tgt
+        qty = pos.get("contracts") or pos.get("quantity")
+        return (f"🟢 <b>{side_word(pos)}</b> {sym}\n{acct}\n"
+                f"Qty {qty} @ {money(pos.get('entry_price'), usd)} · SL {money(pos.get('stop_loss'), usd)}"
+                f" · Target {money(tgt, usd)}{label}")
+    if kind == "exit":
+        why = REASONS.get(d.get("reason"), str(d.get("reason") or "").replace("_", " ").lower())
+        head = "🟡 <b>PART EXIT</b>" if d.get("partial") else ("✅" if (d.get("pnl") or 0) >= 0 else "🔴") + " <b>EXIT</b>"
+        return (f"{head} {sym} ({esc(why)})\n{acct}\n"
+                f"Qty {d.get('qty')} @ {money(d.get('price'), usd)} · P&L <b>{money(d.get('pnl'), usd, sign=True)}</b>{label}")
+    if kind == "stop":
+        return f"🛡 SL {sym} → <b>{money(d.get('stop'), usd)}</b> ({esc(d.get('why'))})\n{acct}{label}"
+    if kind == "target":
+        return f"🎯 Target {sym} → <b>{money(d.get('target'), usd) if d.get('target') else 'none'}</b> (changed by hand)\n{acct}{label}"
+    return None
+
+
+CATEGORY = {"open": "trades", "exit": "exits", "stop": "stops", "target": "stops", "signal": "signals", "system": "system"}
+
+
+def parse_buy(words: List[str]) -> dict:
+    """/buy NIFTY 25650 CE 2 sl 30 tgt 50 exp 2026-12-29  ->  {symbol, strike|None, kind, lots, sl, tgt, expiry}"""
+    if not words:
+        raise ValueError("usage: /buy NIFTY 25650 CE 2 (or ATM instead of the strike)")
+    out: Dict[str, Any] = {"symbol": words[0].upper(), "strike": None, "kind": None, "lots": 1,
+                           "sl": None, "tgt": None, "expiry": None}
+    rest, i, nums = words[1:], 0, []
+    while i < len(rest):
+        w = rest[i].lower()
+        if w in ("sl", "stop") and i + 1 < len(rest):
+            out["sl"] = float(rest[i + 1].rstrip("%")); i += 2; continue
+        if w in ("tgt", "target") and i + 1 < len(rest):
+            out["tgt"] = float(rest[i + 1].rstrip("%")); i += 2; continue
+        if w in ("exp", "expiry") and i + 1 < len(rest):
+            out["expiry"] = rest[i + 1]; i += 2; continue
+        if w in ("ce", "call", "calls"):
+            out["kind"] = "CE"
+        elif w in ("pe", "put", "puts"):
+            out["kind"] = "PE"
+        elif w == "atm":
+            out["strike"] = "ATM"
+        elif w in ("lot", "lots"):
+            pass
+        elif re.fullmatch(r"\d+(\.\d+)?(lots?)?", w):
+            nums.append((float(re.sub(r"lots?$", "", w)), out["kind"] is None, w.endswith(("lot", "lots"))))
+        else:
+            raise ValueError(f"don't understand '{rest[i]}'")
+        i += 1
+    if out["kind"] is None:
+        raise ValueError("say CE or PE (call or put)")
+    for v, before_kind, is_lots in nums:
+        if is_lots or not before_kind or out["strike"] is not None:
+            out["lots"] = int(v)
+        else:
+            out["strike"] = v
+    if out["strike"] in (None, "ATM"):
+        out["strike"] = None
+    if out["lots"] < 1:
+        raise ValueError("at least 1 lot")
+    if out["sl"] is not None and not 0 < out["sl"] < 100:
+        raise ValueError("sl is a % of the premium, between 0 and 100")
+    return out
+
+
+class TelegramBot:
+    def __init__(self, data_dir: Optional[Path] = DATA_DIR):
+        self.dir = data_dir
+        self.state: Dict[str, Any] = {"chat_id": None, "offset": 0, "alerts": {k: True for k in ALERTS}}
+        self.load()
+        self.pair_code = f"{secrets.randbelow(10 ** 6):06d}"
+        self.token = ""
+        self.settings = None
+        self.provider_getter = None
+        self.loop: Optional[asyncio.AbstractEventLoop] = None
+        self.queue: Optional[asyncio.Queue] = None
+        self.tasks: List[asyncio.Task] = []
+        self.signals: Dict[str, dict] = {}
+        self.bot_name: Optional[str] = None
+        self.last_error: Optional[str] = None
+        self.sent = 0
+        self._login_warned: Optional[str] = None
+        self._logged_in: Optional[bool] = None
+
+    # ---- saved state (data/telegram/state.json, never committed)
+    def load(self) -> None:
+        if self.dir is None:
+            return
+        try:
+            data = json.loads((self.dir / "state.json").read_text())
+            self.state.update({k: data[k] for k in ("chat_id", "offset") if k in data})
+            self.state["alerts"].update({k: bool(v) for k, v in (data.get("alerts") or {}).items() if k in ALERTS})
+        except (OSError, ValueError):
+            pass
+
+    def save(self) -> None:
+        if self.dir is None:
+            return
+        try:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            tmp = self.dir / "state.json.tmp"
+            tmp.write_text(json.dumps(self.state))
+            tmp.replace(self.dir / "state.json")
+        except OSError:
+            logger.exception("Telegram: could not save its state")
+
+    @property
+    def paired(self) -> bool:
+        return self.state.get("chat_id") is not None
+
+    def status(self) -> dict:
+        return {"configured": bool(self.token), "running": bool(self.tasks), "paired": self.paired,
+                "pair_code": None if self.paired else self.pair_code, "bot": self.bot_name,
+                "alerts": [{"key": k, "label": v, "on": self.state["alerts"].get(k, True)} for k, v in ALERTS.items()],
+                "sent": self.sent, "error": self.last_error}
+
+    def set_alert(self, key: str, on: bool) -> None:
+        if key not in ALERTS:
+            raise ValueError(f"alert must be one of {', '.join(ALERTS)}")
+        self.state["alerts"][key] = bool(on)
+        self.save()
+
+    def unpair(self) -> None:
+        self.state["chat_id"] = None
+        self.pair_code = f"{secrets.randbelow(10 ** 6):06d}"
+        self.save()
+
+    # ---- life
+    async def set_token(self, token: str, env_file: Optional[Path] = None) -> None:
+        """Token typed on the dashboard: check it with Telegram, save it in .env, (re)start the bot. Never logged."""
+        token = (token or "").strip()
+        if not TOKEN_RE.fullmatch(token):
+            raise ValueError("That doesn't look like a bot token (it is like 123456789:AAH…, from @BotFather)")
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                r = await client.post(API.format(token=token, method="getMe"))
+                ok = r.json().get("ok")
+        except Exception:
+            raise ValueError("Could not reach Telegram to check the token: is the internet on?")
+        if not ok:
+            raise ValueError("Telegram did not accept this token: copy it again from @BotFather")
+        write_env_token(token, env_file or ENV_FILE)
+        if self.settings is not None:
+            try:
+                self.settings.TELEGRAM_BOT_TOKEN = token
+            except Exception:
+                pass
+        self.stop()
+        self.last_error = None
+        self.start(self.settings, self.provider_getter, token=token)
+
+    def start(self, settings, provider_getter, token: Optional[str] = None) -> None:
+        self.settings, self.provider_getter = settings, provider_getter
+        self.token = (token or getattr(settings, "TELEGRAM_BOT_TOKEN", "") or "").strip()
+        if not self.token or not getattr(settings, "TELEGRAM_ENABLED", True):
+            logger.info("Telegram bot: off (no TELEGRAM_BOT_TOKEN in .env)")
+            return
+        self.loop = asyncio.get_running_loop()
+        self.queue = asyncio.Queue(maxsize=500)
+        events.subscribe(self.on_event)
+        self.tasks = [asyncio.create_task(t()) for t in (self._sender, self._poller, self._watch)]
+        logger.info("Telegram bot: on (%s)", "paired" if self.paired else f"not paired: send /pair {self.pair_code}")
+
+    def stop(self) -> None:
+        events.unsubscribe(self.on_event)
+        for t in self.tasks:
+            t.cancel()
+        self.tasks = []
+
+    # ---- out
+    def send(self, text: str, buttons: Optional[list] = None, chat_id: Optional[int] = None) -> None:
+        chat = chat_id or self.state.get("chat_id")
+        if not chat or self.queue is None or self.loop is None:
+            return
+        item = {"chat_id": chat, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}
+        if buttons:
+            item["reply_markup"] = {"inline_keyboard": buttons}
+
+        def put():
+            try:
+                self.queue.put_nowait(item)
+            except asyncio.QueueFull:
+                logger.warning("Telegram: message queue full, dropped one")
+        try:
+            if asyncio.get_running_loop() is self.loop:
+                put()
+                return
+        except RuntimeError:
+            pass
+        self.loop.call_soon_threadsafe(put)
+
+    def on_event(self, kind: str, d: dict) -> None:
+        if not self.paired:
+            return
+        pos = d.get("pos") or {}
+        mine = pos.get("source") == "telegram"        # your own Telegram trades: always confirmed
+        if not mine and not self.state["alerts"].get(CATEGORY.get(kind, "system"), True):
+            return
+        text = fmt_event(kind, d)
+        if not text:
+            return
+        buttons = None
+        if kind == "signal" and d.get("underlying") and d.get("side") in ("CE", "PE"):
+            sid = secrets.token_hex(4)
+            self.signals = {k: v for k, v in self.signals.items() if time.monotonic() - v["t"] < SIGNAL_TTL}
+            self.signals[sid] = {"t": time.monotonic(), "underlying": d["underlying"], "side": d["side"],
+                                 "strategy": d["strategy"]}
+            kind_word = "call" if d["side"] == "CE" else "put"
+            buttons = [[{"text": f"📄 Paper trade ATM {kind_word}, 1 lot", "callback_data": f"sig:{sid}:1"},
+                        {"text": "2 lots", "callback_data": f"sig:{sid}:2"}]]
+        self.send(text, buttons)
+
+    async def _call(self, client: httpx.AsyncClient, method: str, **payload) -> dict:
+        r = await client.post(API.format(token=self.token, method=method), json=payload)
+        data = r.json()
+        if not data.get("ok"):
+            retry = (data.get("parameters") or {}).get("retry_after")
+            raise RuntimeError(f"{method}: {data.get('description', r.status_code)}" + (f" (retry {retry}s)" if retry else ""))
+        return data.get("result")
+
+    async def _sender(self) -> None:
+        async with httpx.AsyncClient(timeout=20) as client:
+            while True:
+                item = await self.queue.get()
+                for attempt in range(3):
+                    try:
+                        await self._call(client, "sendMessage", **item)
+                        self.sent += 1
+                        self.last_error = None
+                        break
+                    except Exception as exc:
+                        self.last_error = str(exc)[:200]
+                        m = re.search(r"retry (\d+)s", str(exc))
+                        await asyncio.sleep(int(m.group(1)) if m else 2 * (attempt + 1))
+                await asyncio.sleep(0.05)
+
+    async def _poller(self) -> None:
+        async with httpx.AsyncClient(timeout=40) as client:
+            try:
+                me = await self._call(client, "getMe")
+                self.bot_name = me.get("username")
+            except Exception as exc:
+                self.last_error = f"bot token not accepted: {str(exc)[:150]}"
+                logger.warning("Telegram: %s", self.last_error)
+            while True:
+                try:
+                    updates = await self._call(client, "getUpdates", offset=self.state["offset"], timeout=25,
+                                               allowed_updates=["message", "callback_query"])
+                except Exception as exc:
+                    self.last_error = str(exc)[:200]
+                    await asyncio.sleep(5)
+                    continue
+                for u in updates or []:
+                    self.state["offset"] = u["update_id"] + 1
+                    try:
+                        await self.handle(u, client)
+                    except Exception:
+                        logger.exception("Telegram: could not handle a message")
+                if updates:
+                    self.save()
+
+    async def _watch(self) -> None:
+        """Warn when Upstox is not logged in near the open, and say when it is."""
+        while True:
+            try:
+                now = datetime.now(IST)
+                token = self.settings.get_upstox_token() if hasattr(self.settings, "get_upstox_token") else True
+                day = now.date().isoformat()
+                if now.weekday() < 5 and "09:00" <= now.strftime("%H:%M") <= "15:15":
+                    if not token and self._login_warned != day:
+                        self._login_warned = day
+                        events.emit("system", text="Upstox is not logged in: no prices, so no panel can trade. "
+                                                   "Log in on the dashboard (CONNECT UPSTOX).")
+                    if token and self._logged_in is False:
+                        events.emit("system", text="Upstox logged in: prices are live, the panels trade again.")
+                self._logged_in = bool(token)
+            except Exception:
+                logger.exception("Telegram: login watch failed")
+            await asyncio.sleep(60)
+
+    # ---- in
+    async def handle(self, u: dict, client: Optional[httpx.AsyncClient] = None) -> None:
+        cq = u.get("callback_query")
+        if cq:
+            chat = ((cq.get("message") or {}).get("chat") or {}).get("id")
+            if client is not None:
+                try:
+                    await self._call(client, "answerCallbackQuery", callback_query_id=cq["id"])
+                except Exception:
+                    pass
+            if chat != self.state.get("chat_id"):
+                return
+            await self.on_button(cq.get("data") or "", chat)
+            return
+        msg = u.get("message") or {}
+        chat = (msg.get("chat") or {}).get("id")
+        text = (msg.get("text") or "").strip()
+        if not chat or not text:
+            return
+        words = text.split()
+        cmd = words[0].lower().split("@")[0].lstrip("/")
+        if cmd == "pair":
+            if self.paired and chat != self.state["chat_id"]:
+                return                                   # already someone else's: say nothing
+            if len(words) > 1 and secrets.compare_digest(words[1], self.pair_code):
+                self.state["chat_id"] = chat
+                self.save()
+                self.send("✅ Paired. TradePilot updates come here now.\n\n" + HELP, chat_id=chat)
+            else:
+                self.send("Wrong code. Use the code on the TradePilot dashboard's Telegram card: /pair 123456", chat_id=chat)
+            return
+        if chat != self.state.get("chat_id"):
+            if not self.paired:
+                self.send("This is a private TradePilot bot. Send /pair &lt;code&gt; with the code on the dashboard's "
+                          "Telegram card.", chat_id=chat)
+            return
+        try:
+            reply = await self.command(cmd, words[1:])
+        except ValueError as exc:
+            reply = f"❌ {esc(exc)}"
+        if reply:
+            self.send(reply)
+
+    async def on_button(self, data: str, chat: int) -> None:
+        parts = data.split(":")
+        if len(parts) != 3 or parts[0] != "sig":
+            return
+        sig = self.signals.get(parts[1])
+        if not sig or time.monotonic() - sig["t"] > SIGNAL_TTL:
+            self.send("⌛ That signal is older than 15 minutes: no trade. Use /buy for your own trade.")
+            return
+        self.signals.pop(parts[1], None)                 # one trade per tap
+        try:
+            await self.buy(sig["underlying"], None, sig["side"], int(parts[2]), label=f"Telegram · {sig['strategy']} signal")
+        except ValueError as exc:
+            self.send(f"❌ Paper trade not taken: {esc(exc)}")
+
+    # ---- the commands
+    def _manual(self):
+        from app.api.v1.paper_trading import manual_engine
+        return manual_engine
+
+    def mine(self) -> List[dict]:
+        e = self._manual()
+        return sorted((p for p in e.positions.values() if p["status"] == "OPEN"), key=lambda p: str(p["opened_at"]))
+
+    def pick(self, arg: str) -> dict:
+        rows = self.mine()
+        if not arg.isdigit() or not 1 <= int(arg) <= len(rows):
+            raise ValueError(f"no trade {esc(arg)}: see /positions" if rows else "no open manual trades")
+        return rows[int(arg) - 1]
+
+    async def buy(self, symbol: str, strike: Optional[float], kind: str, lots: int, label: str,
+                  sl: Optional[float] = None, tgt: Optional[float] = None, expiry: Optional[str] = None) -> None:
+        from app.paper_trading import manual
+        s, provider = self.settings, self.provider_getter()
+        board = await manual.option_board(provider, symbol, expiry)
+        exp = board["expiry"]
+        today = datetime.now(IST).date().isoformat()
+        if not expiry and exp == today and len(board.get("expiries") or []) > 1:
+            exp = board["expiries"][1]                   # not an expiring-today option unless you ask
+            board = await manual.option_board(provider, symbol, exp)
+        strike = strike or board.get("atm")
+        if not strike:
+            raise ValueError(f"no ATM strike for {symbol} (is Upstox logged in?)")
+        tgt_pct = s.OPTION_TARGET_PCT if tgt is None else tgt
+        await manual.buy_option(provider, self._manual(), symbol, exp, strike, kind, lots,
+                                s.OPTION_SL_PCT if sl is None else sl, tgt_pct if tgt_pct and tgt_pct > 0 else None,
+                                True, s, extra={"label": label, "source": "telegram", "paper_only": True})
+        # the "bought" message comes from the trade itself (open event)
+
+    async def command(self, cmd: str, args: List[str]) -> Optional[str]:
+        e = self._manual()
+        if cmd in ("start", "help", "h"):
+            return HELP
+        if cmd == "buy":
+            b = parse_buy(args)
+            await self.buy(b["symbol"], b["strike"], b["kind"], b["lots"], "Telegram · my trade", b["sl"], b["tgt"], b["expiry"])
+            return None
+        if cmd in ("positions", "pos", "p"):
+            rows = self.mine()
+            if not rows:
+                return "No open manual trades. /open shows every panel."
+            out = ["<b>Your trades</b> (Manual Trading account)"]
+            for n, p in enumerate(rows, 1):
+                pct = (p["current_price"] / p["entry_price"] - 1) * 100 if p["entry_price"] else 0
+                tgt = p.get("target_1")
+                out.append(f"{n}. {esc(p['symbol'])} · {p['quantity']} @ {p['entry_price']:.2f} → {p['current_price']:.2f}"
+                           f" · <b>{money(p['unrealized_pnl'], sign=True)}</b> ({pct:+.1f}%)"
+                           f" · SL {p['stop_loss']:.2f}" + (f" · Tgt {tgt:.2f}" if tgt and tgt < 1e11 else "")
+                           + (f"\n   🏷 {esc(p['label'])}" if p.get("label") else ""))
+            return "\n".join(out)
+        if cmd == "exit":
+            if not args:
+                raise ValueError("usage: /exit 2 (or /exit 2 half)")
+            p = self.pick(args[0])
+            ok, msg = e.manual_exit(p["id"], "HALF" if len(args) > 1 and args[1].lower() == "half" else "ALL")
+            return None if ok else f"❌ {esc(msg)}"
+        if cmd == "exitall":
+            n = e.close_positions_where(lambda p: True, "MANUAL_EXIT")
+            return None if n else "No open manual trades."
+        if cmd in ("sl", "stop", "target", "tgt"):
+            if len(args) < 2:
+                raise ValueError(f"usage: /{cmd} 2 120")
+            p = self.pick(args[0])
+            if cmd in ("sl", "stop"):
+                ok, msg = e.set_exit_levels(p["id"], stop_loss=float(args[1]))
+            elif args[1].lower() in ("off", "none", "0"):
+                ok, msg = e.set_exit_levels(p["id"], no_target=True)
+            else:
+                ok, msg = e.set_exit_levels(p["id"], target=float(args[1]))
+            return None if ok else f"❌ {esc(msg)}"
+        if cmd == "open":
+            out = []
+            for name, eng in self.engines():
+                rows = [p for p in eng.positions.values() if p["status"] == "OPEN"]
+                for p in rows:
+                    out.append(f"{esc(name)}: {esc(p['symbol'])} · <b>{money(p['unrealized_pnl'], sign=True)}</b>")
+            for name, m in self.usd():
+                for p in m.positions:
+                    pnl = m._pnl(p, m.price) if m.price else 0.0
+                    out.append(f"{esc(name)}: {side_word(p)} {esc(p['symbol'])} · <b>{money(pnl, usd=True, sign=True)}</b>")
+            return "<b>Open trades</b>\n" + "\n".join(out) if out else "No open trades in any panel."
+        if cmd == "pnl":
+            out, total = ["<b>Today's P&L</b>"], 0.0
+            for name, eng in self.engines():
+                t = eng.today_pnl()
+                if t["today_pnl"] or t["today_closed_count"] or any(p["status"] == "OPEN" for p in eng.positions.values()):
+                    total += t["today_pnl"]
+                    out.append(f"{esc(name)}: <b>{money(t['today_pnl'], sign=True)}</b> "
+                               f"({t['today_closed_count']} closed, {t['today_wins']} won)")
+            out.append(f"Total (₹ panels): <b>{money(total, sign=True)}</b>")
+            return "\n".join(out)
+        if cmd == "status":
+            logged = bool(self.settings.get_upstox_token()) if hasattr(self.settings, "get_upstox_token") else None
+            from app.paper_trading.manual import market_open
+            on = [k for k, v in self.state["alerts"].items() if v]
+            return (f"Upstox: {'logged in ✅' if logged else 'NOT logged in ❌'}\n"
+                    f"NSE market: {'open' if market_open(datetime.now(IST)) else 'closed'}\n"
+                    f"Your open manual trades: {len(self.mine())}\n"
+                    f"Alerts on: {', '.join(on) or 'none'}")
+        if cmd == "alerts":
+            if len(args) >= 2:
+                self.set_alert(args[0].lower(), args[1].lower() in ("on", "yes", "1"))
+            return "<b>Alerts</b>\n" + "\n".join(f"{'✅' if self.state['alerts'][k] else '⛔'} {k} · {v}"
+                                                 for k, v in ALERTS.items()) + "\n\n/alerts signals off · /alerts signals on"
+        if cmd == "unpair":
+            self.send("Unpaired: no more updates here. Pair again with the code on the dashboard.")
+            self.unpair()
+            return None
+        return f"Don't know /{esc(cmd)}. /help lists the commands."
+
+    @staticmethod
+    def engines():
+        from app.api.v1 import paper_trading as api
+        return [(e.name, e) for e in (api.paper_engine, api.nifty_xo_engine, api.nifty_bk_engine, api.mcx_xo_engine,
+                                      api.mcx_ce_engine, api.mcx_rb_engine, api.hv_engine, api.skip_rev_engine,
+                                      api.manual_engine)]
+
+    @staticmethod
+    def usd():
+        from app.strategies.usd_index import MARKETS
+        return [(f"USD Index · {m.inst.name}", m) for m in MARKETS.values()]
+
+
+telegram_bot = TelegramBot()

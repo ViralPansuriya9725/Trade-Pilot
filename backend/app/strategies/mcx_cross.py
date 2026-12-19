@@ -34,6 +34,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Dict, List, Optional
 
+from app.paper_trading import events
 from app.paper_trading.engine import opened_before
 from app.paper_trading.mcx import IST, buy_option, fetch_quotes, market_open, mcx_master
 from app.strategies.mcx_chandelier import (FRESH_SECONDS, REFETCH_SECONDS, SETTLE_SECONDS, McxChandelier, McxSettings,
@@ -284,6 +285,10 @@ class McxCross:
             else:
                 self._remember(settings, sym, key, await self._act(provider, engine, settings, cfg, sym, x, now))
             logger.info("MCX_XO %s %s cross at %.2f: %s", sym, x["side"], x["price"], st.actions[key])
+            events.emit("signal", strategy="MCX EMA Cross", symbol=sym, underlying=sym, side=x["side"], price=x["price"],
+                        at=x["at"], action=st.actions[key],
+                        detail=f"EMA {settings.MCX_XO_FAST} crossed {'above' if x['side'] == 'CE' else 'below'} "
+                               f"{settings.MCX_XO_SLOW_KIND.upper()} {settings.MCX_XO_SLOW} ({settings.MCX_XO_TIMEFRAME})")
         self._catch_up(engine, settings, sym, st, ev)
 
     def _catch_up(self, engine, settings, sym, st, ev) -> None:

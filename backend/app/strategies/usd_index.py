@@ -50,6 +50,7 @@ from typing import Dict, List, Optional
 import httpx
 import pytz
 
+from app.paper_trading import events
 from app.strategies.nifty_cross import ema, sma
 
 logger = logging.getLogger("tradepilot")
@@ -431,6 +432,7 @@ class UsdIndex:
         self.positions.append(pos)
         self._save()
         logger.info("%s: %s %d %s @ %.3f (%s)", i.strategy, side, n, i.symbol, price, why)
+        events.emit("open", account=f"USD Index · {i.name}", pos={**pos, "usd": True, "quantity": n})
         return pos
 
     def close(self, pos_id: str, price: float, now: datetime, reason: str) -> Optional[dict]:
@@ -446,6 +448,8 @@ class UsdIndex:
         trade = {**pos, "exit_price": price, "closed_at": _iso(now), "exit_reason": reason,
                  "fees": pos["fees"] + fee, "pnl": round(gross - pos["fees"] - fee, 2)}
         self.history.append(trade)
+        events.emit("exit", account=f"USD Index · {self.inst.name}", pos={**pos, "usd": True, "quantity": pos["contracts"]},
+                    qty=pos["contracts"], price=price, reason=reason, pnl=trade["pnl"], partial=False)
         if self.dir is not None:
             try:
                 self.dir.mkdir(parents=True, exist_ok=True)
@@ -479,6 +483,9 @@ class UsdIndex:
         old = p.get("stop_loss")
         if old is not None and (level <= old if long else level >= old):
             return False                            # a stop only ever tightens
+        if not p.get("trailing"):
+            events.emit("stop", account=f"USD Index · {self.inst.name}", pos={**p, "usd": True, "quantity": p["contracts"]},
+                        stop=level, why=f"trailing started ({step:g} pts behind the best price)")
         p["stop_loss"], p["trailing"] = level, True
         logger.info("%s: trailing stop on the %s moved to %.3f (best %.3f)", self.inst.strategy, BS[p["side"]], level, peak)
         return True
@@ -538,6 +545,10 @@ class UsdIndex:
             else:
                 self.actions[key] = self._act(settings, x, now)
             logger.info("%s %s cross at %.3f: %s", self.inst.strategy, x["side"], x["price"], self.actions[key])
+            fast, slow, kind = self.inst.lines(settings)
+            events.emit("signal", strategy=f"USD Index · {self.inst.name}", symbol=self.inst.symbol, underlying=None,
+                        side=BS[x["side"]], price=x["price"], at=x["at"], action=self.actions[key],
+                        detail=f"EMA {fast} crossed {'above' if x['side'] == 'LONG' else 'below'} {kind.upper()} {slow}")
         self._catch_up(ev, now)
         self._join(settings, ev, now)
         self._save()

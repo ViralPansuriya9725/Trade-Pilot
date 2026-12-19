@@ -25,6 +25,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Dict, List, Optional
 
+from app.paper_trading import events
 from app.paper_trading.manual import IST, buy_option, market_open
 from app.paper_trading.engine import opened_before
 from app.strategies.missed import no_login
@@ -208,6 +209,9 @@ class NiftyBreak:
             else:
                 st.actions[key], pos_id = await self._act(provider, engine, settings, brk, now)
             logger.info("NIFTY_BK %s at %.2f: %s", brk["side"], brk["price"], st.actions[key])
+            events.emit("signal", strategy="NIFTY Break", symbol=SYMBOL, underlying=SYMBOL, side=brk["side"],
+                        price=brk["price"], at=brk["at"], action=st.actions[key],
+                        detail=f"closed {'above' if brk['side'] == 'CE' else 'below'} the range ({brk['level']:.2f})")
             await self._log_oi(provider, brk, st.actions[key], pos_id, now)
 
     async def _act(self, provider, engine, settings, brk, now):

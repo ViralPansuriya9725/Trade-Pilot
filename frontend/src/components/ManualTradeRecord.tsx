@@ -115,6 +115,7 @@ export default function ManualTradeRecord({
                 <td className="py-2 px-2 text-mutedText whitespace-nowrap">{when(p.opened_at)}</td>
                 <td className="py-2 px-2 font-bold text-white whitespace-nowrap">
                   {p.symbol}
+                  {p.label && <span className="ml-1.5 px-1 rounded text-[9px] font-bold bg-sky-500/15 text-sky-400 border border-sky-500/30">{p.label}</span>}
                   {p.live_status && (
                     <span className={`ml-1.5 px-1 rounded text-[9px] font-bold ${p.live_status === "FILLED" || p.live_status === "PARTIAL" ? "bg-bearish text-onAccent" : "bg-surfaceHover text-mutedText"}`}>
                       {p.live_status === "FILLED" || p.live_status === "PARTIAL" ? `LIVE ${p.live_filled}` : `LIVE ${p.live_status}`}
@@ -149,7 +150,10 @@ export default function ManualTradeRecord({
                   <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-surfaceHover text-mutedText">CLOSED</span>
                 </td>
                 <td className="py-2 px-2 text-mutedText whitespace-nowrap">{when(t.opened_at)}</td>
-                <td className="py-2 px-2 font-bold text-white whitespace-nowrap">{t.symbol}</td>
+                <td className="py-2 px-2 font-bold text-white whitespace-nowrap">
+                  {t.symbol}
+                  {t.label && <span className="ml-1.5 px-1 rounded text-[9px] font-bold bg-sky-500/15 text-sky-400 border border-sky-500/30">{t.label}</span>}
+                </td>
                 <td className="py-2 px-2">{t.quantity}</td>
                 <td className="py-2 px-2">{t.entry_price.toFixed(2)}</td>
                 <td className="py-2 px-2">{t.exit_price.toFixed(2)}</td>

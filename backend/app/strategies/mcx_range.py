@@ -23,6 +23,7 @@ from datetime import datetime, time as dtime, timedelta
 from types import SimpleNamespace
 from typing import Dict, List, Optional
 
+from app.paper_trading import events
 from app.paper_trading.engine import opened_before
 from app.paper_trading.mcx import IST, buy_option, fetch_quotes, market_open, mcx_master
 from app.strategies.missed import no_login
@@ -193,6 +194,9 @@ class McxRange:
             else:
                 st.actions[key] = await self._act(provider, engine, settings, cfg, sym, brk["side"], now)
             logger.info("MCX_RB %s %s at %.2f: %s", sym, brk["side"], brk["price"], st.actions[key])
+            events.emit("signal", strategy="MCX Range Break", symbol=sym, underlying=sym, side=brk["side"],
+                        price=brk["price"], at=brk["at"], action=st.actions[key],
+                        detail=f"closed {'above' if brk['side'] == 'CE' else 'below'} the opening range")
 
     async def _act(self, provider, engine, settings, cfg, sym, side, now) -> str:
         if self.traded_today(engine, sym, now):

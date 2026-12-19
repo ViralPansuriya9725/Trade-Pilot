@@ -191,7 +191,7 @@ async def option_board(provider, symbol: str, expiry: Optional[str] = None, arou
 async def buy_option(provider, engine, symbol: str, expiry: str, strike: float, option_type: str, lots: int,
                      sl_pct: float, target_pct: Optional[float], trail: bool, settings,
                      now: Optional[datetime] = None, strategy: str = "MANUAL",
-                     capital_per_trade: Optional[float] = None) -> dict:
+                     capital_per_trade: Optional[float] = None, extra: Optional[dict] = None) -> dict:
     """Paper-buy an MCX option: `lots` lots, or (capital_per_trade) as many whole lots as fit in that amount."""
     now = now or datetime.now(IST)
     if not market_open(now):
@@ -231,7 +231,7 @@ async def buy_option(provider, engine, symbol: str, expiry: str, strike: float, 
         symbol=name, side="BUY", price=premium, stop_loss=sl, target_1=target, target_2=target, target_3=target,
         lot_size=row["units"], is_option=True, strategy=strategy, instrument_key=row["key"],
         book_full_at_target=True,
-        **({"capital_per_trade": capital_per_trade} if capital_per_trade else {"fixed_lots": lots}))
+        **({"capital_per_trade": capital_per_trade} if capital_per_trade else {"fixed_lots": lots}), extra=extra)
     if not ok:
         raise ValueError(msg)
     await provider.ws.subscribe([row["key"]], mode="full")

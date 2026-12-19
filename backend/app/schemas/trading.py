@@ -72,6 +72,7 @@ class PaperPositionSchema(BaseModel):
     lots: Optional[int] = None
     is_option: bool = False
     strategy: Optional[str] = None
+    label: Optional[str] = None        # e.g. "Telegram · my trade"
     expiry: Optional[str] = None          # option expiry, YYYY-MM-DD
     opened_on: Optional[str] = None       # IST trading date the buy was made
     days_held: int = 0                    # calendar days since opened_on

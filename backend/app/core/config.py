@@ -119,6 +119,9 @@ class Settings(BaseSettings):
 
     # Live news panel (NSE filings + market headlines), display only
     NEWS_ENABLED: bool = True
+    # Telegram bot (app/notify/telegram.py): updates out, paper trades in. Token from @BotFather, kept in .env only.
+    TELEGRAM_ENABLED: bool = True
+    TELEGRAM_BOT_TOKEN: str = ""
 
     # Daily copy of backend/data (trade history, positions, settings) to OneDrive after the close
     ONEDRIVE_BACKUP_ENABLED: bool = True

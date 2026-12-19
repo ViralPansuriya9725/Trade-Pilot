@@ -134,6 +134,12 @@ manual_engine = PaperTradingEngine(
     history_path=MANUAL_HISTORY_FILE,
 )
 
+# How each account is named in alerts (Telegram)
+for _e, _n in ((paper_engine, "Paper Trading Terminal"), (mcx_ce_engine, "MCX Chandelier"), (mcx_rb_engine, "MCX Range Break"),
+               (nifty_bk_engine, "NIFTY Break"), (nifty_xo_engine, "NIFTY EMA/SMA Cross"), (mcx_xo_engine, "MCX EMA Cross"),
+               (skip_rev_engine, "Reverse Skips"), (hv_engine, "High Volume BTST"), (manual_engine, "Manual Trading")):
+    _e.name = _n
+
 
 def _engine(account: str = "main") -> PaperTradingEngine:
     """main: the Paper Trading Terminal's account; manual: your Manual Trading account."""
@@ -187,6 +193,7 @@ async def get_paper_positions(account: str = "main"):
                 lots=(p["quantity"] // p["lot_size"]) if p.get("lot_size", 1) > 1 else None,
                 is_option=p.get("is_option", False),
                 strategy=p.get("strategy"),
+                label=p.get("label"),
                 expiry=p.get("expiry"),
                 opened_on=opened_on.isoformat() if opened_on else None,
                 days_held=(today - opened_on).days if opened_on else 0,

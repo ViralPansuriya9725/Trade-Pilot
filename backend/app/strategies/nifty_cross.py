@@ -29,6 +29,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Dict, List, Optional
 
+from app.paper_trading import events
 from app.paper_trading.engine import opened_before
 from app.paper_trading.manual import IST, buy_option, market_open
 from app.strategies.mcx_chandelier import FRESH_SECONDS, REFETCH_SECONDS, SETTLE_SECONDS, McxSettings
@@ -225,6 +226,9 @@ class NiftyCross:
             else:
                 st.actions[key] = await self._act(provider, engine, settings, x, now)
             logger.info("NIFTY_XO %s cross at %.2f: %s", x["side"], x["price"], st.actions[key])
+            events.emit("signal", strategy="NIFTY EMA/SMA Cross", symbol="NIFTY", underlying="NIFTY", side=x["side"],
+                        price=x["price"], at=x["at"], action=st.actions[key],
+                        detail=f"EMA {settings.NIFTY_XO_FAST} crossed {'above' if x['side'] == 'CE' else 'below'} SMA {settings.NIFTY_XO_SLOW}")
 
     async def _act(self, provider, engine, settings, x, now) -> str:
         side, cfg = x["side"], self.cfg or McxSettings(None, default_settings(settings))
