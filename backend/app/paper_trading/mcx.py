@@ -31,6 +31,10 @@ COMMODITIES = {
 }
 
 
+class AboveLimit(ValueError):
+    """A limit buy whose option is dearer than the limit right now: the order keeps waiting."""
+
+
 def is_mcx(symbol: str) -> bool:
     return symbol.upper() in COMMODITIES
 
@@ -191,7 +195,8 @@ async def option_board(provider, symbol: str, expiry: Optional[str] = None, arou
 async def buy_option(provider, engine, symbol: str, expiry: str, strike: float, option_type: str, lots: int,
                      sl_pct: float, target_pct: Optional[float], trail: bool, settings,
                      now: Optional[datetime] = None, strategy: str = "MANUAL",
-                     capital_per_trade: Optional[float] = None, extra: Optional[dict] = None) -> dict:
+                     capital_per_trade: Optional[float] = None, extra: Optional[dict] = None,
+                     max_premium: Optional[float] = None) -> dict:
     """Paper-buy an MCX option: `lots` lots, or (capital_per_trade) as many whole lots as fit in that amount."""
     now = now or datetime.now(IST)
     if not market_open(now):
@@ -224,6 +229,8 @@ async def buy_option(provider, engine, symbol: str, expiry: str, strike: float, 
         premium = fresh
     if not premium or premium <= 0:
         raise ValueError("no live price for that option right now")
+    if max_premium is not None and premium > max_premium:
+        raise AboveLimit(f"premium {premium:.2f} is above the limit {max_premium:.2f}")
     name = f"{symbol} {date.fromisoformat(expiry).strftime('%d%b').upper()} {int(strike) if float(strike).is_integer() else strike} {option_type}"
     sl = round(premium * (1 - sl_pct / 100.0), 2)
     target = round(premium * (1 + target_pct / 100.0), 2) if target_pct else engine.NO_TARGET

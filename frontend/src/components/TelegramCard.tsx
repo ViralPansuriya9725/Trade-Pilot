@@ -104,9 +104,19 @@ export default function TelegramCard() {
           </div>
           <div className="text-mutedText">
             Your own Telegram trades are always confirmed. In the chat: tap <span className="text-white">Paper trade</span> under a signal,
-            or <code>/buy NIFTY 25650 CE 2</code>, <code>/positions</code>, <code>/exit 1</code>, <code>/sl 1 120</code>, <code>/pnl</code>, <code>/help</code>.
+            or <code>/ce</code> / <code>/pe</code> (NIFTY ATM, 1 lot; <code>/ce 2</code>, <code>/pe goldm</code>, <code>/ce 25700 2</code>; asks to confirm), waiting orders <code>/ce 2 @150</code> (limit) and <code>/ce if nifty &gt; 25750</code> (trigger), <code>/positions</code>, <code>/exit 1</code>, <code>/sl 1 120</code>, <code>/pnl</code>, <code>/help</code>.
             Trades go into Manual Trading, labelled <span className="text-white">Telegram · …</span>, and are paper only (never sent to a broker).
           </div>
+          {!!d.orders?.length && (
+            <div>
+              <div className="font-bold text-white mb-1">Waiting orders (paper)</div>
+              {d.orders.map((o) => (
+                <div key={o.no} className="font-mono text-mutedText">
+                  #{o.no} {o.text} · until {new Date(o.expires).toLocaleString("en-IN", { weekday: "short", hour: "2-digit", minute: "2-digit" })}
+                </div>
+              ))}
+            </div>
+          )}
           {d.paired && (
             <div className="flex gap-2">
               <button onClick={() => act(sendTelegramTest(), "Test message sent")} className={`${chip} text-white border-surfaceBorder hover:bg-surfaceHover`}>

@@ -24,7 +24,7 @@ import logging
 import re
 import secrets
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -34,6 +34,8 @@ import pytz
 from app.paper_trading import events
 
 logger = logging.getLogger("tradepilot")
+# httpx logs each request URL at INFO, and Telegram URLs carry the bot token: keep those out of the log
+logging.getLogger("httpx").setLevel(logging.WARNING)
 IST = pytz.timezone("Asia/Kolkata")
 API = "https://api.telegram.org/bot{token}/{method}"
 DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "telegram"
@@ -53,6 +55,18 @@ def write_env_token(token: str, env_file: Path = ENV_FILE) -> None:
 ALERTS = {"trades": "trades bought", "exits": "exits with P&L", "stops": "stop-loss moves",
           "signals": "strategy signals", "system": "warnings (no login, Mac asleep)"}
 SIGNAL_TTL = 15 * 60          # a signal's Paper trade button works this long
+MENU = [{"command": c, "description": d} for c, d in (
+    ("ce", "Buy NIFTY ATM call, 1 lot (/ce 2, /ce goldm, /ce 25700 2)"),
+    ("pe", "Buy NIFTY ATM put, 1 lot (/pe 2, /pe goldm, /pe 25600 2)"),
+    ("orders", "Waiting limit / trigger orders (/ce 2 @150, /ce if nifty > 25750)"),
+    ("cancel", "Cancel a waiting order: /cancel 1 (or all)"),
+    ("positions", "Your trades, numbered"), ("exit", "Exit a trade: /exit 1 (or /exit 1 half)"),
+    ("sl", "Move a stop loss: /sl 1 120"), ("target", "Set a target: /target 1 200 (or off)"),
+    ("pnl", "Today's P&L by panel"), ("open", "Open trades in every panel"),
+    ("status", "Upstox login, market, alerts"), ("alerts", "Switch alert kinds on/off"), ("help", "All commands"))]
+CONFIRM_TTL = 2 * 60          # a /ce or /pe Buy button works this long
+MAX_QUICK_LOTS = 20           # /ce 2 is lots, /ce 25700 is a strike
+ORDER_POLL = 5                # seconds between price checks of waiting orders
 REASONS = {
     "STOP_LOSS": "stop loss hit", "TRAIL_STOP": "trailing stop hit", "TRAIL": "trailing stop hit",
     "TARGET": "target hit", "TARGET_1": "target 1 hit", "TARGET_2": "target 2 hit", "TARGET_3": "target 3 hit",
@@ -64,7 +78,16 @@ REASONS = {
 HELP = (
     "<b>TradePilot bot</b> (paper trades only)\n\n"
     "Tap <b>Paper trade</b> under a signal to buy that side's ATM option.\n\n"
-    "/buy NIFTY 25650 CE 2 · your own trade (strike or ATM, CE/PE, lots)\n"
+    "<b>Quick buy</b> (asks you to confirm):\n"
+    "/ce · NIFTY ATM call, 1 lot   /pe · NIFTY ATM put\n"
+    "/ce 2 · 2 lots   /pe goldm · GOLDM ATM put   /ce 25700 2 · that strike, 2 lots\n"
+    "  small number = lots, big number = strike; add <code>sl 25 tgt 40</code> if you want\n\n"
+    "<b>Waiting orders</b> (paper, cancelled at the close):\n"
+    "/ce 2 @150 · limit: buys when the premium is ₹150 or lower\n"
+    "/ce if nifty &gt; 25750 · trigger: buys the ATM call when NIFTY goes above 25750\n"
+    "/pe if &lt; 25600 @120 · trigger, then a ₹120 limit\n"
+    "/orders · your waiting orders   /cancel 1 · cancel one (/cancel all)\n\n"
+    "/buy NIFTY 25650 CE 2 · the long form (strike or ATM, CE/PE, lots)\n"
     "  options: <code>sl 30</code> <code>tgt 50</code> <code>exp 2026-12-29</code>\n"
     "/positions · your Telegram/manual trades, numbered\n"
     "/exit 2 · exit trade 2 (<code>/exit 2 half</code> for half)\n"
@@ -97,40 +120,54 @@ def side_word(pos: dict) -> str:
     return "BUY" if pos.get("side") in ("LONG", "BUY") else "SELL"
 
 
-def fmt_event(kind: str, d: dict) -> Optional[str]:
-    """The message for one event (None: nothing worth sending)."""
+def system_name(kind: str, d: dict) -> str:
+    """Which TradePilot system an alert is from: the panel / strategy, e.g. NIFTY EMA/SMA Cross, MCX EMA Cross."""
     if kind == "system":
-        return f"⚠️ {esc(d['text'])}"
+        return "TradePilot"
+    if kind == "signal":
+        return str(d.get("strategy") or "Signal")
+    name = str(d.get("account") or "Paper account")
+    strat = (d.get("pos") or {}).get("strategy")
+    if name == "Paper Trading Terminal" and strat and strat != "MANUAL":
+        name += f" · {strat}"                      # PDH/PDL breakout, HV_ORB … share one account
+    return name
+
+
+def fmt_event(kind: str, d: dict) -> Optional[str]:
+    """The message for one event (None: nothing worth sending). The first line always names the system."""
+    head = f"<b>[{esc(system_name(kind, d))}]</b>\n"
+    if kind == "system":
+        return f"{head}⚠️ {esc(d['text'])}"
     if kind == "signal":
         side = d.get("side")
         word = {"CE": "BUY CALL", "PE": "BUY PUT"}.get(side, side)
         at = d.get("at")
         at = at.astimezone(IST).strftime("%H:%M") if hasattr(at, "astimezone") else ""
-        lines = [f"📶 <b>{esc(d['strategy'])}</b> · {esc(word)} signal",
+        lines = [f"📶 <b>{esc(word)} signal</b>",
                  f"{esc(d.get('symbol'))} {d.get('price', 0):,.2f} at {at} · {esc(d.get('detail') or '')}".rstrip(" ·"),
                  f"Panel: {esc(d.get('action') or '—')}"]
-        return "\n".join(lines)
+        return head + "\n".join(lines)
     pos = d.get("pos") or {}
     usd = bool(pos.get("usd"))
     sym = esc(pos.get("symbol"))
-    acct = f"<i>{esc(d.get('account') or '')}</i>"
     label = f"\n🏷 {esc(pos['label'])}" if pos.get("label") else ""
     if kind == "open":
         tgt = pos.get("target_1", pos.get("target"))
         tgt = None if tgt is None or tgt >= 1e11 else tgt
         qty = pos.get("contracts") or pos.get("quantity")
-        return (f"🟢 <b>{side_word(pos)}</b> {sym}\n{acct}\n"
+        return (f"{head}🟢 <b>{side_word(pos)}</b> {sym}\n"
                 f"Qty {qty} @ {money(pos.get('entry_price'), usd)} · SL {money(pos.get('stop_loss'), usd)}"
                 f" · Target {money(tgt, usd)}{label}")
     if kind == "exit":
         why = REASONS.get(d.get("reason"), str(d.get("reason") or "").replace("_", " ").lower())
-        head = "🟡 <b>PART EXIT</b>" if d.get("partial") else ("✅" if (d.get("pnl") or 0) >= 0 else "🔴") + " <b>EXIT</b>"
-        return (f"{head} {sym} ({esc(why)})\n{acct}\n"
+        what = "🟡 <b>PART EXIT</b>" if d.get("partial") else ("✅" if (d.get("pnl") or 0) >= 0 else "🔴") + " <b>EXIT</b>"
+        return (f"{head}{what} {sym} ({esc(why)})\n"
                 f"Qty {d.get('qty')} @ {money(d.get('price'), usd)} · P&L <b>{money(d.get('pnl'), usd, sign=True)}</b>{label}")
     if kind == "stop":
-        return f"🛡 SL {sym} → <b>{money(d.get('stop'), usd)}</b> ({esc(d.get('why'))})\n{acct}{label}"
+        return f"{head}🛡 SL {sym} → <b>{money(d.get('stop'), usd)}</b> ({esc(d.get('why'))}){label}"
     if kind == "target":
-        return f"🎯 Target {sym} → <b>{money(d.get('target'), usd) if d.get('target') else 'none'}</b> (changed by hand)\n{acct}{label}"
+        return (f"{head}🎯 Target {sym} → <b>{money(d.get('target'), usd) if d.get('target') else 'none'}</b>"
+                f" (changed by hand){label}")
     return None
 
 
@@ -181,6 +218,107 @@ def parse_buy(words: List[str]) -> dict:
     return out
 
 
+def parse_quick(kind: str, words: List[str]) -> dict:
+    """/ce [symbol] [strike] [lots] [sl X] [tgt X] [exp D], any order. No symbol: NIFTY. Number <= 20: lots, else strike."""
+    out: Dict[str, Any] = {"symbol": "NIFTY", "strike": None, "kind": kind, "lots": 1, "sl": None, "tgt": None,
+                           "expiry": None, "limit": None, "trigger": None}
+    text = " ".join(words)
+    m = re.search(r"\bif\s+(?:([a-z][a-z0-9]*)\s*)?(>=|<=|>|<|above|below|crosses above|crosses below)\s*(\d+(?:\.\d+)?)",
+                  text, re.I)
+    if m:
+        op = {"above": ">", "crosses above": ">", ">=": ">", "below": "<", "crosses below": "<", "<=": "<"}.get(
+            m.group(2).lower(), m.group(2))
+        out["trigger"] = {"symbol": m.group(1).upper() if m.group(1) else None, "op": op, "level": float(m.group(3))}
+        text = text[:m.start()] + " " + text[m.end():]
+    elif re.search(r"\bif\b", text, re.I):
+        raise ValueError("trigger: say e.g. /ce if nifty > 25750 (or below: /pe if nifty < 25600)")
+    text = re.sub(r"@\s*", " @", text)
+    words = text.split()
+    i, lots_set = 0, False
+    while i < len(words):
+        w = words[i].lower()
+        if w.startswith("@") or w in ("limit", "lmt", "at"):
+            v = w[1:] if w.startswith("@") and len(w) > 1 else (words[i + 1] if i + 1 < len(words) else "")
+            try:
+                out["limit"] = float(v.lstrip("₹"))
+            except ValueError:
+                raise ValueError("limit: say e.g. /ce 2 @150")
+            if out["limit"] <= 0:
+                raise ValueError("the limit must be above 0")
+            i += 1 if w.startswith("@") and len(w) > 1 else 2
+            continue
+        if w in ("sl", "stop", "tgt", "target", "exp", "expiry"):
+            if i + 1 >= len(words):
+                raise ValueError(f"{w} needs a value, e.g. {w} 25")
+            v = words[i + 1]
+            if w in ("exp", "expiry"):
+                out["expiry"] = v
+            else:
+                try:
+                    out["sl" if w in ("sl", "stop") else "tgt"] = float(v.rstrip("%"))
+                except ValueError:
+                    raise ValueError(f"{w} must be a number, e.g. {w} 25")
+            i += 2
+            continue
+        if w in ("atm", "lot", "lots"):
+            pass
+        elif re.fullmatch(r"\d+(\.\d+)?", w):
+            v = float(w)
+            if v <= MAX_QUICK_LOTS and v == int(v):
+                if lots_set:
+                    raise ValueError("two lot counts: say e.g. /ce 2 or /ce 25700 2")
+                out["lots"], lots_set = int(v), True
+            elif out["strike"] is None:
+                out["strike"] = v
+            else:
+                raise ValueError("two strikes: say e.g. /ce 25700 2")
+        elif re.fullmatch(r"[a-z][a-z0-9]*", w):
+            out["symbol"] = w.upper()
+        else:
+            raise ValueError(f"don't understand '{words[i]}'")
+        i += 1
+    if out["lots"] < 1:
+        raise ValueError("at least 1 lot")
+    if out["sl"] is not None and not 0 < out["sl"] < 100:
+        raise ValueError("sl is a % of the premium, between 0 and 100")
+    t = out["trigger"]
+    if t:
+        if t["symbol"] is None or t["symbol"] in ("NIFTY50", "NIFTY 50"):
+            t["symbol"] = out["symbol"] if t["symbol"] is None else "NIFTY"
+        if t["symbol"] != out["symbol"]:
+            raise ValueError(f"the trigger is on {t['symbol']} but the option is {out['symbol']}: "
+                             f"they must match (e.g. /ce {t['symbol'].lower()} if > ...)")
+        if out["strike"] is not None:
+            raise ValueError("a trigger buys the ATM strike when it fires: leave the strike out")
+    return out
+
+
+def session_end(symbol: str, now: datetime) -> datetime:
+    """When a day order lapses: the close of today's session, or of the next weekday's if today's is over."""
+    from app.paper_trading.mcx import is_mcx
+    if is_mcx(symbol):
+        hm = (23, 55) if 4 <= now.month <= 10 else (23, 30)
+    else:
+        hm = (15, 30)
+    end = now.astimezone(IST).replace(hour=hm[0], minute=hm[1], second=0, microsecond=0)
+    while end <= now or end.weekday() >= 5:
+        end += timedelta(days=1)
+    return end
+
+
+def order_text(o: dict) -> str:
+    """One line for a waiting order."""
+    strike = f"{o['strike']:g}" if o.get("strike") else "ATM"
+    what = f"{o['symbol']} {strike} {o['kind']} × {o['lots']} lot{'s' if o['lots'] > 1 else ''}"
+    cond = []
+    if o.get("trigger") and not o.get("triggered"):
+        t = o["trigger"]
+        cond.append(f"when {t['symbol']} {'&gt;' if t['op'] == '>' else '&lt;'} {t['level']:,.2f}")
+    if o.get("limit"):
+        cond.append(f"premium ≤ ₹{o['limit']:,.2f}")
+    return f"{esc(what)} · {' then '.join(cond)}"
+
+
 class TelegramBot:
     def __init__(self, data_dir: Optional[Path] = DATA_DIR):
         self.dir = data_dir
@@ -194,6 +332,10 @@ class TelegramBot:
         self.queue: Optional[asyncio.Queue] = None
         self.tasks: List[asyncio.Task] = []
         self.signals: Dict[str, dict] = {}
+        self.pending: Dict[str, dict] = {}            # /ce, /pe waiting for the Buy tap
+        self.orders: List[dict] = []                  # confirmed limit / trigger orders waiting to fill
+        self._order_no = 0
+        self.load_orders()
         self.bot_name: Optional[str] = None
         self.last_error: Optional[str] = None
         self.sent = 0
@@ -222,6 +364,27 @@ class TelegramBot:
         except OSError:
             logger.exception("Telegram: could not save its state")
 
+    def load_orders(self) -> None:
+        if self.dir is None:
+            return
+        try:
+            data = json.loads((self.dir / "orders.json").read_text())
+            self.orders = [o for o in data.get("orders", []) if datetime.fromisoformat(o["expires"]) > datetime.now(IST)]
+            self._order_no = int(data.get("no", 0))
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+
+    def save_orders(self) -> None:
+        if self.dir is None:
+            return
+        try:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            tmp = self.dir / "orders.json.tmp"
+            tmp.write_text(json.dumps({"no": self._order_no, "orders": self.orders}))
+            tmp.replace(self.dir / "orders.json")
+        except OSError:
+            logger.exception("Telegram: could not save waiting orders")
+
     @property
     def paired(self) -> bool:
         return self.state.get("chat_id") is not None
@@ -230,7 +393,8 @@ class TelegramBot:
         return {"configured": bool(self.token), "running": bool(self.tasks), "paired": self.paired,
                 "pair_code": None if self.paired else self.pair_code, "bot": self.bot_name,
                 "alerts": [{"key": k, "label": v, "on": self.state["alerts"].get(k, True)} for k, v in ALERTS.items()],
-                "sent": self.sent, "error": self.last_error}
+                "sent": self.sent, "error": self.last_error,
+                "orders": [{"no": o["no"], "text": html.unescape(order_text(o)), "expires": o["expires"]} for o in self.orders]}
 
     def set_alert(self, key: str, on: bool) -> None:
         if key not in ALERTS:
@@ -276,7 +440,7 @@ class TelegramBot:
         self.loop = asyncio.get_running_loop()
         self.queue = asyncio.Queue(maxsize=500)
         events.subscribe(self.on_event)
-        self.tasks = [asyncio.create_task(t()) for t in (self._sender, self._poller, self._watch)]
+        self.tasks = [asyncio.create_task(t()) for t in (self._sender, self._poller, self._watch, self._orders_loop)]
         logger.info("Telegram bot: on (%s)", "paired" if self.paired else f"not paired: send /pair {self.pair_code}")
 
     def stop(self) -> None:
@@ -357,6 +521,7 @@ class TelegramBot:
             try:
                 me = await self._call(client, "getMe")
                 self.bot_name = me.get("username")
+                await self._call(client, "setMyCommands", commands=MENU)      # the "/" menu in Telegram
             except Exception as exc:
                 self.last_error = f"bot token not accepted: {str(exc)[:150]}"
                 logger.warning("Telegram: %s", self.last_error)
@@ -441,6 +606,23 @@ class TelegramBot:
 
     async def on_button(self, data: str, chat: int) -> None:
         parts = data.split(":")
+        if len(parts) == 2 and parts[0] in ("ok", "no"):
+            order = self.pending.pop(parts[1], None)
+            if parts[0] == "no":
+                self.send("✖ Cancelled: nothing bought." if order else "Nothing to cancel.")
+                return
+            if not order or time.monotonic() - order["t"] > CONFIRM_TTL:
+                self.send("⌛ That buy was not confirmed within 2 minutes: nothing bought. Send /ce or /pe again.")
+                return
+            if order.get("limit") or order.get("trigger"):
+                self.place_order(order)
+                return
+            try:
+                await self.buy(order["symbol"], order["strike"], order["kind"], order["lots"], "Telegram · my trade",
+                               order["sl"], order["tgt"], order["expiry"])
+            except ValueError as exc:
+                self.send(f"❌ Paper trade not taken: {esc(exc)}")
+            return
         if len(parts) != 3 or parts[0] != "sig":
             return
         sig = self.signals.get(parts[1])
@@ -468,29 +650,101 @@ class TelegramBot:
             raise ValueError(f"no trade {esc(arg)}: see /positions" if rows else "no open manual trades")
         return rows[int(arg) - 1]
 
-    async def buy(self, symbol: str, strike: Optional[float], kind: str, lots: int, label: str,
-                  sl: Optional[float] = None, tgt: Optional[float] = None, expiry: Optional[str] = None) -> None:
+    async def resolve(self, symbol: str, strike: Optional[float], kind: str, expiry: Optional[str] = None) -> dict:
+        """The option a buy means: expiry (not today's unless asked), strike (ATM if none), its premium now, lot size."""
         from app.paper_trading import manual
-        s, provider = self.settings, self.provider_getter()
-        board = await manual.option_board(provider, symbol, expiry)
-        exp = board["expiry"]
+        provider = self.provider_getter()
+        board = await manual.option_board(provider, symbol, expiry, around=15)
+        exp = board.get("expiry")
         today = datetime.now(IST).date().isoformat()
         if not expiry and exp == today and len(board.get("expiries") or []) > 1:
             exp = board["expiries"][1]                   # not an expiring-today option unless you ask
-            board = await manual.option_board(provider, symbol, exp)
+            board = await manual.option_board(provider, symbol, exp, around=15)
         strike = strike or board.get("atm")
-        if not strike:
-            raise ValueError(f"no ATM strike for {symbol} (is Upstox logged in?)")
+        if not strike or not exp:
+            raise ValueError(f"no option chain for {esc(symbol)} (is Upstox logged in? is the symbol right?)")
+        row = next((x for x in board.get("strikes") or [] if abs(float(x["strike"]) - float(strike)) < 1e-6), None)
+        ltp = ((row or {}).get(kind.lower()) or {}).get("ltp") or None
+        return {"expiry": exp, "strike": float(strike), "ltp": ltp, "lot_size": board.get("lot_size") or 1,
+                "spot": board.get("spot")}
+
+    async def buy(self, symbol: str, strike: Optional[float], kind: str, lots: int, label: str,
+                  sl: Optional[float] = None, tgt: Optional[float] = None, expiry: Optional[str] = None,
+                  max_premium: Optional[float] = None) -> None:
+        from app.paper_trading import manual
+        s, provider = self.settings, self.provider_getter()
+        r = await self.resolve(symbol, strike, kind, expiry)
+        exp, strike = r["expiry"], r["strike"]
         tgt_pct = s.OPTION_TARGET_PCT if tgt is None else tgt
         await manual.buy_option(provider, self._manual(), symbol, exp, strike, kind, lots,
                                 s.OPTION_SL_PCT if sl is None else sl, tgt_pct if tgt_pct and tgt_pct > 0 else None,
-                                True, s, extra={"label": label, "source": "telegram", "paper_only": True})
+                                True, s, extra={"label": label, "source": "telegram", "paper_only": True},
+                                max_premium=max_premium)
         # the "bought" message comes from the trade itself (open event)
 
     async def command(self, cmd: str, args: List[str]) -> Optional[str]:
         e = self._manual()
         if cmd in ("start", "help", "h"):
             return HELP
+        if cmd in ("ce", "pe", "call", "put"):
+            kind = "CE" if cmd in ("ce", "call") else "PE"
+            q = parse_quick(kind, args)
+            r = await self.resolve(q["symbol"], q["strike"], kind, q["expiry"])
+            t = q["trigger"]
+            if t and r.get("spot"):
+                if (t["op"] == ">" and r["spot"] >= t["level"]) or (t["op"] == "<" and r["spot"] <= t["level"]):
+                    raise ValueError(f"{t['symbol']} is already {'above' if t['op'] == '>' else 'below'} "
+                                     f"{t['level']:,.2f} (now {r['spot']:,.2f}): use /{cmd} to buy now")
+            q.update(strike=None if t else r["strike"], expiry=r["expiry"], t=time.monotonic())
+            oid = secrets.token_hex(4)
+            self.pending = {k: v for k, v in self.pending.items() if time.monotonic() - v["t"] < CONFIRM_TTL}
+            self.pending[oid] = q
+            qty = q["lots"] * r["lot_size"]
+            s = self.settings
+            sl = s.OPTION_SL_PCT if q["sl"] is None else q["sl"]
+            tgt = s.OPTION_TARGET_PCT if q["tgt"] is None else q["tgt"]
+            strike_txt = f"{r['strike']:g}"
+            price = (f" @ ~{money(r['ltp'])} ≈ <b>{money(r['ltp'] * qty)}</b>" if r["ltp"] else " (no live price yet)")
+            when = []
+            if t:
+                strike_txt = f"ATM (now {r['strike']:g})"
+                when.append(f"⏳ waits until <b>{esc(t['symbol'])} {'&gt;' if t['op'] == '>' else '&lt;'} {t['level']:,.2f}</b>"
+                            + (f" (now {r['spot']:,.2f})" if r.get("spot") else "") + ", then buys the ATM strike of that moment")
+            if q["limit"]:
+                lim = f"⏳ buys only at a premium of <b>₹{q['limit']:,.2f} or lower</b>"
+                if r["ltp"] and not t:
+                    lim += f" (now ₹{r['ltp']:,.2f}{': fills at once' if r['ltp'] <= q['limit'] else ''})"
+                when.append(lim)
+                if r["ltp"]:
+                    price = f" · at most ≈ <b>{money(q['limit'] * qty)}</b>"
+            if when:
+                when.append("Day order: cancelled at the close if not filled.")
+            text = (f"<b>[Manual Trading]</b>\n🛒 Buy <b>{esc(q['symbol'])} {strike_txt} {kind}</b> · expiry {esc(r['expiry'])}\n"
+                    f"{q['lots']} lot{'s' if q['lots'] > 1 else ''} × {r['lot_size']} = {qty} qty{price}\n"
+                    + "".join(f"{w}\n" for w in when) +
+                    f"SL {sl:g}% · Target {f'{tgt:g}%' if tgt and tgt > 0 else 'none'} · trailing stop on · paper only\n"
+                    + ("Tap ✅ Place order within 2 minutes." if when else
+                       "Tap ✅ Buy within 2 minutes (bought at the live price then)."))
+            self.send(text, [[{"text": "✅ Place order" if when else "✅ Buy", "callback_data": f"ok:{oid}"},
+                              {"text": "✖ Cancel", "callback_data": f"no:{oid}"}]])
+            return None
+        if cmd == "orders":
+            if not self.orders:
+                return "No waiting orders. /ce 2 @150 places a limit, /ce if nifty &gt; 25750 a trigger."
+            return "<b>Waiting orders</b>\n" + "\n".join(f"{n}. {order_text(o)}" for n, o in enumerate(self.orders, 1)) \
+                + "\n\n/cancel 1 · /cancel all"
+        if cmd == "cancel":
+            if not args:
+                raise ValueError("usage: /cancel 1 (see /orders) or /cancel all")
+            if args[0].lower() == "all":
+                n, self.orders = len(self.orders), []
+                self.save_orders()
+                return f"✖ Cancelled {n} waiting order{'s' if n != 1 else ''}." if n else "No waiting orders."
+            if not args[0].isdigit() or not 1 <= int(args[0]) <= len(self.orders):
+                raise ValueError(f"no order {esc(args[0])}: see /orders" if self.orders else "no waiting orders")
+            o = self.orders.pop(int(args[0]) - 1)
+            self.save_orders()
+            return f"✖ Cancelled: {order_text(o)}"
         if cmd == "buy":
             b = parse_buy(args)
             await self.buy(b["symbol"], b["strike"], b["kind"], b["lots"], "Telegram · my trade", b["sl"], b["tgt"], b["expiry"])
@@ -567,6 +821,81 @@ class TelegramBot:
             self.unpair()
             return None
         return f"Don't know /{esc(cmd)}. /help lists the commands."
+
+    # ---- waiting orders (limit on the premium, trigger on the underlying)
+    def place_order(self, q: dict, now: Optional[datetime] = None) -> dict:
+        now = now or datetime.now(IST)
+        self._order_no += 1
+        o = {k: q[k] for k in ("symbol", "kind", "lots", "sl", "tgt", "expiry", "limit", "trigger", "strike")}
+        o.update(no=self._order_no, triggered=False, placed=now.isoformat(),
+                 expires=session_end(q["symbol"], now).isoformat())
+        self.orders.append(o)
+        self.save_orders()
+        self.send(f"<b>[Manual Trading]</b>\n⏳ Order placed: {order_text(o)}\n"
+                  f"Good until {datetime.fromisoformat(o['expires']).strftime('%a %H:%M')} · /orders · /cancel")
+        return o
+
+    async def check_orders(self, now: Optional[datetime] = None) -> None:
+        """One pass over the waiting orders: lapse, trigger, fill."""
+        from app.paper_trading import manual, mcx
+        now = now or datetime.now(IST)
+        changed = False
+        for o in list(self.orders):
+            if datetime.fromisoformat(o["expires"]) <= now:
+                self.orders.remove(o)
+                changed = True
+                self.send(f"<b>[Manual Trading]</b>\n⌛ Order not filled by the close, cancelled: {order_text(o)}")
+        boards: Dict[tuple, dict] = {}
+        for o in list(self.orders):
+            if not (mcx.market_open(now) if mcx.is_mcx(o["symbol"]) else manual.market_open(now)):
+                continue
+            key = (o["symbol"], o["expiry"])
+            try:
+                if key not in boards:
+                    boards[key] = await manual.option_board(self.provider_getter(), o["symbol"], o["expiry"], around=15)
+            except Exception as exc:
+                logger.warning("Telegram order %s: no prices (%s)", o["no"], exc)
+                continue
+            b = boards[key]
+            t = o.get("trigger")
+            if t and not o["triggered"]:
+                spot = b.get("spot")
+                if not spot or not ((t["op"] == ">" and spot > t["level"]) or (t["op"] == "<" and spot < t["level"])):
+                    continue
+                o.update(triggered=True, strike=b.get("atm"), trigger_spot=spot)
+                changed = True
+                if o.get("limit"):
+                    self.send(f"<b>[Manual Trading]</b>\n🔔 {esc(t['symbol'])} at {spot:,.2f}: trigger hit. "
+                              f"Now waiting for the premium: {order_text(o)}")
+            if o.get("limit"):
+                row = next((x for x in b.get("strikes") or [] if abs(float(x["strike"]) - float(o["strike"])) < 1e-6), None)
+                ltp = ((row or {}).get(o["kind"].lower()) or {}).get("ltp")
+                if not ltp or ltp > o["limit"]:
+                    continue
+            try:
+                await self.buy(o["symbol"], o["strike"], o["kind"], o["lots"], "Telegram · my order",
+                               o["sl"], o["tgt"], o["expiry"], max_premium=o.get("limit"))
+            except mcx.AboveLimit:
+                continue                                   # moved back above the limit: keep waiting
+            except ValueError as exc:
+                self.orders.remove(o)
+                changed = True
+                self.send(f"<b>[Manual Trading]</b>\n❌ Order {o['no']} could not fill, cancelled: {esc(exc)}")
+                continue
+            self.orders.remove(o)
+            changed = True
+            self.send(f"<b>[Manual Trading]</b>\n✅ Order filled: {order_text(o)}")
+        if changed:
+            self.save_orders()
+
+    async def _orders_loop(self) -> None:
+        while True:
+            if self.orders:
+                try:
+                    await self.check_orders()
+                except Exception:
+                    logger.exception("Telegram: waiting-order check failed")
+            await asyncio.sleep(ORDER_POLL)
 
     @staticmethod
     def engines():

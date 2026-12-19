@@ -1330,6 +1330,7 @@ export async function exitUsdIndex(id: string, market?: UsdMarket): Promise<{ me
 export interface TelegramStatus {
   configured: boolean; running: boolean; paired: boolean; pair_code: string | null; bot: string | null;
   alerts: { key: string; label: string; on: boolean }[]; sent: number; error: string | null;
+  orders?: { no: number; text: string; expires: string }[];
 }
 async function tgCall(path: string, init?: RequestInit) {
   const res = await fetch(`${API_BASE}/telegram${path}`, { cache: "no-store", ...init });

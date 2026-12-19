@@ -132,13 +132,14 @@ async def option_board(provider, symbol: str, expiry: Optional[str] = None, arou
 async def buy_option(provider, engine, symbol: str, expiry: str, strike: float, option_type: str, lots: int,
                      sl_pct: float, target_pct: Optional[float], trail: bool, settings,
                      now: Optional[datetime] = None, strategy: str = "MANUAL",
-                     capital_per_trade: Optional[float] = None, extra: Optional[dict] = None) -> dict:
-    """Paper-buy one option at its live premium: `lots` lots, or (capital_per_trade) as many whole
+                     capital_per_trade: Optional[float] = None, extra: Optional[dict] = None,
+                     max_premium: Optional[float] = None) -> dict:
+    """Paper-buy one option at its live premium (none if dearer than max_premium: a limit buy): `lots` lots, or (capital_per_trade) as many whole
     lots as fit in that amount. Returns the new position id and fill details."""
     from app.paper_trading import mcx
     if mcx.is_mcx(symbol):
         return await mcx.buy_option(provider, engine, symbol, expiry, strike, option_type, lots, sl_pct, target_pct,
-                                    trail, settings, now=now, extra=extra)
+                                    trail, settings, now=now, extra=extra, max_premium=max_premium)
     now = now or datetime.now(IST)
     if not market_open(now):
         raise ValueError("Market is closed: manual paper buys work 09:15-15:30 on trading days")
@@ -175,6 +176,8 @@ async def buy_option(provider, engine, symbol: str, expiry: str, strike: float, 
         if age > max_age:
             raise ValueError(f"old price: last trade {age / 60:.0f} min ago (limit {max_age // 60} min)")
         premium = fresh
+    if max_premium is not None and premium > max_premium:
+        raise mcx.AboveLimit(f"premium {premium:.2f} is above the limit {max_premium:.2f}")
     lot_size = await _lot_size(provider, symbol)
     exp_label = datetime.strptime(expiry, "%Y-%m-%d").strftime("%d%b").upper()
     name = f"{symbol} {exp_label} {int(strike) if float(strike).is_integer() else strike} {option_type}"

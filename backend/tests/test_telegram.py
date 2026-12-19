@@ -192,3 +192,165 @@ def test_token_from_the_dashboard_is_checked_saved_and_starts_the_bot(tmp_path, 
     assert env.read_text() == f"UPSTOX_API_KEY=keep\nTELEGRAM_BOT_TOKEN={FAKE_TOKEN}\n"
     assert started == [FAKE_TOKEN] and (env.stat().st_mode & 0o077) == 0
     assert FAKE_TOKEN not in str(b.status())
+
+
+def test_every_alert_starts_with_the_system_it_is_from():
+    pos = {"symbol": "GOLDM FEB 135000 CE", "side": "LONG", "quantity": 10, "entry_price": 900.0, "stop_loss": 630.0}
+    first = lambda kind, d: tg.fmt_event(kind, d).split("\n")[0]
+    assert first("open", {"account": "MCX EMA Cross", "pos": pos}) == "<b>[MCX EMA Cross]</b>"
+    assert first("exit", {"account": "NIFTY EMA/SMA Cross", "pos": pos, "qty": 10, "price": 1.0, "reason": "CROSS",
+                          "pnl": 1.0}) == "<b>[NIFTY EMA/SMA Cross]</b>"
+    assert first("stop", {"account": "USD Index · Gold", "pos": {**pos, "usd": True}, "stop": 1.0,
+                          "why": "trailing"}) == "<b>[USD Index · Gold]</b>"
+    assert first("open", {"account": "Paper Trading Terminal", "pos": {**pos, "strategy": "HV_ORB"}}) == \
+        "<b>[Paper Trading Terminal · HV_ORB]</b>"
+    assert first("signal", {"strategy": "NIFTY Break", "symbol": "NIFTY", "side": "PE", "price": 1.0,
+                            "at": None}) == "<b>[NIFTY Break]</b>"
+    assert first("system", {"text": "x"}) == "<b>[TradePilot]</b>"
+
+
+def test_parse_quick():
+    q = lambda s: tg.parse_quick("CE", s.split())
+    assert (q("")["symbol"], q("")["strike"], q("")["lots"]) == ("NIFTY", None, 1)
+    assert q("2")["lots"] == 2 and q("2")["strike"] is None
+    assert (q("goldm")["symbol"], q("goldm")["lots"]) == ("GOLDM", 1)
+    assert (q("25700")["strike"], q("25700")["lots"]) == (25700.0, 1)
+    x = q("2 SILVERM 98000 sl 25 tgt 40")
+    assert (x["symbol"], x["strike"], x["lots"], x["sl"], x["tgt"]) == ("SILVERM", 98000.0, 2, 25.0, 40.0)
+    for bad in ("2 3", "25700 25800", "sl", "sl abc", "0", "sl 150", "!!"):
+        with pytest.raises(ValueError):
+            q(bad)
+
+
+def test_ce_asks_to_confirm_then_buys_once(tmp_path, monkeypatch):
+    b = bot(tmp_path)
+    bought = []
+
+    async def fake_resolve(symbol, strike, kind, expiry=None):
+        return {"expiry": "2026-12-22", "strike": strike or 25700.0, "ltp": 170.5, "lot_size": 65}
+
+    async def fake_buy(*a, **k):
+        bought.append(a)
+    monkeypatch.setattr(b, "resolve", fake_resolve)
+    monkeypatch.setattr(b, "buy", fake_buy)
+    assert run(b.command("ce", ["2"])) is None
+    m = b.sent_msgs[-1]
+    assert "NIFTY 25700 CE" in m["text"] and "130 qty" in m["text"] and "₹22,165" in m["text"] and bought == []
+    ok, no = (x["callback_data"] for x in m["buttons"][0])
+    run(b.on_button(ok, ME))
+    assert bought == [("NIFTY", 25700.0, "CE", 2, "Telegram · my trade", None, None, "2026-12-22")]
+    run(b.on_button(ok, ME))
+    assert len(bought) == 1                                                 # a second tap buys nothing more
+    run(b.command("pe", ["goldm"]))
+    ok2, no2 = (x["callback_data"] for x in b.sent_msgs[-1]["buttons"][0])
+    run(b.on_button(no2, ME))
+    assert "Cancelled" in b.sent_msgs[-1]["text"]
+    run(b.on_button(ok2, ME))
+    assert len(bought) == 1                                                 # cancelled stays cancelled
+    run(b.command("pe", []))
+    ok3 = b.sent_msgs[-1]["buttons"][0][0]["callback_data"]
+    b.pending[ok3.split(":")[1]]["t"] -= tg.CONFIRM_TTL + 1
+    run(b.on_button(ok3, ME))
+    assert len(bought) == 1 and "within 2 minutes" in b.sent_msgs[-1]["text"]
+
+
+def test_parse_limit_and_trigger():
+    q = lambda s, k="CE": tg.parse_quick(k, s.split())
+    assert q("2 @150")["limit"] == 150.0 and q("2 @150")["lots"] == 2
+    assert q("@ 95.5 25700")["limit"] == 95.5 and q("@ 95.5 25700")["strike"] == 25700.0
+    x = q("if nifty > 25750")
+    assert x["trigger"] == {"symbol": "NIFTY", "op": ">", "level": 25750.0} and x["limit"] is None
+    x = q("if < 25600 @120 2", "PE")
+    assert x["trigger"]["op"] == "<" and x["limit"] == 120.0 and x["lots"] == 2
+    assert q("goldm if above 135000")["trigger"]["symbol"] == "GOLDM"
+    for bad in ("if nifty", "@", "@abc", "goldm if nifty > 25750", "25700 if > 25750"):
+        with pytest.raises(ValueError):
+            q(bad)
+
+
+def test_session_end():
+    fri = IST.localize(datetime(2026, 12, 18, 16, 0))
+    assert tg.session_end("NIFTY", fri).strftime("%a %H:%M") == "Mon 15:30"
+    assert tg.session_end("GOLDM", fri).strftime("%a %H:%M") == "Fri 23:30"
+    assert tg.session_end("NIFTY", IST.localize(datetime(2026, 12, 21, 10, 0))).strftime("%a %d %H:%M") == "Mon 21 15:30"
+
+
+def test_waiting_orders_trigger_limit_fill_and_lapse(tmp_path, monkeypatch):
+    from app.paper_trading import manual, mcx
+    b = bot(tmp_path)
+    b.provider_getter = lambda: None
+    market = {"spot": 25700.0, "atm": 25700.0, "ltp": 160.0}
+
+    async def board(provider, symbol, expiry=None, around=8):
+        return {"spot": market["spot"], "atm": market["atm"], "expiry": "2026-12-22",
+                "strikes": [{"strike": k, "ce": {"ltp": market["ltp"]}, "pe": {"ltp": market["ltp"]}}
+                            for k in (25650.0, 25700.0, 25750.0, 25800.0)]}
+    monkeypatch.setattr(manual, "option_board", board)
+    bought = []
+
+    async def fake_buy(symbol, strike, kind, lots, label, sl=None, tgt=None, expiry=None, max_premium=None):
+        if max_premium is not None and market["ltp"] > max_premium:
+            raise mcx.AboveLimit("above")
+        bought.append((symbol, strike, kind, lots, label, max_premium))
+    monkeypatch.setattr(b, "buy", fake_buy)
+    now = IST.localize(datetime(2026, 12, 21, 10, 0))                        # Monday, market open
+    base = {"symbol": "NIFTY", "kind": "CE", "lots": 2, "sl": None, "tgt": None, "expiry": "2026-12-22"}
+
+    b.place_order({**base, "strike": 25700.0, "limit": 150.0, "trigger": None}, now)          # 1: limit
+    b.place_order({**base, "strike": None, "limit": None,
+                   "trigger": {"symbol": "NIFTY", "op": ">", "level": 25750.0}}, now)       # 2: trigger
+    b.place_order({**base, "strike": None, "limit": 120.0,
+                   "trigger": {"symbol": "NIFTY", "op": ">", "level": 25750.0}}, now)       # 3: trigger then limit
+    assert [o["no"] for o in tg.TelegramBot(data_dir=tmp_path).orders] == [1, 2, 3]       # saved
+    run(b.check_orders(now))
+    assert bought == [] and len(b.orders) == 3                                # nothing yet
+
+    market.update(spot=25760.0, atm=25750.0)                                  # trigger hit
+    run(b.check_orders(now))
+    assert bought == [("NIFTY", 25750.0, "CE", 2, "Telegram · my order", None)]
+    o3 = next(o for o in b.orders if o["no"] == 3)
+    assert o3["triggered"] and o3["strike"] == 25750.0 and "trigger hit" in b.sent_msgs[-1]["text"]
+
+    market["ltp"] = 140.0                                                     # 1 fills (≤150), 3 still waits (>120)
+    run(b.check_orders(now))
+    assert bought[-1] == ("NIFTY", 25700.0, "CE", 2, "Telegram · my order", 150.0)
+    assert [o["no"] for o in b.orders] == [3]
+    assert "Order filled" in b.sent_msgs[-1]["text"]
+
+    run(b.check_orders(IST.localize(datetime(2026, 12, 21, 15, 31))))        # lapses at the close
+    assert b.orders == [] and "not filled by the close" in b.sent_msgs[-1]["text"] and len(bought) == 2
+    assert tg.TelegramBot(data_dir=tmp_path).orders == []
+
+
+def test_orders_and_cancel_commands(tmp_path):
+    b = bot(tmp_path)
+    now = IST.localize(datetime(2026, 12, 21, 10, 0))
+    base = {"symbol": "NIFTY", "kind": "PE", "lots": 1, "sl": None, "tgt": None, "expiry": "2026-12-22", "strike": None}
+    b.place_order({**base, "limit": 120.0, "trigger": {"symbol": "NIFTY", "op": "<", "level": 25600.0}}, now)
+    b.place_order({**base, "strike": 25600.0, "limit": 90.0, "trigger": None}, now)
+    out = run(b.command("orders", []))
+    assert "1. NIFTY ATM PE" in out and "&lt; 25,600.00" in out and "2. NIFTY 25600 PE" in out
+    assert "Cancelled" in run(b.command("cancel", ["1"])) and [o["no"] for o in b.orders] == [2]
+    with pytest.raises(ValueError):
+        run(b.command("cancel", ["5"]))
+    assert "1 waiting order" in run(b.command("cancel", ["all"])) and b.orders == []
+
+
+def test_ce_with_limit_or_trigger_places_an_order_on_confirm(tmp_path, monkeypatch):
+    b = bot(tmp_path)
+
+    async def fake_resolve(symbol, strike, kind, expiry=None):
+        return {"expiry": "2026-12-22", "strike": strike or 25700.0, "ltp": 162.0, "lot_size": 65, "spot": 25690.0}
+    monkeypatch.setattr(b, "resolve", fake_resolve)
+    run(b.command("ce", ["2", "@150"]))
+    m = b.sent_msgs[-1]
+    assert "₹150.00 or lower" in m["text"] and "now ₹162.00" in m["text"] and m["buttons"][0][0]["text"] == "✅ Place order"
+    run(b.on_button(m["buttons"][0][0]["callback_data"], ME))
+    assert len(b.orders) == 1 and b.orders[0]["strike"] == 25700.0 and "Order placed" in b.sent_msgs[-1]["text"]
+    run(b.command("ce", "if nifty > 25750".split()))
+    m = b.sent_msgs[-1]
+    assert "NIFTY &gt; 25,750.00" in m["text"] and "now 25,690.00" in m["text"]
+    run(b.on_button(m["buttons"][0][0]["callback_data"], ME))
+    assert len(b.orders) == 2 and b.orders[1]["strike"] is None
+    with pytest.raises(ValueError, match="already above"):
+        run(b.command("ce", "if nifty > 25600".split()))
