@@ -354,3 +354,118 @@ def test_ce_with_limit_or_trigger_places_an_order_on_confirm(tmp_path, monkeypat
     assert len(b.orders) == 2 and b.orders[1]["strike"] is None
     with pytest.raises(ValueError, match="already above"):
         run(b.command("ce", "if nifty > 25600".split()))
+
+
+def test_quiet_defaults_and_panel_switches(tmp_path):
+    b = bot(tmp_path)
+    pos = {"symbol": "X", "side": "LONG", "quantity": 1, "entry_price": 1, "stop_loss": 0.5}
+    b.on_event("open", {"account": "Reverse Skips", "pos": pos})
+    b.on_event("open", {"account": "Paper Trading Terminal", "pos": {**pos, "strategy": "HV_ORB"}})
+    b.on_event("signal", {"strategy": "NIFTY Break", "symbol": "NIFTY", "side": "CE", "price": 1.0, "at": None})
+    b.on_event("stop", {"account": "NIFTY EMA/SMA Cross", "pos": pos, "stop": 1.0, "why": "moved to break-even (half booked)"})
+    assert b.sent_msgs == []                                                  # all quiet by default
+    b.on_event("open", {"account": "NIFTY EMA/SMA Cross", "pos": pos})
+    b.on_event("exit", {"account": "USD Index · Gold", "pos": pos, "qty": 1, "price": 1, "reason": "CROSS", "pnl": 1})
+    b.on_event("signal", {"strategy": "MCX EMA Cross", "symbol": "GOLDM", "side": "CE", "price": 1.0, "at": None})
+    b.on_event("stop", {"account": "Manual Trading", "pos": pos, "stop": 1.0, "why": "changed by hand"})
+    b.on_event("open", {"account": "Reverse Skips", "pos": {**pos, "source": "telegram"}})
+    b.on_event("system", {"text": "Upstox is not logged in"})
+    assert len(b.sent_msgs) == 6
+    out = run(b.command("alerts", ["reverse", "on"]))
+    assert "✅ reverse · Reverse Skips" in out
+    b.on_event("open", {"account": "Reverse Skips", "pos": pos})
+    assert len(b.sent_msgs) == 7
+    run(b.command("alerts", ["usd", "off"]))
+    b.on_event("open", {"account": "USD Index · Bitcoin", "pos": pos})
+    assert len(b.sent_msgs) == 7
+    with pytest.raises(ValueError):
+        run(b.command("alerts", ["banana", "on"]))
+    again = tg.TelegramBot(data_dir=tmp_path)                                 # kept after a restart
+    assert again.state["panels"]["reverse"] is True and again.state["panels"]["usd"] is False
+    assert again.state["alerts"]["auto_stops"] is False
+
+
+def test_day_summary_includes_muted_panels(tmp_path, monkeypatch):
+    b = bot(tmp_path)
+    e1, e2 = engine(tmp_path / "a"), engine(tmp_path / "b")
+    e1.name, e2.name = "Reverse Skips", "NIFTY EMA/SMA Cross"
+    for e, exit_px in ((e1, 120.0), (e2, 90.0)):
+        ok, _, pid = e.execute_signal_entry(symbol="NIFTY 22DEC 25650 CE", side="BUY", price=100.0, stop_loss=70.0,
+                                            target_1=e.NO_TARGET, target_2=e.NO_TARGET, target_3=e.NO_TARGET,
+                                            lot_size=65, is_option=True, strategy="X", fixed_lots=1,
+                                            book_full_at_target=True)
+        e.update_price_tick("NIFTY 22DEC 25650 CE", exit_px, exit_px, exit_px)
+        e.manual_exit(pid, "ALL")
+    monkeypatch.setattr(tg.TelegramBot, "engines", staticmethod(lambda: [(e.name, e) for e in (e1, e2)]))
+    monkeypatch.setattr(tg.TelegramBot, "usd", staticmethod(lambda: []))
+    out = b.summary(datetime.now(IST))
+    assert "Day summary" in out and "Reverse Skips: <b>+₹" in out and "NIFTY EMA/SMA Cross: <b>−₹" in out
+    assert "2 closed, 1 won" in out
+    empty = tg.TelegramBot(data_dir=tmp_path / "z")
+    monkeypatch.setattr(tg.TelegramBot, "engines", staticmethod(lambda: []))
+    assert "No trades today" in empty.summary(datetime.now(IST))
+
+
+def test_messages_are_valid_telegram_html(tmp_path):
+    import re
+    bad = re.compile(r"&(?!lt;|gt;|amp;|quot;)|<(?!/?(b|i|code)>)")
+    b = bot(tmp_path)
+    pos = {"symbol": "X", "side": "LONG", "quantity": 1, "entry_price": 1, "stop_loss": 0.5, "label": "Telegram · x"}
+    msgs = [tg.HELP, run(b.command("alerts", [])), b.summary(datetime.now(IST)),
+            tg.fmt_event("exit", {"account": "A", "pos": pos, "qty": 1, "price": 1, "reason": "CROSS", "pnl": 1})]
+    for m in msgs:
+        assert not bad.search(m), m
+    for cmd in ("/ce", "/pe", "/summary", "/orders", "/cancel", "/positions", "/exit", "/sl", "/target", "/pnl",
+                "/open", "/status", "/alerts", "/buy", "/help", "/unpair", "/exitall", "/call", "/put"):
+        assert cmd in tg.HELP, cmd
+
+
+def test_summary_and_login_warning_once_a_day_even_after_a_restart(tmp_path, monkeypatch):
+    monkeypatch.setattr(tg.TelegramBot, "engines", staticmethod(lambda: []))
+    monkeypatch.setattr(tg.TelegramBot, "usd", staticmethod(lambda: []))
+    seen = []
+    events.subscribe(lambda k, d: seen.append((k, d)))
+    try:
+        b = bot(tmp_path)
+        b.tick(IST.localize(datetime(2026, 12, 21, 9, 10)), token=False)
+        b.tick(IST.localize(datetime(2026, 12, 21, 9, 11)), token=False)
+        assert [d["text"][:24] for k, d in seen] == ["Upstox is not logged in:"]
+        b.tick(IST.localize(datetime(2026, 12, 21, 9, 12)), token=True)
+        assert "Upstox logged in" in seen[-1][1]["text"]
+        b.tick(IST.localize(datetime(2026, 12, 21, 15, 34)), token=True)
+        assert not any("Day summary" in m["text"] for m in b.sent_msgs)
+        b.tick(IST.localize(datetime(2026, 12, 21, 15, 35)), token=True)
+        b.tick(IST.localize(datetime(2026, 12, 21, 15, 36)), token=True)
+        assert sum("Day summary" in m["text"] for m in b.sent_msgs) == 1
+
+        again = bot(tmp_path)                                                 # restarted the same evening
+        again.tick(IST.localize(datetime(2026, 12, 21, 18, 0)), token=False)
+        assert not any("Day summary" in m["text"] for m in again.sent_msgs)
+        n = len(seen)
+        again.tick(IST.localize(datetime(2026, 12, 21, 10, 0)), token=False)  # and during the day: no 2nd warning
+        assert len(seen) == n
+        again.tick(IST.localize(datetime(2026, 12, 22, 15, 40)), token=True)  # next day: sent again
+        assert sum("Day summary" in m["text"] for m in again.sent_msgs) == 1
+    finally:
+        events._listeners.clear()
+
+
+def test_long_messages_are_split_at_line_breaks(tmp_path):
+    lines = [f"<b>{n}.</b> NIFTY 22DEC 25650 CE · +₹1,234 · SL 120.00" for n in range(200)]
+    text = "\n".join(lines)
+    parts = tg.chunks(text)
+    assert len(text) > 4096 and len(parts) > 1
+    assert all(len(p) <= tg.MAX_CHARS for p in parts) and "\n".join(parts) == text
+    assert tg.chunks("short") == ["short"]
+    assert all(len(p) <= tg.MAX_CHARS for p in tg.chunks("x" * 9000))
+
+    b = tg.TelegramBot(data_dir=tmp_path)
+    b.state["chat_id"] = ME
+
+    async def go():
+        b.loop, b.queue = asyncio.get_running_loop(), asyncio.Queue()
+        b.send(text, buttons=[[{"text": "ok", "callback_data": "x"}]])
+        return [b.queue.get_nowait() for _ in range(b.queue.qsize())]
+    items = run(go())
+    assert len(items) == len(parts) and "reply_markup" in items[-1]
+    assert not any("reply_markup" in i for i in items[:-1])

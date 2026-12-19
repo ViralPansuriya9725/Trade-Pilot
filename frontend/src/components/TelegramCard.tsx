@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { fetchTelegram, saveTelegramToken, sendTelegramTest, setTelegramAlert, TelegramStatus, unpairTelegram } from "@/lib/api";
+import { fetchTelegram, saveTelegramToken, sendTelegramTest, setTelegramAlert, setTelegramPanel, TelegramStatus, unpairTelegram } from "@/lib/api";
 
 /** Telegram bot: pairing, which updates to send, a test message. Trades taken from Telegram are paper only. */
 export default function TelegramCard() {
@@ -90,6 +90,25 @@ export default function TelegramCard() {
 
       {d?.configured && (
         <>
+          {!!d.panels?.length && (
+            <div>
+              <div className="text-mutedText mb-1">
+                Panels that message you (off: still trades, still in the 15:35 summary, no per-trade messages)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {d.panels.map((p) => (
+                  <button
+                    key={p.key}
+                    onClick={() => act(setTelegramPanel(p.key, !p.on), `${p.label}: ${p.on ? "off" : "on"}`)}
+                    className={`${chip} ${p.on ? "bg-bullish/10 text-bullish border-bullish/30" : "text-mutedText border-surfaceBorder line-through"}`}
+                  >
+                    {p.on ? "✓" : "✕"} {p.label}
+                  </button>
+                ))}
+              </div>
+              <div className="text-mutedText mt-2 mb-1">Kinds of message</div>
+            </div>
+          )}
           <div className="flex flex-wrap gap-1.5">
             {d.alerts.map((a) => (
               <button

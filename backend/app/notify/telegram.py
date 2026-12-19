@@ -52,8 +52,71 @@ def write_env_token(token: str, env_file: Path = ENV_FILE) -> None:
     tmp.write_text("\n".join(lines) + "\n")
     tmp.chmod(0o600)
     tmp.replace(env_file)
-ALERTS = {"trades": "trades bought", "exits": "exits with P&L", "stops": "stop-loss moves",
-          "signals": "strategy signals", "system": "warnings (no login, Mac asleep)"}
+ALERTS = {"trades": "trades bought", "exits": "exits with P&L", "stops": "stop-loss / target changed by hand",
+          "auto_stops": "automatic stop moves (break-even, trailing start)", "signals": "strategy signals",
+          "summary": "end-of-day summary (15:35)", "system": "warnings (no login, Mac asleep)"}
+ALERT_DEFAULTS = {k: k != "auto_stops" for k in ALERTS}
+# Which panels message you. Off: still traded, still in the 15:35 summary, just no per-trade messages.
+PANELS = {  # key: (name as alerts show it, on by default, words /alerts accepts)
+    "nifty_cross": ("NIFTY EMA/SMA Cross", True, ("nifty", "niftycross", "nifty_cross", "niftyxo")),
+    "mcx_cross": ("MCX EMA Cross", True, ("mcx", "mcxcross", "mcx_cross", "mcxxo")),
+    "usd": ("USD Index", True, ("usd", "usdindex", "usd_index")),
+    "manual": ("Manual Trading", True, ("manual",)),
+    "terminal": ("Paper Trading Terminal", False, ("terminal", "paper", "pdh")),
+    "reverse": ("Reverse Skips", False, ("reverse", "skips", "reverseskips", "skip")),
+    "hv": ("High Volume BTST", False, ("hv", "btst", "highvolume")),
+    "chandelier": ("MCX Chandelier", False, ("chandelier", "mcxce")),
+    "range": ("MCX Range Break", False, ("range", "mcxrange", "rangebreak")),
+    "nifty_break": ("NIFTY Break", False, ("break", "niftybreak", "nifty_break")),
+}
+SUMMARY_AT = "15:35"
+
+
+def panel_of(name: str) -> Optional[str]:
+    """The panel key for an account or strategy name (e.g. 'USD Index · Gold' -> usd)."""
+    for key, (title, _, _) in PANELS.items():
+        if name == title or name.startswith(title + " ·"):
+            return key
+    return None
+
+
+def closed_on(ts) -> Optional[Any]:
+    """The IST date of a closed_at time (None if missing or unreadable)."""
+    try:
+        d = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (d if d.tzinfo else pytz.utc.localize(d)).astimezone(IST).date()
+
+
+MAX_CHARS = 4000              # Telegram refuses messages over 4096 characters
+
+
+def chunks(text: str, limit: int = MAX_CHARS) -> List[str]:
+    """Split a long message at line breaks (each line keeps its own tags), so every part fits Telegram's limit."""
+    if len(text) <= limit:
+        return [text]
+    out, cur = [], ""
+    for line in text.split("\n"):
+        while len(line) > limit:                   # one enormous line: cut it (rare)
+            if cur:
+                out.append(cur)
+                cur = ""
+            out.append(line[:limit])
+            line = line[limit:]
+        if cur and len(cur) + 1 + len(line) > limit:
+            out.append(cur)
+            cur = line
+        else:
+            cur = f"{cur}\n{line}" if cur else line
+    if cur:
+        out.append(cur)
+    return out
+
+
+def panel_key(word: str) -> Optional[str]:
+    w = word.lower().replace("-", "").replace(" ", "")
+    return next((k for k, (_, _, words) in PANELS.items() if w == k or w in words), None)
 SIGNAL_TTL = 15 * 60          # a signal's Paper trade button works this long
 MENU = [{"command": c, "description": d} for c, d in (
     ("ce", "Buy NIFTY ATM call, 1 lot (/ce 2, /ce goldm, /ce 25700 2)"),
@@ -63,7 +126,7 @@ MENU = [{"command": c, "description": d} for c, d in (
     ("positions", "Your trades, numbered"), ("exit", "Exit a trade: /exit 1 (or /exit 1 half)"),
     ("sl", "Move a stop loss: /sl 1 120"), ("target", "Set a target: /target 1 200 (or off)"),
     ("pnl", "Today's P&L by panel"), ("open", "Open trades in every panel"),
-    ("status", "Upstox login, market, alerts"), ("alerts", "Switch alert kinds on/off"), ("help", "All commands"))]
+    ("summary", "Today's summary per panel"), ("status", "Upstox login, market, alerts"), ("alerts", "Which kinds and panels message you: /alerts reverse on"), ("help", "All commands"))]
 CONFIRM_TTL = 2 * 60          # a /ce or /pe Buy button works this long
 MAX_QUICK_LOTS = 20           # /ce 2 is lots, /ce 25700 is a strike
 ORDER_POLL = 5                # seconds between price checks of waiting orders
@@ -76,29 +139,42 @@ REASONS = {
     "MANUAL_PARTIAL": "half exited by hand", "MANUAL_CLOSE_ALL": "all closed by hand", "PANEL_CLOSED": "panel closed",
 }
 HELP = (
-    "<b>TradePilot bot</b> (paper trades only)\n\n"
-    "Tap <b>Paper trade</b> under a signal to buy that side's ATM option.\n\n"
-    "<b>Quick buy</b> (asks you to confirm):\n"
-    "/ce · NIFTY ATM call, 1 lot   /pe · NIFTY ATM put\n"
-    "/ce 2 · 2 lots   /pe goldm · GOLDM ATM put   /ce 25700 2 · that strike, 2 lots\n"
-    "  small number = lots, big number = strike; add <code>sl 25 tgt 40</code> if you want\n\n"
-    "<b>Waiting orders</b> (paper, cancelled at the close):\n"
+    "<b>[TradePilot]</b> 📖 <b>All commands</b> (paper trades only, never sent to a broker)\n\n"
+    "<b>Copy a signal</b>\n"
+    "Tap <b>📄 Paper trade</b> under a NIFTY / MCX signal: buys that side's ATM option, 1 or 2 lots\n\n"
+    "<b>Quick buy</b> (shows the option, you tap ✅ Buy)\n"
+    "/ce · NIFTY ATM call, 1 lot\n"
+    "/pe · NIFTY ATM put, 1 lot\n"
+    "/ce 2 · 2 lots\n"
+    "/pe goldm · GOLDM ATM put (any NSE F&amp;O or MCX symbol)\n"
+    "/ce 25700 2 · strike 25700, 2 lots (small number = lots, big = strike)\n"
+    "/ce 2 sl 25 tgt 40 · your own stop loss / target %\n"
+    "/call, /put · same as /ce, /pe\n"
+    "/buy NIFTY 25650 CE 2 · long form (exp 2026-12-29 for an expiry)\n\n"
+    "<b>Waiting orders</b> (day orders, cancelled at the close)\n"
     "/ce 2 @150 · limit: buys when the premium is ₹150 or lower\n"
-    "/ce if nifty &gt; 25750 · trigger: buys the ATM call when NIFTY goes above 25750\n"
+    "/ce if nifty &gt; 25750 · trigger: ATM call when NIFTY goes above 25750\n"
+    "/pe if nifty &lt; 25600 · trigger: ATM put when NIFTY goes below 25600\n"
     "/pe if &lt; 25600 @120 · trigger, then a ₹120 limit\n"
-    "/orders · your waiting orders   /cancel 1 · cancel one (/cancel all)\n\n"
-    "/buy NIFTY 25650 CE 2 · the long form (strike or ATM, CE/PE, lots)\n"
-    "  options: <code>sl 30</code> <code>tgt 50</code> <code>exp 2026-12-29</code>\n"
-    "/positions · your Telegram/manual trades, numbered\n"
-    "/exit 2 · exit trade 2 (<code>/exit 2 half</code> for half)\n"
+    "/ce goldm if &gt; 135000 · MCX: trigger on the future\n"
+    "/orders · your waiting orders, numbered\n"
+    "/cancel 1 · cancel order 1 (/cancel all)\n\n"
+    "<b>Your trades</b> (Manual Trading)\n"
+    "/positions · open trades, numbered, with P&amp;L\n"
+    "/exit 1 · exit trade 1 (/exit 1 half for half)\n"
     "/exitall · exit all your manual trades\n"
-    "/sl 2 120 · move trade 2's stop loss\n"
-    "/target 2 200 · set trade 2's target (<code>off</code> for none)\n"
+    "/sl 1 120 · move trade 1's stop loss to 120\n"
+    "/target 1 200 · set trade 1's target (/target 1 off for none)\n\n"
+    "<b>Check</b>\n"
     "/open · open trades in every panel\n"
-    "/pnl · today's P&L by panel\n"
-    "/status · Upstox login, market, alerts\n"
-    "/alerts signals off · switch an alert kind on/off\n"
-    "/unpair · stop this chat"
+    "/pnl · today's P&amp;L by panel\n"
+    "/summary · the day summary now (sent by itself at 15:35)\n"
+    "/status · Upstox login, market open, alerts\n\n"
+    "<b>Alerts</b>\n"
+    "/alerts · which panels and kinds message you\n"
+    "/alerts reverse on · a panel on/off (nifty, mcx, usd, manual, terminal, reverse, hv, chandelier, range, break)\n"
+    "/alerts signals off · a kind on/off (trades, exits, stops, auto_stops, signals, summary, system)\n\n"
+    "/help · this list   /unpair · stop this chat"
 )
 
 
@@ -162,7 +238,7 @@ def fmt_event(kind: str, d: dict) -> Optional[str]:
         why = REASONS.get(d.get("reason"), str(d.get("reason") or "").replace("_", " ").lower())
         what = "🟡 <b>PART EXIT</b>" if d.get("partial") else ("✅" if (d.get("pnl") or 0) >= 0 else "🔴") + " <b>EXIT</b>"
         return (f"{head}{what} {sym} ({esc(why)})\n"
-                f"Qty {d.get('qty')} @ {money(d.get('price'), usd)} · P&L <b>{money(d.get('pnl'), usd, sign=True)}</b>{label}")
+                f"Qty {d.get('qty')} @ {money(d.get('price'), usd)} · P&amp;L <b>{money(d.get('pnl'), usd, sign=True)}</b>{label}")
     if kind == "stop":
         return f"{head}🛡 SL {sym} → <b>{money(d.get('stop'), usd)}</b> ({esc(d.get('why'))}){label}"
     if kind == "target":
@@ -322,7 +398,9 @@ def order_text(o: dict) -> str:
 class TelegramBot:
     def __init__(self, data_dir: Optional[Path] = DATA_DIR):
         self.dir = data_dir
-        self.state: Dict[str, Any] = {"chat_id": None, "offset": 0, "alerts": {k: True for k in ALERTS}}
+        self.state: Dict[str, Any] = {"chat_id": None, "offset": 0, "alerts": dict(ALERT_DEFAULTS),
+                                      "panels": {k: v[1] for k, v in PANELS.items()},
+                                      "sent": {}}                 # once-a-day messages: the day each was sent
         self.load()
         self.pair_code = f"{secrets.randbelow(10 ** 6):06d}"
         self.token = ""
@@ -339,7 +417,6 @@ class TelegramBot:
         self.bot_name: Optional[str] = None
         self.last_error: Optional[str] = None
         self.sent = 0
-        self._login_warned: Optional[str] = None
         self._logged_in: Optional[bool] = None
 
     # ---- saved state (data/telegram/state.json, never committed)
@@ -350,6 +427,11 @@ class TelegramBot:
             data = json.loads((self.dir / "state.json").read_text())
             self.state.update({k: data[k] for k in ("chat_id", "offset") if k in data})
             self.state["alerts"].update({k: bool(v) for k, v in (data.get("alerts") or {}).items() if k in ALERTS})
+            self.state["panels"].update({k: bool(v) for k, v in (data.get("panels") or {}).items() if k in PANELS})
+            self.state["sent"] = {k: str(v) for k, v in (data.get("sent") or {}).items()}
+            if not data.get("quiet_v1"):            # first run with panel switches: start from the quiet defaults
+                self.state["alerts"]["auto_stops"] = False
+            self.state["quiet_v1"] = True
         except (OSError, ValueError):
             pass
 
@@ -392,7 +474,8 @@ class TelegramBot:
     def status(self) -> dict:
         return {"configured": bool(self.token), "running": bool(self.tasks), "paired": self.paired,
                 "pair_code": None if self.paired else self.pair_code, "bot": self.bot_name,
-                "alerts": [{"key": k, "label": v, "on": self.state["alerts"].get(k, True)} for k, v in ALERTS.items()],
+                "alerts": [{"key": k, "label": v, "on": self.state["alerts"].get(k, ALERT_DEFAULTS[k])} for k, v in ALERTS.items()],
+                "panels": [{"key": k, "label": v[0], "on": self.state["panels"].get(k, v[1])} for k, v in PANELS.items()],
                 "sent": self.sent, "error": self.last_error,
                 "orders": [{"no": o["no"], "text": html.unescape(order_text(o)), "expires": o["expires"]} for o in self.orders]}
 
@@ -400,6 +483,13 @@ class TelegramBot:
         if key not in ALERTS:
             raise ValueError(f"alert must be one of {', '.join(ALERTS)}")
         self.state["alerts"][key] = bool(on)
+        self.save()
+
+    def set_panel(self, key: str, on: bool) -> None:
+        k = panel_key(key)
+        if not k:
+            raise ValueError(f"panel must be one of {', '.join(PANELS)}")
+        self.state["panels"][k] = bool(on)
         self.save()
 
     def unpair(self) -> None:
@@ -454,15 +544,20 @@ class TelegramBot:
         chat = chat_id or self.state.get("chat_id")
         if not chat or self.queue is None or self.loop is None:
             return
-        item = {"chat_id": chat, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}
-        if buttons:
-            item["reply_markup"] = {"inline_keyboard": buttons}
+        parts = chunks(text)
+        items = []
+        for n, part in enumerate(parts, 1):
+            item = {"chat_id": chat, "text": part, "parse_mode": "HTML", "disable_web_page_preview": True}
+            if buttons and n == len(parts):
+                item["reply_markup"] = {"inline_keyboard": buttons}
+            items.append(item)
 
         def put():
-            try:
-                self.queue.put_nowait(item)
-            except asyncio.QueueFull:
-                logger.warning("Telegram: message queue full, dropped one")
+            for item in items:
+                try:
+                    self.queue.put_nowait(item)
+                except asyncio.QueueFull:
+                    logger.warning("Telegram: message queue full, dropped one")
         try:
             if asyncio.get_running_loop() is self.loop:
                 put()
@@ -476,7 +571,7 @@ class TelegramBot:
             return
         pos = d.get("pos") or {}
         mine = pos.get("source") == "telegram"        # your own Telegram trades: always confirmed
-        if not mine and not self.state["alerts"].get(CATEGORY.get(kind, "system"), True):
+        if not mine and not self.wanted(kind, d):
             return
         text = fmt_event(kind, d)
         if not text:
@@ -491,6 +586,18 @@ class TelegramBot:
             buttons = [[{"text": f"📄 Paper trade ATM {kind_word}, 1 lot", "callback_data": f"sig:{sid}:1"},
                         {"text": "2 lots", "callback_data": f"sig:{sid}:2"}]]
         self.send(text, buttons)
+
+    def wanted(self, kind: str, d: dict) -> bool:
+        """Is this event worth a message, given the alert kinds and panels switched on?"""
+        if kind == "system":
+            return self.state["alerts"].get("system", True)
+        cat = CATEGORY.get(kind, "system")
+        if kind == "stop" and d.get("why") != "changed by hand":
+            cat = "auto_stops"
+        if not self.state["alerts"].get(cat, ALERT_DEFAULTS.get(cat, True)):
+            return False
+        panel = panel_of(str(d.get("strategy") if kind == "signal" else d.get("account") or ""))
+        return panel is None or self.state["panels"].get(panel, PANELS[panel][1])
 
     async def _call(self, client: httpx.AsyncClient, method: str, **payload) -> dict:
         r = await client.post(API.format(token=self.token, method=method), json=payload)
@@ -546,20 +653,33 @@ class TelegramBot:
         """Warn when Upstox is not logged in near the open, and say when it is."""
         while True:
             try:
-                now = datetime.now(IST)
                 token = self.settings.get_upstox_token() if hasattr(self.settings, "get_upstox_token") else True
-                day = now.date().isoformat()
-                if now.weekday() < 5 and "09:00" <= now.strftime("%H:%M") <= "15:15":
-                    if not token and self._login_warned != day:
-                        self._login_warned = day
-                        events.emit("system", text="Upstox is not logged in: no prices, so no panel can trade. "
-                                                   "Log in on the dashboard (CONNECT UPSTOX).")
-                    if token and self._logged_in is False:
-                        events.emit("system", text="Upstox logged in: prices are live, the panels trade again.")
-                self._logged_in = bool(token)
+                self.tick(datetime.now(IST), bool(token))
             except Exception:
                 logger.exception("Telegram: login watch failed")
             await asyncio.sleep(60)
+
+    def once_today(self, what: str, day: str) -> bool:
+        """True the first time today (and remembers it in state.json, so a restart doesn't send it again)."""
+        if self.state["sent"].get(what) == day:
+            return False
+        self.state["sent"][what] = day
+        self.save()
+        return True
+
+    def tick(self, now: datetime, token: bool) -> None:
+        """Once a minute: login warning near the open, 'logged in' when it comes back, the 15:35 summary."""
+        day = now.date().isoformat()
+        if now.weekday() < 5 and "09:00" <= now.strftime("%H:%M") <= "15:15":
+            if not token and self.once_today("login_warning", day):
+                events.emit("system", text="Upstox is not logged in: no prices, so no panel can trade. "
+                                           "Log in on the dashboard (CONNECT UPSTOX).")
+            if token and self._logged_in is False:
+                events.emit("system", text="Upstox logged in: prices are live, the panels trade again.")
+        self._logged_in = token
+        if (now.weekday() < 5 and now.strftime("%H:%M") >= SUMMARY_AT and self.paired
+                and self.state["alerts"].get("summary", True) and self.once_today("summary", day)):
+            self.send(self.summary(now))
 
     # ---- in
     async def handle(self, u: dict, client: Optional[httpx.AsyncClient] = None) -> None:
@@ -728,6 +848,8 @@ class TelegramBot:
             self.send(text, [[{"text": "✅ Place order" if when else "✅ Buy", "callback_data": f"ok:{oid}"},
                               {"text": "✖ Cancel", "callback_data": f"no:{oid}"}]])
             return None
+        if cmd == "summary":
+            return self.summary(datetime.now(IST))
         if cmd == "orders":
             if not self.orders:
                 return "No waiting orders. /ce 2 @150 places a limit, /ce if nifty &gt; 25750 a trigger."
@@ -794,7 +916,7 @@ class TelegramBot:
                     out.append(f"{esc(name)}: {side_word(p)} {esc(p['symbol'])} · <b>{money(pnl, usd=True, sign=True)}</b>")
             return "<b>Open trades</b>\n" + "\n".join(out) if out else "No open trades in any panel."
         if cmd == "pnl":
-            out, total = ["<b>Today's P&L</b>"], 0.0
+            out, total = ["<b>Today's P&amp;L</b>"], 0.0
             for name, eng in self.engines():
                 t = eng.today_pnl()
                 if t["today_pnl"] or t["today_closed_count"] or any(p["status"] == "OPEN" for p in eng.positions.values()):
@@ -813,9 +935,20 @@ class TelegramBot:
                     f"Alerts on: {', '.join(on) or 'none'}")
         if cmd == "alerts":
             if len(args) >= 2:
-                self.set_alert(args[0].lower(), args[1].lower() in ("on", "yes", "1"))
-            return "<b>Alerts</b>\n" + "\n".join(f"{'✅' if self.state['alerts'][k] else '⛔'} {k} · {v}"
-                                                 for k, v in ALERTS.items()) + "\n\n/alerts signals off · /alerts signals on"
+                on = args[-1].lower() in ("on", "yes", "1")
+                what = " ".join(args[:-1]).lower()
+                if what in ALERTS:
+                    self.set_alert(what, on)
+                elif panel_key(what):
+                    self.set_panel(what, on)
+                else:
+                    raise ValueError(f"no alert or panel '{esc(what)}': see /alerts")
+            kinds = "\n".join(f"{'✅' if self.state['alerts'].get(k, ALERT_DEFAULTS[k]) else '⛔'} {k} · {esc(v)}"
+                              for k, v in ALERTS.items())
+            panels = "\n".join(f"{'✅' if self.state['panels'].get(k, v[1]) else '⛔'} {v[2][0]} · {v[0]}"
+                               for k, v in PANELS.items())
+            return (f"<b>Alert kinds</b>\n{kinds}\n\n<b>Panels</b> (off: no per-trade messages, still in the "
+                    f"{SUMMARY_AT} summary)\n{panels}\n\n/alerts reverse on · /alerts signals off · /summary")
         if cmd == "unpair":
             self.send("Unpaired: no more updates here. Pair again with the code on the dashboard.")
             self.unpair()
@@ -896,6 +1029,38 @@ class TelegramBot:
                 except Exception:
                     logger.exception("Telegram: waiting-order check failed")
             await asyncio.sleep(ORDER_POLL)
+
+    def summary(self, now: datetime) -> str:
+        """Today's result per panel, one message: muted panels included, so nothing is hidden."""
+        day = now.astimezone(IST).date()
+        out, total, n_all, w_all, opens = [f"<b>[TradePilot]</b>\n📊 <b>Day summary {day.strftime('%a %d %b')}</b>"], 0.0, 0, 0, 0
+        for name, eng in self.engines():
+            t = eng.today_pnl(today=day)
+            n_open = sum(1 for p in eng.positions.values() if p["status"] == "OPEN")
+            if not (t["today_pnl"] or t["today_closed_count"] or n_open):
+                continue
+            total += t["today_pnl"]
+            n_all += t["today_closed_count"]
+            w_all += t["today_wins"]
+            opens += n_open
+            out.append(f"{esc(name)}: <b>{money(t['today_pnl'], sign=True)}</b> · {t['today_closed_count']} closed, "
+                       f"{t['today_wins']} won" + (f", {n_open} open" if n_open else ""))
+        usd_total = 0.0
+        for name, m in self.usd():
+            closed = [h for h in m.history if closed_on(h.get("closed_at")) == day]
+            pnl = sum(h.get("pnl") or 0 for h in closed) + sum(m._pnl(p, m.price) for p in m.positions if m.price)
+            if not closed and not m.positions:
+                continue
+            usd_total += pnl
+            out.append(f"{esc(name)}: <b>{money(pnl, usd=True, sign=True)}</b> · {len(closed)} closed, "
+                       f"{sum(1 for h in closed if (h.get('pnl') or 0) > 0)} won" + (f", {len(m.positions)} open" if m.positions else ""))
+        if len(out) == 1:
+            out.append("No trades today.")
+        else:
+            out.append(f"\n<b>Total ₹ {money(total, sign=True)}</b> · {n_all} closed, {w_all} won, {opens} open"
+                       + (f" · USD {money(usd_total, usd=True, sign=True)}" if usd_total else ""))
+            out.append("P&amp;L includes open trades at the current price. MCX and USD keep trading after this.")
+        return "\n".join(out)
 
     @staticmethod
     def engines():

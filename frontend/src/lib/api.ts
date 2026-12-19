@@ -1331,6 +1331,7 @@ export interface TelegramStatus {
   configured: boolean; running: boolean; paired: boolean; pair_code: string | null; bot: string | null;
   alerts: { key: string; label: string; on: boolean }[]; sent: number; error: string | null;
   orders?: { no: number; text: string; expires: string }[];
+  panels?: { key: string; label: string; on: boolean }[];
 }
 async function tgCall(path: string, init?: RequestInit) {
   const res = await fetch(`${API_BASE}/telegram${path}`, { cache: "no-store", ...init });
@@ -1343,5 +1344,7 @@ export const setTelegramAlert = (key: string, on: boolean): Promise<TelegramStat
   tgCall("/alerts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key, on }) });
 export const saveTelegramToken = (token: string): Promise<TelegramStatus> =>
   tgCall("/token", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) });
+export const setTelegramPanel = (key: string, on: boolean): Promise<TelegramStatus> =>
+  tgCall("/panels", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key, on }) });
 export const sendTelegramTest = () => tgCall("/test", { method: "POST" });
 export const unpairTelegram = () => tgCall("/unpair", { method: "POST" });

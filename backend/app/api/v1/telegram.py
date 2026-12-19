@@ -41,11 +41,23 @@ async def telegram_token(body: TokenBody):
     return telegram_bot.status()
 
 
+@router.post("/panels")
+async def telegram_panels(body: AlertSwitch):
+    try:
+        telegram_bot.set_panel(body.key, body.on)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return telegram_bot.status()
+
+
 @router.post("/test")
 async def telegram_test():
     if not telegram_bot.paired:
         raise HTTPException(status_code=400, detail="Not paired yet: send /pair <code> to the bot first")
-    telegram_bot.send("<b>[TradePilot]</b>\n🔔 Test: alerts reach this chat. Each alert starts with the system it is from, e.g. [NIFTY EMA/SMA Cross], [MCX EMA Cross], [USD Index · Gold].")
+    from app.notify.telegram import HELP
+    telegram_bot.send("<b>[TradePilot]</b>\n🔔 Test: alerts reach this chat. Each alert starts with the system it is from, "
+                      "e.g. [NIFTY EMA/SMA Cross], [MCX EMA Cross], [USD Index · Gold].")
+    telegram_bot.send(HELP)
     return {"message": "Test message sent"}
 
 
