@@ -61,19 +61,22 @@ export function McxAccountCards({ d }: { d: McxAccountData | null }) {
   );
 }
 
-const LEVELS_PATH = { mcx: "mcx-chandelier", mcxrb: "mcx-range", nifty: "nifty-break", niftyxo: "nifty-cross", mcxxo: "mcx-cross", skiprev: "skip-reverse" } as const;
+const LEVELS_PATH = { mcx: "mcx-chandelier", mcxrb: "mcx-range", nifty: "nifty-break", niftyxo: "nifty-cross", mcxxo: "mcx-cross", skiprev: "skip-reverse",
+  cap25k: "capital-test/25k", cap75k: "capital-test/75k" } as const;
 
 /** Open positions (with Exit and charts) and the trade record of one MCX strategy's own paper account. */
 export function McxAccountTables({
   d,
   label,
+  version,
   chartAccount,
   exitFn,
   reload,
 }: {
   d: McxAccountData | null;
   label: string;
-  chartAccount: "mcx" | "mcxrb" | "nifty" | "niftyxo" | "mcxxo" | "skiprev";
+  chartAccount: "mcx" | "mcxrb" | "nifty" | "niftyxo" | "mcxxo" | "skiprev" | "cap25k" | "cap75k";
+  version?: string; // shown on every row, for accounts compared side by side
   exitFn: (id: string) => Promise<{ message: string }>;
   reload: () => void;
 }) {
@@ -101,7 +104,7 @@ export function McxAccountTables({
       {/* Open positions of this account */}
       <div className="bg-surface border border-surfaceBorder rounded-lg p-4">
         <h3 className="font-bold text-white mb-2">
-          Open positions <span className="text-mutedText font-normal text-sm">({d?.positions.length ?? 0})</span>
+          Open positions <span className="text-mutedText font-normal text-sm">{version && `· ${version} `}({d?.positions.length ?? 0})</span>
         </h3>
         {msg && <div className="mb-2 text-xs font-mono text-warning">{msg}</div>}
         <div className="overflow-x-auto">
@@ -127,6 +130,7 @@ export function McxAccountTables({
               {(d?.positions ?? []).map((p) => (
                 <tr key={p.id}>
                   <td className="py-1.5 px-2 text-white whitespace-nowrap">
+                    {version && <span className="mr-1.5 px-1 rounded text-[9px] font-bold bg-sky-500/15 text-sky-400">{version}</span>}
                     {p.symbol}
                     {p.live && <span className="ml-1.5 px-1 rounded text-[9px] font-bold bg-bearish text-onAccent">LIVE {p.live}</span>}
                   </td>
@@ -239,7 +243,10 @@ export function McxAccountTables({
             <tbody className="divide-y divide-surfaceBorder/60">
               {(d?.history ?? []).map((t) => (
                 <tr key={t.id}>
-                  <td className="py-1.5 px-2 text-white whitespace-nowrap">{t.symbol}</td>
+                  <td className="py-1.5 px-2 text-white whitespace-nowrap">
+                    {version && <span className="mr-1.5 px-1 rounded text-[9px] font-bold bg-sky-500/15 text-sky-400">{version}</span>}
+                    {t.symbol}
+                  </td>
                   <td className="py-1.5 px-2 text-mutedText whitespace-nowrap">{day(t.expiry)}</td>
                   <td className="py-1.5 px-2 text-mutedText whitespace-nowrap">{when(t.opened_at)}</td>
                   <td className="py-1.5 px-2 text-mutedText whitespace-nowrap">{when(t.closed_at)}</td>

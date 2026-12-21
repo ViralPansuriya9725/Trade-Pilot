@@ -241,6 +241,11 @@ class Settings(BaseSettings):
     SKIP_REV_ENABLED: bool = True
     SKIP_REV_CAPITAL: float = 2_500_000.0     # 9 Dec replay needed up to Rs 21.7L at once (09:35)
 
+    # Capital Test (PAPER ONLY, data/capital_test/): the terminal's PDH/PDL signals in two Rs 1.5L accounts,
+    # Rs 25,000 a trade max 4 open against Rs 75,000 a trade max 2 open (see paper_trading/capital_test.py)
+    CAPITAL_TEST_ENABLED: bool = True
+    CAPITAL_TEST_CAPITAL: float = 150_000.0
+
     # MCX EMA 9 / EMA 18 crossover inside a price range (paper only, its own account, data/mcx_cross/).
     # Dec 2026 backtest, GOLDM + SILVERM held overnight: 1h +5.2L, 30m +3.9L, 15m +3.3L; squared off each
     # night every timeframe lost; CRUDEOIL lost every way. Timeframe and price ranges are picked on the panel.

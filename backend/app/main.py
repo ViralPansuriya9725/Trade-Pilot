@@ -23,7 +23,7 @@ from app.api.v1.options import router as options_router
 from app.api.v1.usd_index import router as usd_index_router
 from app.api.v1.telegram import router as telegram_router
 from app.api.v1.paper_trading import router as paper_router, paper_engine, mcx_ce_engine, mcx_rb_engine, nifty_bk_engine, \
-    nifty_xo_engine, mcx_xo_engine, skip_rev_engine, hv_engine, manual_engine, hv_panel
+    nifty_xo_engine, mcx_xo_engine, skip_rev_engine, hv_engine, manual_engine, hv_panel, cap_test
 from app.api.v1.charts import router as charts_router
 from app.api.v1.backtest import router as backtest_router
 from app.api.v1.system import router as system_router
@@ -379,6 +379,17 @@ async def _enter_options(provider, underlying: str, option_type: str, strategy: 
         )
         logger.info("%s %s -> paper BUY %s (%s) @ %.2f: %s", strategy, underlying, opt["name"],
                     opt["moneyness"], premium, msg)
+        if engine is paper_engine:           # the same signal, price and exits in both Capital Test accounts
+            fields = {"expiry": opt.get("expiry"), "underlying": underlying, "entry_spot": opt.get("spot"), "entry_no": 1}
+            if spot_stop:
+                fields["spot_stop"] = spot_stop
+            if trail and settings.OPTION_TRAIL_SL_PCT > 0:
+                fields.update(trail_pct=settings.OPTION_TRAIL_SL_PCT, trail_start_pct=settings.OPTION_TRAIL_START_PCT)
+            try:
+                cap_test.offer(strategy=strategy, underlying=underlying, opt=opt, premium=premium, stop_loss=sl,
+                               target=target, fields=fields, n_strikes=len(steps), now=now_ist)
+            except Exception:
+                logger.exception("Capital Test: %s signal failed", opt["name"])
         if not ok:
             _skip(strategy, underlying, f"{opt['name']}: {msg}", option_type)
         if ok:
@@ -665,6 +676,8 @@ async def live_broadcast_worker():
             await _manage_option_positions(provider, now_ist, skip_rev_engine)   # Reverse Skips' own account (paper only)
             await _manage_option_positions(provider, now_ist, hv_engine)   # High Volume BTST's own account
             await _manage_option_positions(provider, now_ist, manual_engine)   # Manual Trading's own account
+            for v in cap_test.versions:
+                await _manage_option_positions(provider, now_ist, v.engine)   # Capital Test's two accounts (paper only)
             if getattr(provider, "historical", None) is not None:
                 from app.strategies.mcx_chandelier import mcx_chandelier
                 from app.strategies.mcx_range import mcx_range
@@ -810,7 +823,7 @@ live_trader.attach(hv_engine)          # High Volume BTST's own account: live li
 live_trader.attach(manual_engine)      # Manual Trading's own account: live when the Brokers tab's "manual" switch allows
 live_trader.attach(mcx_ce_engine)
 live_trader.attach(nifty_xo_engine)    # NIFTY EMA/SMA Cross: live only when its own switch on the Brokers tab is on
-# mcx_rb, nifty_bk, mcx_xo and skip_rev engines are never attached: paper only
+# mcx_rb, nifty_bk, mcx_xo, skip_rev and Capital Test engines are never attached: paper only
 
 
 def _seed_fired_from_todays_trades(now_ist: datetime) -> int:
@@ -829,7 +842,10 @@ def _seed_fired_from_todays_trades(now_ist: datetime) -> int:
         armed = (settings.PDH_REENTER_AFTER_SL and not is_open
                  and last.get("exit_reason") in STOP_EXITS and not _won(last) and len(trades) < settings.PDH_MAX_ENTRIES_PER_DAY)
         pdh_detector.set_state(sym, today, entries=len(trades), armed=armed)
-    return len(by_stock)
+    only_test = cap_test.traded_today(today) - set(by_stock)       # e.g. bought while the terminal was closed or full
+    for sym in only_test:
+        pdh_detector.set_state(sym, today, entries=1, armed=False)
+    return len(by_stock) + len(only_test)
 
 
 @asynccontextmanager

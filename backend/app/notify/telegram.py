@@ -63,6 +63,7 @@ PANELS = {  # key: (name as alerts show it, on by default, words /alerts accepts
     "usd": ("USD Index", True, ("usd", "usdindex", "usd_index")),
     "manual": ("Manual Trading", True, ("manual",)),
     "terminal": ("Paper Trading Terminal", False, ("terminal", "paper", "pdh")),
+    "cap_test": ("Capital Test", False, ("capital", "captest", "cap_test", "test")),
     "reverse": ("Reverse Skips", False, ("reverse", "skips", "reverseskips", "skip")),
     "hv": ("High Volume BTST", False, ("hv", "btst", "highvolume")),
     "chandelier": ("MCX Chandelier", False, ("chandelier", "mcxce")),
@@ -1067,7 +1068,7 @@ class TelegramBot:
         from app.api.v1 import paper_trading as api
         return [(e.name, e) for e in (api.paper_engine, api.nifty_xo_engine, api.nifty_bk_engine, api.mcx_xo_engine,
                                       api.mcx_ce_engine, api.mcx_rb_engine, api.hv_engine, api.skip_rev_engine,
-                                      api.manual_engine)]
+                                      api.manual_engine, *(v.engine for v in api.cap_test.versions))]
 
     @staticmethod
     def usd():

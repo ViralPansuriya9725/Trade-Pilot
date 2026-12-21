@@ -61,6 +61,16 @@ def _no_real_account_files(monkeypatch):
     for e in (hv_engine, skip_rev_engine, nifty_xo_engine, mcx_xo_engine, manual_engine):
         monkeypatch.setattr(e, "open_path", None)
         monkeypatch.setattr(e.history, "path", None)
+    from app.api.v1.paper_trading import cap_test
+    monkeypatch.setattr(cap_test, "folder", None)
+    monkeypatch.setattr(cap_test, "signals", [])
+    for v in cap_test.versions:
+        monkeypatch.setattr(v.engine, "open_path", None)
+        monkeypatch.setattr(v.engine.history, "path", None)
+        monkeypatch.setattr(v.engine, "closed_trades", [])
+        monkeypatch.setattr(v.engine, "positions", {})
+        monkeypatch.setattr(v.engine, "current_balance", cap_test.capital)
+        monkeypatch.setattr(v.engine.risk_manager, "_active_symbols", set())
     from app.strategies.skip_reverse import skip_reverse
     monkeypatch.setattr(skip_reverse, "path", None)
     monkeypatch.setattr(skip_reverse, "queue", [])

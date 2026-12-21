@@ -134,6 +134,11 @@ manual_engine = PaperTradingEngine(
     history_path=MANUAL_HISTORY_FILE,
 )
 
+# Capital Test: the terminal's signals in two Rs 1.5 lakh accounts with different trade sizes (data/capital_test/).
+# Paper only, never live. The accounts name themselves.
+from app.paper_trading.capital_test import CapitalTest
+cap_test = CapitalTest(DEFAULT_HISTORY_FILE.parent / "capital_test", settings)
+
 # How each account is named in alerts (Telegram)
 for _e, _n in ((paper_engine, "Paper Trading Terminal"), (mcx_ce_engine, "MCX Chandelier"), (mcx_rb_engine, "MCX Range Break"),
                (nifty_bk_engine, "NIFTY Break"), (nifty_xo_engine, "NIFTY EMA/SMA Cross"), (mcx_xo_engine, "MCX EMA Cross"),
@@ -437,7 +442,8 @@ async def get_position_chart(position_id: str, view: str = "option", timeframe: 
     from app.strategies.hv_orb import IST
     engine = {"mcx": mcx_ce_engine, "mcxrb": mcx_rb_engine, "nifty": nifty_bk_engine,
               "niftyxo": nifty_xo_engine, "mcxxo": mcx_xo_engine,
-              "skiprev": skip_rev_engine, "hvbtst": hv_engine, "manual": manual_engine}.get(account, paper_engine)
+              "skiprev": skip_rev_engine, "hvbtst": hv_engine, "manual": manual_engine,
+              **{f"cap{v.key}": v.engine for v in cap_test.versions}}.get(account, paper_engine)
     pos = engine.positions.get(position_id)
     if not pos or pos.get("status") != "OPEN":
         raise HTTPException(status_code=404, detail="Position not open")
@@ -595,7 +601,7 @@ def _mcx_account(e) -> dict:
 def _mcx_ce_position(p: dict) -> dict:
     return {
         "id": p["id"], "symbol": p["symbol"], "underlying": p.get("underlying"), "expiry": p.get("expiry"),
-        "quantity": p["quantity"],
+        "quantity": p["quantity"], "strategy": p.get("strategy"), "label": p.get("label"),
         "lots": p["quantity"] // max(1, int(p.get("lot_size") or 1)), "entry": round(p["entry_price"], 2),
         "ltp": round(p.get("current_price") or 0.0, 2), "stop_loss": round(p.get("stop_loss") or 0.0, 2),
         "target": round(p["target_1"], 2) if p["target_1"] < paper_engine.NO_TARGET else None,
@@ -792,6 +798,44 @@ async def skip_reverse_levels(position_id: str, body: ExitLevels):
 @router.post("/skip-reverse/positions/{position_id}/exit")
 async def skip_reverse_exit(position_id: str, portion: str = "all"):
     ok, msg = skip_rev_engine.manual_exit(position_id, portion)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"status": "SUCCESS", "message": msg}
+
+
+@router.get("/capital-test")
+async def capital_test_status():
+    """Capital Test: both versions' accounts, trades and signals, and the week / month comparison."""
+    from datetime import datetime
+    from app.strategies.nifty_cross import market_open
+    from app.paper_trading.capital_test import IST
+    return {
+        "enabled": settings.CAPITAL_TEST_ENABLED, "market_open": market_open(datetime.now(IST)),
+        "capital": cap_test.capital, "entry_start": settings.ENTRY_START, "entry_cutoff": settings.ENTRY_CUTOFF,
+        "exit": settings.OPTION_EOD_EXIT, "sl_pct": settings.OPTION_SL_PCT, "paused": not paper_engine.risk_manager.is_trading_allowed,
+        **cap_test.compare(), "signals": cap_test.signal_rows(),
+        "versions": [{"key": v.key, "name": v.name, "amount": v.amount, "max_open": v.max_open,
+                      "account": _mcx_account(v.engine),
+                      "positions": [_mcx_ce_position(p) for p in v.engine.positions.values() if p["status"] == "OPEN"],
+                      "history": list(reversed(v.engine.closed_trades))[:300]} for v in cap_test.versions],
+    }
+
+
+def _cap_engine(version: str) -> PaperTradingEngine:
+    v = cap_test.get(version)
+    if v is None:
+        raise HTTPException(status_code=404, detail="No such Capital Test version")
+    return v.engine
+
+
+@router.post("/capital-test/{version}/positions/{position_id}/levels")
+async def capital_test_levels(version: str, position_id: str, body: ExitLevels):
+    return _set_levels(_cap_engine(version), position_id, body)
+
+
+@router.post("/capital-test/{version}/positions/{position_id}/exit")
+async def capital_test_exit(version: str, position_id: str, portion: str = "all"):
+    ok, msg = _cap_engine(version).manual_exit(position_id, portion)
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
     return {"status": "SUCCESS", "message": msg}

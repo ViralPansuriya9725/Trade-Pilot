@@ -30,6 +30,7 @@ import {
   Briefcase,
   Flame,
   Gem,
+  Scale,
 } from "lucide-react";
 
 import {
@@ -89,6 +90,7 @@ import HvBtstPanel from "@/components/HvBtstPanel";
 import NiftyCrossPanel from "@/components/NiftyCrossPanel";
 import UsdIndexPanel from "@/components/UsdIndexPanel";
 import TerminalCloseBar from "@/components/TerminalCloseBar";
+import CapitalTestPanel from "@/components/CapitalTestPanel";
 import SkipReversePanel from "@/components/SkipReversePanel";
 import SkippedResultPanel from "@/components/SkippedResultPanel";
 import SkippedTradesBox from "@/components/SkippedTradesBox";
@@ -114,6 +116,7 @@ export default function TradePilotDashboard() {
     | "mcxxo"
     | "usdix"
     | "skiprev"
+    | "captest"
     | "skipped"
     | "hvbtst"
     | "paper"
@@ -1113,6 +1116,7 @@ export default function TradePilotDashboard() {
           { id: "usdix", label: "USD Index", icon: DollarSign },
           { id: "hvbtst", label: "High Volume BTST", icon: Zap },
           { id: "paper", label: "Paper Trading Terminal", icon: Shield },
+          { id: "captest", label: "Capital Test · 25K vs 75K", icon: Scale },
           { id: "manual", label: "Manual Trading", icon: DollarSign },
           { id: "news", label: "Live News", icon: Radio },
           { id: "history", label: "Trade History & P&L", icon: History },
@@ -1393,6 +1397,12 @@ export default function TradePilotDashboard() {
         {activeTab === "mcxxo" && (
           <div className="max-w-7xl mx-auto">
             <McxCrossPanel />
+          </div>
+        )}
+
+        {activeTab === "captest" && (
+          <div className="max-w-7xl mx-auto">
+            <CapitalTestPanel />
           </div>
         )}
 

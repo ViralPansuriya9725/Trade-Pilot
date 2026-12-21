@@ -224,7 +224,7 @@ export interface McxCeSettings {
 
 /** Set one open trade's own target / stop loss in a strategy account. */
 export async function setStrategyLevels(
-  account: "mcx-chandelier" | "mcx-range" | "nifty-break" | "nifty-cross" | "mcx-cross" | "skip-reverse",
+  account: "mcx-chandelier" | "mcx-range" | "nifty-break" | "nifty-cross" | "mcx-cross" | "skip-reverse" | "capital-test/25k" | "capital-test/75k",
   id: string,
   levels: { target?: number; stop_loss?: number; no_target?: boolean }
 ): Promise<{ message: string }> {
@@ -529,6 +529,46 @@ export async function exitSkipReverse(id: string): Promise<{ message: string }> 
   return data;
 }
 
+/** Capital Test: the terminal's signals in two ₹1.5 lakh paper accounts with different trade sizes. */
+export interface CapitalTestStats {
+  trades: number; wins: number; losses: number; win_rate_pct: number; net_pnl: number; charges: number;
+  best_trade: number; worst_trade: number; profit_factor: number | null; return_pct: number;
+  open_count: number; open_pnl: number; total_pnl: number; total_pct: number; avg_win: number; avg_loss: number;
+  max_drop: number; max_drop_pct: number; best_day: number; worst_day: number; green_days: number; days: number;
+  net_worse_fills: number; signals: number; taken: number; skipped: Record<string, number>; manual_exits: number;
+}
+
+export interface CapitalTestResult {
+  id?: string; lots?: number; invested?: number; pnl?: number; open?: boolean; skipped?: string; why?: string;
+}
+
+export interface CapitalTest {
+  enabled: boolean;
+  market_open: boolean;
+  paused: boolean;
+  capital: number;
+  exit: string;
+  sl_pct: number;
+  start: string;
+  periods: { key: string; label: string; from: string; to: string; status: string; versions: Record<string, CapitalTestStats> }[];
+  signals: { at: string; symbol: string; underlying: string; strategy: string; premium: number; lot_size: number;
+    results: Record<string, CapitalTestResult> }[];
+  versions: (McxAccountData & { key: "25k" | "75k"; name: string; amount: number; max_open: number })[];
+}
+
+export async function fetchCapitalTest(): Promise<CapitalTest> {
+  const res = await fetch(`${API_BASE}/paper/capital-test`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch the Capital Test");
+  return res.json();
+}
+
+export async function exitCapitalTest(version: string, id: string): Promise<{ message: string }> {
+  const res = await fetch(`${API_BASE}/paper/capital-test/${version}/positions/${encodeURIComponent(id)}/exit`, { method: "POST" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Exit failed");
+  return data;
+}
+
 /** The NIFTY cross panel's Close (exit its trades, no new ones) or Resume. */
 export async function setNiftyCrossActive(active: boolean): Promise<{ message: string }> {
   const res = await fetch(`${API_BASE}/paper/nifty-cross/${active ? "resume" : "close"}`, { method: "POST" });
@@ -659,7 +699,7 @@ export async function fetchPositionChart(
   id: string,
   view: "option" | "stock",
   timeframe: string,
-  account: "main" | "mcx" | "mcxrb" | "nifty" | "niftyxo" | "mcxxo" | "skiprev" | "hvbtst" | "manual" = "main"
+  account: "main" | "mcx" | "mcxrb" | "nifty" | "niftyxo" | "mcxxo" | "skiprev" | "hvbtst" | "manual" | "cap25k" | "cap75k" = "main"
 ): Promise<PositionChart> {
   const res = await fetch(`${API_BASE}/paper/positions/${encodeURIComponent(id)}/chart?view=${view}&timeframe=${timeframe}&account=${account}`, {
     cache: "no-store",
