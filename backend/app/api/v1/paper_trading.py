@@ -88,6 +88,9 @@ _nifty_xo.cfg = nifty_xo_settings
 NIFTY_XO_TIMEFRAME_FILE = NIFTY_XO_HISTORY_FILE.parent / "timeframe.json"
 from app.strategies.nifty_cross import load_timeframe as _xo_load_tf
 _xo_load_tf(settings, NIFTY_XO_TIMEFRAME_FILE)
+NIFTY_XO_RULES_FILE = NIFTY_XO_HISTORY_FILE.parent / "rules.json"            # EMA / SMA lengths and times
+from app.strategies.nifty_cross import load_rules as _xo_load_rules
+_xo_load_rules(settings, NIFTY_XO_RULES_FILE)
 _nifty_xo.load_active(NIFTY_XO_HISTORY_FILE.parent / "panel.json")          # the panel's Close / Resume
 nifty_xo_engine = PaperTradingEngine(
     initial_capital=nifty_xo_settings.capital,
@@ -778,6 +781,25 @@ async def set_nifty_cross_timeframe(body: TimeframeBody):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"status": "SUCCESS", "message": f"NIFTY cross now on {body.timeframe} candles.", "timeframe": body.timeframe}
+
+
+class NiftyCrossRules(BaseModel):
+    fast: Optional[int] = None            # EMA length
+    slow: Optional[int] = None            # SMA length
+    first_entry: Optional[str] = None     # "10:00"
+    last_entry: Optional[str] = None
+    exit: Optional[str] = None
+
+
+@router.post("/nifty-cross/rules")
+async def set_nifty_cross_rules(body: NiftyCrossRules):
+    """EMA / SMA lengths, buying times and square-off of the NIFTY cross, kept across restarts."""
+    try:
+        r = _nifty_xo.set_rules(settings, body.model_dump(), NIFTY_XO_RULES_FILE)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"status": "SUCCESS", "message": f"Saved: EMA {r['fast']} / SMA {r['slow']}, buys {r['first_entry']}–{r['last_entry']}, "
+                                            f"squared off {r['exit']}.", **r}
 
 
 @router.get("/skip-reverse")

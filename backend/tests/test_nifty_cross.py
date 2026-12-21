@@ -166,7 +166,7 @@ def test_api_has_its_own_account_and_settings():
     import app.main  # noqa: F401
     from app.api.v1 import paper_trading as api
     out = asyncio.run(api.get_nifty_cross())
-    assert out["timeframe"] in mod.TIMEFRAMES and (out["fast"], out["slow"]) == (9, 50)
+    assert out["timeframe"] in mod.TIMEFRAMES and (out["fast"], out["slow"]) == (api.settings.NIFTY_XO_FAST, api.settings.NIFTY_XO_SLOW)
     assert out["settings"]["sl_pct"] == 30.0 and out["account"]["capital"] == 1_000_000.0
     assert api.NIFTY_XO_HISTORY_FILE.parent.name == "nifty_cross"
 
@@ -213,3 +213,53 @@ def test_close_from_the_panel_exits_and_stops_new_buys(monkeypatch, tmp_path):
     assert again.active is False and again.snapshot(b.cfg, b.eng, at(13, 5))["active"] is False
     again.resume()
     assert mod.NiftyCross().active and (again.load_active(tmp_path / "panel.json") or again.active)
+
+
+def test_ema_and_times_change_from_the_panel_and_are_kept(tmp_path):
+    cfg, path = Settings(_env_file=None), tmp_path / "nifty_cross" / "rules.json"
+    trader = mod.NiftyCross()
+    trader.state.done_close = at(10, 30)
+    trader.set_rules(cfg, {"first_entry": "9:30", "last_entry": "14:00"}, path)
+    assert (cfg.NIFTY_XO_FIRST_ENTRY, cfg.NIFTY_XO_LAST_ENTRY) == ("09:30", "14:00")
+    assert trader.state.done_close == at(10, 30)                      # times alone keep today's lines and crosses
+    trader.set_rules(cfg, {"fast": 20, "slow": 100}, path, now=at(11, 0))
+    assert trader.state.done_close is None and mod.candles_needed(cfg) == 250
+    fresh = Settings(_env_file=None)
+    mod.load_rules(fresh, path)                                       # after a restart
+    assert mod.rules(fresh) == {"fast": 20, "slow": 100, "first_entry": "09:30", "last_entry": "14:00", "exit": "15:15"}
+    eng = PaperTradingEngine(initial_capital=1.0, history_path=tmp_path / "h.jsonl")
+    snap = trader.snapshot(cfg, eng, at(11, 5))
+    assert (snap["fast"], snap["slow"], snap["is_backtested"]) == (20, 100, False)
+    assert trader._missed(cfg, {"at": at(10, 45)}) == mod.SETTINGS_CHANGED
+    assert "asleep" in trader._missed(cfg, {"at": at(11, 30)})
+
+
+def test_bad_ema_or_times_are_refused_and_change_nothing(tmp_path):
+    import pytest
+    cfg = Settings(_env_file=None)
+    trader, path = mod.NiftyCross(), tmp_path / "rules.json"
+    for bad in ({"fast": 50}, {"fast": 1}, {"slow": 500}, {"first_entry": "09:00"}, {"last_entry": "15:10"}, {"first_entry": "25:00"},
+                {"first_entry": "abc"}, {"first_entry": "14:00", "last_entry": "13:00"}, {"exit": "14:30"}, {"exit": "15:25"}):
+        with pytest.raises(ValueError):
+            trader.set_rules(cfg, bad, path)
+    assert mod.rules(cfg) == mod.BACKTESTED and not path.exists()
+    path.write_text('{"fast": 90, "slow": 20}')                       # a damaged file is ignored as a whole
+    mod.load_rules(cfg, path)
+    assert mod.rules(cfg) == mod.BACKTESTED
+
+
+def test_new_buying_window_is_used(monkeypatch, tmp_path):
+    b = setup(monkeypatch, tmp_path)
+    first = mod.evaluate(bars(), b.cfg)["crosses"][0]["at"]            # the day's first cross
+    b.trader.set_rules(b.cfg, {"first_entry": (first + timedelta(minutes=15)).strftime("%H:%M")})
+    b.bar_close(first.hour, first.minute)
+    assert not b.acted and "outside" in b.trader.state.actions[first.isoformat()]
+
+
+def test_changing_the_lines_never_trades_an_old_cross(monkeypatch, tmp_path):
+    b = setup(monkeypatch, tmp_path)
+    first = mod.evaluate(bars(), b.cfg)["crosses"][0]["at"]
+    later = first + timedelta(minutes=30)
+    b.trader.set_rules(b.cfg, {"fast": 8}, now=later)
+    b.bar_close(later.hour, later.minute)
+    assert not [a for a in b.acted if a[3] == "CE"]

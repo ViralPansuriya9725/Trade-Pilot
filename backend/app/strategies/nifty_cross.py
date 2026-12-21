@@ -16,6 +16,8 @@ Oct 2025 - Oct 2026 backtest (premiums modelled): 15m from 10:00, SL 30% +Rs 88k
 a day; 5m -Rs 89k to -Rs 1L; 3m -Rs 3.5L; 30m -Rs 24k; 1h +Rs 4k. Pick it on the panel.
 11 Dec 2026, same rules, EMA 9 / SMA 50 (per lot): 5m +Rs 84k, PF 1.33 (best; 9/18 lost Rs 1.03L there); 3m -Rs 8k;
 15m -Rs 19k (9/18 +Rs 79k); 30m +Rs 8k; 1h +Rs 29k on only 25 trades.
+21 Dec 2026, 9/50 with half sold at +10% as this account trades: 5m +Rs 23k, PF 1.12 (+Rs 87k without the half);
+3m -Rs 80k; 15m -Rs 3k; 30m -Rs 2k; 1h +Rs 33k on 37 trades. Buying from 09:20 instead of 10:00: 5m about zero.
 
 The day's crosses come from the candles alone, so a restart never trades an old one, and a candle
 counts only once its final price is confirmed (see mcx_chandelier).
@@ -40,10 +42,17 @@ logger = logging.getLogger("tradepilot")
 
 STRATEGY = "NIFTY_XO"
 TIMEFRAMES = {"3m": 3, "5m": 5, "15m": 15, "30m": 30, "1h": 60}
-# Oct 2025 - Oct 2026 backtest (EMA 9 / SMA 50, from 10:00, SL 30%, premiums modelled, 1 lot), shown with the choice
-BACKTEST = {"3m": "-₹8k", "5m": "+₹84k (best)", "15m": "-₹19k", "30m": "+₹8k", "1h": "+₹29k (25 trades)"}
+# Oct 2025 - Oct 2026 backtest of the rules as traded (EMA 9 / SMA 50, from 10:00, SL 30%, half sold at +10% and the
+# rest at cost, premiums modelled, 1 lot), shown with the choice. Rerun 21 Dec 2026: the older figures had no half-selling.
+BACKTEST = {"3m": "-₹80k", "5m": "+₹23k", "15m": "-₹3k", "30m": "-₹2k", "1h": "+₹33k (only 37 trades)"}
 SESSION_START = 9 * 60 + 15  # NSE candles start at 09:15
 CANDLES = 150
+SETTINGS_CHANGED = "came before you changed this panel's settings"
+# What the panel can change: name -> setting. BACKTEST above was run on these starting values only.
+RULES = {"fast": "NIFTY_XO_FAST", "slow": "NIFTY_XO_SLOW", "first_entry": "NIFTY_XO_FIRST_ENTRY",
+         "last_entry": "NIFTY_XO_LAST_ENTRY", "exit": "NIFTY_XO_EXIT"}
+BACKTESTED = {"fast": 9, "slow": 50, "first_entry": "10:00", "last_entry": "15:00", "exit": "15:15"}
+FAST_RANGE, SLOW_RANGE = (2, 100), (5, 200)
 
 
 def default_settings(settings) -> SimpleNamespace:
@@ -74,6 +83,60 @@ def load_timeframe(settings, path) -> None:
         return
     if tf in TIMEFRAMES:
         settings.NIFTY_XO_TIMEFRAME = tf
+
+
+def candles_needed(settings) -> int:
+    """Enough candles for the SMA to be ready before today's first one, on every timeframe."""
+    return max(CANDLES, settings.NIFTY_XO_SLOW + 150)
+
+
+def rules(settings) -> dict:
+    return {k: getattr(settings, name) for k, name in RULES.items()}
+
+
+def check_rules(settings, new: dict) -> dict:
+    """The current EMA / SMA lengths and times with `new` applied. Raises ValueError with a readable message."""
+    out = {**rules(settings), **{k: v for k, v in new.items() if k in RULES and v is not None}}
+    try:
+        for k in ("fast", "slow"):
+            if isinstance(out[k], bool) or int(out[k]) != out[k]:
+                raise ValueError
+            out[k] = int(out[k])
+    except (TypeError, ValueError):
+        raise ValueError("EMA and SMA lengths must be whole numbers.")
+    for k, name, (lo, hi) in (("fast", "EMA", FAST_RANGE), ("slow", "SMA", SLOW_RANGE)):
+        if not lo <= out[k] <= hi:
+            raise ValueError(f"{name} length must be between {lo} and {hi}.")
+    if out["fast"] >= out["slow"]:
+        raise ValueError(f"The EMA ({out['fast']}) must be shorter than the SMA ({out['slow']}).")
+    try:
+        t = {k: hhmm(out[k]) for k in ("first_entry", "last_entry", "exit")}
+        limits = {"cutoff": hhmm(settings.ENTRY_CUTOFF), "eod": hhmm(settings.OPTION_EOD_EXIT)}
+    except (AttributeError, TypeError, ValueError):
+        raise ValueError("Times must look like 10:00.")
+    out.update({k: v.strftime("%H:%M") for k, v in t.items()})
+    if t["first_entry"] < hhmm("09:20"):
+        raise ValueError("Buying can start at 09:20 at the earliest (the first 5-minute candle's close).")
+    if t["last_entry"] > limits["cutoff"]:
+        raise ValueError(f"Buying must stop by {settings.ENTRY_CUTOFF}, TradePilot's last entry time.")
+    if t["first_entry"] >= t["last_entry"]:
+        raise ValueError("The buying start must be before the buying end.")
+    if t["exit"] <= t["last_entry"]:
+        raise ValueError("The square-off must be after the buying end.")
+    if t["exit"] > limits["eod"]:
+        raise ValueError(f"The square-off must be {settings.OPTION_EOD_EXIT} or earlier.")
+    return out
+
+
+def load_rules(settings, path) -> None:
+    """The EMA / SMA lengths and times saved from the dashboard, else the .env values."""
+    try:
+        saved = json.loads(path.read_text())
+        new = check_rules(settings, saved)
+    except (OSError, ValueError, AttributeError):
+        return
+    for k, v in new.items():
+        setattr(settings, RULES[k], v)
 
 
 def ema(values: List[float], length: int) -> List[float]:
@@ -124,6 +187,7 @@ class State:
     status: Dict = field(default_factory=dict)
     actions: Dict[str, str] = field(default_factory=dict)
     expiries: List[str] = field(default_factory=list)
+    since: Optional[datetime] = None         # when the candles or lines were last changed from the panel
 
 
 class NiftyCross:
@@ -200,7 +264,7 @@ class NiftyCross:
         if not st.expiries or st.expiries[0] < now.date().isoformat():
             st.expiries = sorted(await provider.options.get_expiries(KEY))
         tf = timedelta(minutes=minutes(settings))
-        candles = await provider.historical.get_candles(KEY, timeframe=settings.NIFTY_XO_TIMEFRAME, limit=CANDLES)
+        candles = await provider.historical.get_candles(KEY, timeframe=settings.NIFTY_XO_TIMEFRAME, limit=candles_needed(settings))
         bars = sorted((c for c in candles if c.timestamp.astimezone(IST) + tf <= now), key=lambda c: c.timestamp)
         ev = evaluate(bars, settings)
         if ev is None:
@@ -270,10 +334,32 @@ class NiftyCross:
         if tf not in TIMEFRAMES:
             raise ValueError(f"timeframe must be one of {', '.join(TIMEFRAMES)}")
         settings.NIFTY_XO_TIMEFRAME = tf
-        self.state = State(expiries=self.state.expiries)
+        self.state = State(expiries=self.state.expiries, since=datetime.now(IST))
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps({"timeframe": tf}))
+
+    def set_rules(self, settings, new: dict, path=None, now: Optional[datetime] = None) -> dict:
+        """Change the EMA / SMA lengths, the buying times or the square-off (kept across restarts). New lengths
+        work the lines out again, so an earlier cross is never traded late; an open trade is kept until the next
+        opposite cross, its stop loss or the square-off."""
+        before, after = rules(settings), check_rules(settings, new)
+        for k, v in after.items():
+            setattr(settings, RULES[k], v)
+        if (before["fast"], before["slow"]) != (after["fast"], after["slow"]):
+            self.state = State(expiries=self.state.expiries, since=now or datetime.now(IST))
+        if path is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(after))
+        logger.info("NIFTY_XO rules set to EMA %d / SMA %d, buys %s-%s, square-off %s", after["fast"], after["slow"],
+                    after["first_entry"], after["last_entry"], after["exit"])
+        return after
+
+    def _missed(self, settings, x) -> str:
+        """Why a cross that was not acted on was missed."""
+        if self.state.since and x["at"] < self.state.since:
+            return SETTINGS_CHANGED
+        return no_login.reason(x["at"], settings.NIFTY_XO_FIRST_ENTRY, settings.NIFTY_XO_LAST_ENTRY)
 
     def snapshot(self, settings, engine, now: Optional[datetime] = None) -> dict:
         now = (now or datetime.now(IST)).astimezone(IST)
@@ -297,12 +383,13 @@ class NiftyCross:
                 continue                     # still being confirmed
             crosses.append({"at": key, "side": x["side"], "price": r2(x["price"]), "ema": r2(x["ema"]),
                             "sma": r2(x["sma"]), "action": st.actions.get(key)
-                            or no_login.reason(x["at"], settings.NIFTY_XO_FIRST_ENTRY, settings.NIFTY_XO_LAST_ENTRY)})
+                            or self._missed(settings, x)})
         return {"enabled": settings.NIFTY_XO_ENABLED, "active": self.active, "market_open": market_open(now), "settings": cfg.as_dict(),
                 "timeframe": settings.NIFTY_XO_TIMEFRAME,
                 "timeframes": [{"value": k, "backtest": BACKTEST[k]} for k in TIMEFRAMES], "fast": settings.NIFTY_XO_FAST, "slow": settings.NIFTY_XO_SLOW,
                 "first_entry": settings.NIFTY_XO_FIRST_ENTRY, "last_entry": settings.NIFTY_XO_LAST_ENTRY,
-                "exit": settings.NIFTY_XO_EXIT, "phase": phase, "error": s.get("error"),
+                "exit": settings.NIFTY_XO_EXIT, "backtested": BACKTESTED, "is_backtested": rules(settings) == BACKTESTED,
+                "phase": phase, "error": s.get("error"),
                 "price": r2(s.get("price")), "ema": r2(s.get("ema")), "sma": r2(s.get("sma")), "trend": s.get("trend"),
                 "bar_close": s["bar_close"].isoformat() if s.get("bar_close") else None, "crosses": crosses,
                 "option_expiry": pick_expiry(st.expiries, now, cfg.min_days, cfg.expiry_mode)}

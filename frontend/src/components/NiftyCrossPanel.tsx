@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { exitNiftyCross, fetchNiftyCross, NiftyCross, setNiftyCrossActive, setNiftyCrossSettings, setNiftyCrossTimeframe } from "@/lib/api";
 import { day, daysLeft, hhmm, McxAccountCards, McxAccountTables } from "@/components/McxAccount";
 import McxSettingsPanel from "@/components/McxSettingsPanel";
+import NiftyCrossRules from "@/components/NiftyCrossRules";
 
 const num = (v?: number | null) => (v === null || v === undefined ? "—" : v.toLocaleString("en-IN"));
 
@@ -53,6 +54,7 @@ export default function NiftyCrossPanel() {
     <div className="space-y-4">
       <McxAccountCards d={d} />
       {d && <McxSettingsPanel current={d.settings} onSaved={load} save={setNiftyCrossSettings} />}
+      {d && <NiftyCrossRules d={d} onSaved={load} />}
 
       <div className="bg-surface border border-surfaceBorder rounded-lg p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
@@ -70,7 +72,7 @@ export default function NiftyCrossPanel() {
               >
                 {d.timeframes.map((t) => (
                   <option key={t.value} value={t.value}>
-                    {t.value} · backtest {t.backtest}
+                    {t.value}{d.is_backtested && ` · backtest ${t.backtest}`}
                   </option>
                 ))}
               </select>
@@ -160,8 +162,8 @@ export default function NiftyCrossPanel() {
 
       <p className="text-[10px] text-mutedText">
         Paper only: this strategy never places real orders, even with Live Trading ON. A candle counts about 50 seconds after it closes, once its final
-        price is confirmed. Its own ₹10 lakh paper account and trade record (data/nifty_cross/). Settings: NIFTY_XO_* in .env. Backtest Oct 2025 – Oct 2026
-        (modelled premiums): 15m +₹88k, PF 1.41; 5m and 3m lost money.
+        price is confirmed. Its own ₹10 lakh paper account and trade record (data/nifty_cross/). The timeframe list shows the Oct 2025 – Oct 2026
+        backtest of EMA 9 / SMA 50, buying 10:00–15:00, stop loss 30%, half sold at +10% (modelled premiums, per lot, after charges).
       </p>
     </div>
   );

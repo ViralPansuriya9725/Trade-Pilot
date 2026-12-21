@@ -438,18 +438,23 @@ export async function exitNiftyBreak(id: string): Promise<{ message: string }> {
 }
 
 /** NIFTY EMA / SMA crossover: paper only, its own account. */
-export interface NiftyCross extends McxAccountData {
+export interface NiftyCrossRuleValues {
+  fast: number;
+  slow: number;
+  first_entry: string;
+  last_entry: string;
+  exit: string;
+}
+
+export interface NiftyCross extends McxAccountData, NiftyCrossRuleValues {
+  backtested: NiftyCrossRuleValues;
+  is_backtested: boolean;
   settings: McxCeSettings;
   enabled: boolean;
   active: boolean;
   market_open: boolean;
   timeframe: string;
   timeframes?: { value: string; backtest: string }[];
-  fast: number;
-  slow: number;
-  first_entry: string;
-  last_entry: string;
-  exit: string;
   phase: "CLOSED" | "WATCHING" | "DONE" | "ERROR";
   error: string | null;
   price: number | null;
@@ -475,6 +480,18 @@ export async function setNiftyCrossTimeframe(timeframe: string): Promise<{ messa
   });
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail ?? "Could not change the timeframe");
   return res.json();
+}
+
+/** EMA / SMA lengths, buying times and square-off of the NIFTY cross. */
+export async function setNiftyCrossRules(body: Partial<NiftyCrossRuleValues>): Promise<NiftyCrossRuleValues & { message: string }> {
+  const res = await fetch(`${API_BASE}/paper/nifty-cross/rules`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Check the EMA, SMA and times");
+  return data;
 }
 
 export async function setNiftyCrossSettings(body: Partial<McxCeSettings>): Promise<McxCeSettings & { message: string }> {
