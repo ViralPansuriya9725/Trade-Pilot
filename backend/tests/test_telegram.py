@@ -294,6 +294,12 @@ def test_waiting_orders_trigger_limit_fill_and_lapse(tmp_path, monkeypatch):
         bought.append((symbol, strike, kind, lots, label, max_premium))
     monkeypatch.setattr(b, "buy", fake_buy)
     now = IST.localize(datetime(2026, 12, 21, 10, 0))                        # Monday, market open
+
+    class Clock(datetime):                                                   # saved orders are reloaded by this clock
+        @classmethod
+        def now(cls, tz=None):
+            return now
+    monkeypatch.setattr(tg, "datetime", Clock)
     base = {"symbol": "NIFTY", "kind": "CE", "lots": 2, "sl": None, "tgt": None, "expiry": "2026-12-22"}
 
     b.place_order({**base, "strike": 25700.0, "limit": 150.0, "trigger": None}, now)          # 1: limit
