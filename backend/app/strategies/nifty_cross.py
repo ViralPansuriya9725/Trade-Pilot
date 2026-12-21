@@ -296,7 +296,8 @@ class NiftyCross:
             if key not in st.actions and now - x["at"] < timedelta(seconds=120):
                 continue                     # still being confirmed
             crosses.append({"at": key, "side": x["side"], "price": r2(x["price"]), "ema": r2(x["ema"]),
-                            "sma": r2(x["sma"]), "action": st.actions.get(key) or no_login.reason(x["at"])})
+                            "sma": r2(x["sma"]), "action": st.actions.get(key)
+                            or no_login.reason(x["at"], settings.NIFTY_XO_FIRST_ENTRY, settings.NIFTY_XO_LAST_ENTRY)})
         return {"enabled": settings.NIFTY_XO_ENABLED, "active": self.active, "market_open": market_open(now), "settings": cfg.as_dict(),
                 "timeframe": settings.NIFTY_XO_TIMEFRAME,
                 "timeframes": [{"value": k, "backtest": BACKTEST[k]} for k in TIMEFRAMES], "fast": settings.NIFTY_XO_FAST, "slow": settings.NIFTY_XO_SLOW,

@@ -35,3 +35,13 @@ def test_no_ticks_means_not_running_and_a_new_span_after_a_gap():
     n.note(provider(""), at(9, 15)); n.note(provider(""), at(11, 0))   # 1h45 apart: the app was not running between
     assert len(n.spans) == 2 and n.reason(at(10, 0)) == ASLEEP
     assert NoLogin().note(SimpleNamespace(), at(9, 15)) is False      # a provider without Upstox login
+
+
+def test_signal_outside_the_buying_window_says_so():
+    n = NoLogin()
+    n.note(provider(""), at(9, 20))                                  # no login either, but the window decides
+    assert n.reason(at(9, 20), "10:00", "15:00") == "no buy: outside 10:00-15:00"
+    assert n.reason(at(15, 5), "10:00", "15:00") == "no buy: outside 10:00-15:00"
+    assert n.reason(at(10, 0), "10:00", "15:00") == ASLEEP           # both ends may buy
+    assert n.reason(at(15, 0), "10:00", "15:00") == ASLEEP
+    assert n.reason(at(9, 20)) == NO_UPSTOX                          # panels without a window: as before

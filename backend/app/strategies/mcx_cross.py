@@ -374,7 +374,8 @@ class McxCross:
                 continue                     # still being confirmed
             crosses.append({"at": key, "side": x["side"], "price": r2(x["price"]), "fast": r2(x["fast"]),
                             "slow": r2(x["slow"]), "action": st.actions.get(key)
-                            or self._from_record(engine, sym, x["at"]) or no_login.reason(x["at"])})
+                            or self._from_record(engine, sym, x["at"])
+                            or no_login.reason(x["at"], settings.MCX_XO_FIRST_ENTRY, settings.MCX_XO_LAST_ENTRY)})
         return {"symbol": sym, "error": s.get("error"), "future": s.get("future"), "price": r2(price),
                 "fast": r2(s.get("fast")), "slow": r2(s.get("slow")), "trend": s.get("trend"),
                 "bar_close": s["bar_close"].isoformat() if s.get("bar_close") else None,
