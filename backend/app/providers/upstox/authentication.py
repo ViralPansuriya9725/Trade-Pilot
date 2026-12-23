@@ -7,6 +7,8 @@ frontend forwards to /api/v1/system/upstox/callback -> code is exchanged for an
 access token, which is saved (session_store) and used until 03:30 IST next day.
 """
 
+import asyncio
+import logging
 from typing import Any, Dict, Optional
 from urllib.parse import urlencode
 
@@ -15,8 +17,11 @@ import httpx
 from app.core.config import settings
 from . import session_store
 
+logger = logging.getLogger(__name__)
+
 UPSTOX_AUTH_URL = "https://api.upstox.com/v2/login/authorization/dialog"
 UPSTOX_TOKEN_URL = "https://api.upstox.com/v2/login/authorization/token"
+LOGIN_TRIES, LOGIN_RETRY_SECONDS = 4, 2.0        # the internet can stall for a few seconds during a login
 
 
 class UpstoxAuthenticator:
@@ -47,8 +52,19 @@ class UpstoxAuthenticator:
             "redirect_uri": self.redirect_uri,
             "grant_type": "authorization_code",
         }
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(UPSTOX_TOKEN_URL, data=data, headers=headers)
+        for attempt in range(1, LOGIN_TRIES + 1):
+            try:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=6.0)) as client:
+                    resp = await client.post(UPSTOX_TOKEN_URL, data=data, headers=headers)
+                break
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:      # never reached Upstox: the code is still unused
+                logger.warning("Upstox login: could not connect (%s), try %d of %d", type(exc).__name__, attempt, LOGIN_TRIES)
+                if attempt == LOGIN_TRIES:
+                    return {"success": False, "error": "No internet connection to Upstox. Please connect again."}
+                await asyncio.sleep(LOGIN_RETRY_SECONDS)
+            except httpx.HTTPError as exc:                                 # may have reached Upstox: the code works only once
+                logger.warning("Upstox login: connection lost (%s)", type(exc).__name__)
+                return {"success": False, "error": "The connection to Upstox dropped. Please connect again."}
         try:
             res_data = resp.json()
         except ValueError:
