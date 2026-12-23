@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 UPSTOX_NSE_URL = "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz"
 MASTER_TTL_SECONDS = 12 * 3600
+MASTER_RETRY_SECONDS = 15.0        # after a failed download (no internet)
 
 # Index keys are fixed names in Upstox, not ISIN-based
 INDEX_KEYS: Dict[str, Dict[str, object]] = {
@@ -47,14 +48,30 @@ class UpstoxInstruments:
         self._key_to_symbol: Dict[str, str] = {v: k for k, v in self._symbol_map.items()}
         self._meta: Dict[str, dict] = {}
         self._loaded_at: float = 0.0
+        self._next_try: float = 0.0       # no new download before this (monotonic)
         self._watchlist_cache: List[InstrumentSchema] = []
         self._fno_cache: List[InstrumentSchema] = []
         self._fno_loaded_at: float = 0.0
         self._stock_options: List[dict] = []
 
+    @property
+    def loaded(self) -> bool:
+        """The stock list has been downloaded (it may be from an earlier day if today's download failed)."""
+        return bool(self._meta)
+
     async def _load_master(self) -> None:
-        if self._meta and time.monotonic() - self._loaded_at < MASTER_TTL_SECONDS:
+        now = time.monotonic()
+        if self._meta and now - self._loaded_at < MASTER_TTL_SECONDS:
             return
+        if now < self._next_try:
+            return      # another caller is downloading it, or it just failed
+        self._next_try = now + 60.0
+        try:
+            await self._download_master()
+        finally:
+            self._next_try = time.monotonic() + MASTER_RETRY_SECONDS
+
+    async def _download_master(self) -> None:
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
                 resp = await client.get(UPSTOX_NSE_URL)
@@ -93,6 +110,7 @@ class UpstoxInstruments:
         self._lots = lots
         self._stock_options = stock_options     # every stock CE/PE contract (for the most-active scan)
         self._loaded_at = time.monotonic()
+        self._watchlist_cache, self._fno_cache = [], []      # built from the old list, or without one
         logger.info("Upstox instrument master loaded: %d NSE equities", len(self._symbol_map))
 
     async def sync_instruments(self) -> List[InstrumentSchema]:
@@ -113,6 +131,8 @@ class UpstoxInstruments:
                 continue
             item = self._meta.get(sym)
             if not item:
+                if not self._meta:
+                    continue            # list not downloaded yet
                 logger.warning("Watchlist symbol %s not found in Upstox NSE master; skipped", sym)
                 continue
             lot = lots.get(sym) or item.get("lot_size") or 1
@@ -121,7 +141,7 @@ class UpstoxInstruments:
                 segment="EQUITY", lot_size=int(lot), tick_size=float(item.get("tick_size") or 0.05),
                 is_fno_eligible=sym in lots,
             ))
-        if instruments:
+        if instruments and self._meta:   # never keep a list made before the stocks were downloaded
             self._watchlist_cache = instruments
         return instruments
 

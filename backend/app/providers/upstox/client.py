@@ -11,6 +11,7 @@ The access token is re-read on every request (see Settings.get_upstox_token), so
 refreshing the token file in the morning does not need a TradePilot restart.
 """
 
+import asyncio
 import base64
 import json
 import logging
@@ -45,6 +46,7 @@ IST = pytz.timezone("Asia/Kolkata")
 UPSTOX_V2_URL = "https://api.upstox.com/v2"
 TICK_STALE_SECONDS = 30.0
 REST_QUOTE_TTL_SECONDS = 5.0
+STOCK_LIST_RETRY_SECONDS = 15.0        # stock list missing at start (no internet)
 CHAIN_STRIKES_EACH_SIDE = 20
 DAY_FIELDS = ("open", "high", "low", "volume", "atp")      # tick fields that restart each session
 
@@ -75,10 +77,11 @@ class UpstoxProvider(MarketDataProvider):
         self._rest_quotes: Dict[str, QuoteSchema] = {}
         self._rest_fetched_at: Dict[str, float] = {}     # instrument_key -> last REST fetch (monotonic)
         self._last_rest_error: Optional[str] = None
+        self._recovery: Optional[asyncio.Task] = None
 
     # ------------------------------------------------------------------ lifecycle
-    async def connect(self) -> bool:
-        # Start even without a token: the feed loop waits and connects as soon as you log in.
+    async def _subscribe_all(self) -> int:
+        """Stream the watchlist, the Overview indices and every F&O stock. Safe to repeat: only new keys are sent."""
         instruments = await self.instruments.sync_instruments()
         await self.ws.subscribe([i.id for i in instruments])
         await self.ws.subscribe([str(INDEX_KEYS[s]["key"]) for s in DISPLAY_INDICES])   # Overview index charts
@@ -87,9 +90,29 @@ class UpstoxProvider(MarketDataProvider):
             # full mode: price-only ("ltpc") carries no volume or day high/low, so every
             # volume-based rule (HV_ORB, High Volume list) would see nothing while the feed is up
             await self.ws.subscribe([i.id for i in universe], mode="full")
+        return len(instruments)
+
+    async def _recover_stock_list(self) -> None:
+        """The stock list could not be downloaded at start: keep trying, then stream the stocks without a restart."""
+        while True:
+            await asyncio.sleep(STOCK_LIST_RETRY_SECONDS)
+            try:
+                await self._subscribe_all()
+                if self.instruments.loaded:
+                    logger.info("Upstox stock list downloaded: %d instruments now streaming", len(self.ws.active_subscriptions))
+                    return
+            except Exception:
+                logger.exception("Upstox stock list: retry failed")
+
+    async def connect(self) -> bool:
+        # Start even without a token: the feed loop waits and connects as soon as you log in.
+        count = await self._subscribe_all()
+        if not self.instruments.loaded:
+            logger.warning("Upstox stock list not downloaded (no internet?); trying again every %.0fs", STOCK_LIST_RETRY_SECONDS)
+            self._recovery = asyncio.create_task(self._recover_stock_list(), name="upstox-stock-list")
         self.ws.start()
         logged_in = self.auth.is_authenticated()
-        logger.info("Upstox provider started: %d instruments; logged in=%s", len(instruments), logged_in)
+        logger.info("Upstox provider started: %d instruments; logged in=%s", count, logged_in)
         return logged_in
 
     def on_login(self) -> None:
@@ -102,6 +125,8 @@ class UpstoxProvider(MarketDataProvider):
         self.ws.wake()
 
     async def disconnect(self) -> None:
+        if self._recovery is not None:
+            self._recovery.cancel()
         await self.ws.disconnect()
 
     async def authenticate(self) -> bool:
