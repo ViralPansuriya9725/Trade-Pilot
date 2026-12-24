@@ -29,7 +29,6 @@ import {
   Zap,
   Briefcase,
   Flame,
-  Gem,
   Scale,
 } from "lucide-react";
 
@@ -98,7 +97,6 @@ import { setTheme, useTheme } from "@/lib/theme";
 import PositionChartModal from "@/components/PositionChartModal";
 import BrokersPanel from "@/components/BrokersPanel";
 import TelegramCard from "@/components/TelegramCard";
-import McxCrossPanel from "@/components/McxCrossPanel";
 import ManualTradePanel, { TradePreset } from "@/components/ManualTradePanel";
 import ManualTradeRecord from "@/components/ManualTradeRecord";
 import ManualOverview from "@/components/ManualOverview";
@@ -113,7 +111,6 @@ export default function TradePilotDashboard() {
   const [activeTab, setActiveTab] = useState<
     | "options"
     | "niftyxo"
-    | "mcxxo"
     | "usdix"
     | "skiprev"
     | "captest"
@@ -1112,7 +1109,6 @@ export default function TradePilotDashboard() {
         {[
           { id: "options", label: "Options Scanner & Greeks", icon: Layers },
           { id: "niftyxo", label: "NIFTY EMA/SMA Cross", icon: Activity },
-          { id: "mcxxo", label: "MCX EMA Cross", icon: Gem },
           { id: "usdix", label: "USD Index", icon: DollarSign },
           { id: "hvbtst", label: "High Volume BTST", icon: Zap },
           { id: "paper", label: "Paper Trading Terminal", icon: Shield },
@@ -1391,12 +1387,6 @@ export default function TradePilotDashboard() {
         {activeTab === "usdix" && (
           <div className="max-w-7xl mx-auto">
             <UsdIndexPanel />
-          </div>
-        )}
-
-        {activeTab === "mcxxo" && (
-          <div className="max-w-7xl mx-auto">
-            <McxCrossPanel />
           </div>
         )}
 
