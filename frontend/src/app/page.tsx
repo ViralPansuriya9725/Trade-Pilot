@@ -88,8 +88,6 @@ import NiftyCrossPanel from "@/components/NiftyCrossPanel";
 import UsdIndexPanel from "@/components/UsdIndexPanel";
 import TerminalCloseBar from "@/components/TerminalCloseBar";
 import CapitalTestPanel from "@/components/CapitalTestPanel";
-import SkipReversePanel from "@/components/SkipReversePanel";
-import SkippedResultPanel from "@/components/SkippedResultPanel";
 import SkippedTradesBox from "@/components/SkippedTradesBox";
 import { setTheme, useTheme } from "@/lib/theme";
 import PositionChartModal from "@/components/PositionChartModal";
@@ -110,9 +108,7 @@ export default function TradePilotDashboard() {
     | "options"
     | "niftyxo"
     | "usdix"
-    | "skiprev"
     | "captest"
-    | "skipped"
     | "paper"
     | "manual"
     | "news"
@@ -1112,8 +1108,6 @@ export default function TradePilotDashboard() {
           { id: "manual", label: "Manual Trading", icon: DollarSign },
           { id: "news", label: "Live News", icon: Radio },
           { id: "history", label: "Trade History & P&L", icon: History },
-          { id: "skipped", label: "Skipped Trades Result", icon: XCircle },
-          { id: "skiprev", label: "Reverse Skips", icon: RefreshCw },
           { id: "brokers", label: "Brokers", icon: Briefcase },
           { id: "settings", label: "API & Daily Routine", icon: ExternalLink },
         ]
@@ -1389,18 +1383,6 @@ export default function TradePilotDashboard() {
         {activeTab === "captest" && (
           <div className="max-w-7xl mx-auto">
             <CapitalTestPanel />
-          </div>
-        )}
-
-        {activeTab === "skiprev" && (
-          <div className="max-w-7xl mx-auto">
-            <SkipReversePanel />
-          </div>
-        )}
-
-        {activeTab === "skipped" && (
-          <div className="max-w-7xl mx-auto">
-            <SkippedResultPanel />
           </div>
         )}
 

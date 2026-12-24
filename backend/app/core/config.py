@@ -238,7 +238,7 @@ class Settings(BaseSettings):
     # Reverse Skips (PAPER ONLY, its own account, data/skip_reverse/): each new skipped PDH call, PDL put or
     # High Volume signal buys the opposite ATM option with that strategy's stop loss and target.
     # 9 Dec 2026 replay: the day's skips taken -Rs 1.25L, reversed +Rs 1.41L (one day only).
-    SKIP_REV_ENABLED: bool = True
+    SKIP_REV_ENABLED: bool = False          # off since 25 Dec 2026 (its tab is removed); True trades skips again
     SKIP_REV_CAPITAL: float = 2_500_000.0     # 9 Dec replay needed up to Rs 21.7L at once (09:35)
 
     # Capital Test (PAPER ONLY, data/capital_test/): the terminal's PDH/PDL signals in two Rs 1.5L accounts,

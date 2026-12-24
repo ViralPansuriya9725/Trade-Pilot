@@ -12,7 +12,7 @@ from app.paper_trading.skip_log import SkipLog
 from app.strategies import skip_reverse as mod
 
 IST = pytz.timezone("Asia/Kolkata")
-CFG = Settings(_env_file=None).model_copy(update={"ENABLE_AUTO_PAPER_TRADING": True})
+CFG = Settings(_env_file=None).model_copy(update={"ENABLE_AUTO_PAPER_TRADING": True, "SKIP_REV_ENABLED": True})   # off by default
 
 
 def at(h, m, s=0):
