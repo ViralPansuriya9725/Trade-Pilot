@@ -26,7 +26,6 @@ import {
   Sun,
   Moon,
   Radio,
-  Zap,
   Briefcase,
   Flame,
   Scale,
@@ -85,7 +84,6 @@ import {
 } from "@/types";
 
 import LiveNews, { isAlertWorthy } from "@/components/LiveNews";
-import HvBtstPanel from "@/components/HvBtstPanel";
 import NiftyCrossPanel from "@/components/NiftyCrossPanel";
 import UsdIndexPanel from "@/components/UsdIndexPanel";
 import TerminalCloseBar from "@/components/TerminalCloseBar";
@@ -115,7 +113,6 @@ export default function TradePilotDashboard() {
     | "skiprev"
     | "captest"
     | "skipped"
-    | "hvbtst"
     | "paper"
     | "manual"
     | "news"
@@ -1110,7 +1107,6 @@ export default function TradePilotDashboard() {
           { id: "options", label: "Options Scanner & Greeks", icon: Layers },
           { id: "niftyxo", label: "NIFTY EMA/SMA Cross", icon: Activity },
           { id: "usdix", label: "USD Index", icon: DollarSign },
-          { id: "hvbtst", label: "High Volume BTST", icon: Zap },
           { id: "paper", label: "Paper Trading Terminal", icon: Shield },
           { id: "captest", label: "Capital Test · 25K vs 75K", icon: Scale },
           { id: "manual", label: "Manual Trading", icon: DollarSign },
@@ -1405,12 +1401,6 @@ export default function TradePilotDashboard() {
         {activeTab === "skipped" && (
           <div className="max-w-7xl mx-auto">
             <SkippedResultPanel />
-          </div>
-        )}
-
-        {activeTab === "hvbtst" && (
-          <div className="max-w-7xl mx-auto">
-            <HvBtstPanel />
           </div>
         )}
 
