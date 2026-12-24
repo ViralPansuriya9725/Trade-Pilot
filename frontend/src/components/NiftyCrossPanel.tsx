@@ -68,7 +68,7 @@ export default function NiftyCrossPanel() {
                 value={d.timeframe}
                 onChange={(e) => pickTimeframe(e.target.value)}
                 className="bg-background border border-surfaceBorder rounded px-2 py-1 text-white"
-                title="Candle size for the EMA / SMA. Backtest Oct 2025 – Oct 2026 shown with each."
+                title="Candle size for the EMA / SMA. Backtest Jan 2023 – Dec 2026 shown with each."
               >
                 {d.timeframes.map((t) => (
                   <option key={t.value} value={t.value}>
@@ -119,7 +119,7 @@ export default function NiftyCrossPanel() {
               <span className={`${chip} bg-surfaceHover border-surfaceBorder`}>
                 {d.settings.target_pct > 0 ? `Target +${d.settings.target_pct}%` : "No target"} · squared off {d.exit}
               </span>
-              <span className={`${chip} bg-bullish/10 text-bullish border-bullish/30`}>+10%: book 50%, rest at cost</span>
+              <span className={`${chip} bg-surfaceHover border-surfaceBorder`}>No half-selling</span>
               <span className={`${chip} bg-surfaceHover border-surfaceBorder`}>
                 Slippage &amp; statutory costs applied realistically
               </span>
@@ -162,8 +162,8 @@ export default function NiftyCrossPanel() {
 
       <p className="text-[10px] text-mutedText">
         Paper only: this strategy never places real orders, even with Live Trading ON. A candle counts about 50 seconds after it closes, once its final
-        price is confirmed. Its own ₹10 lakh paper account and trade record (data/nifty_cross/). The timeframe list shows the Oct 2025 – Oct 2026
-        backtest of EMA 9 / SMA 50, buying 10:00–15:00, stop loss 30%, half sold at +10% (modelled premiums, per lot, after charges).
+        price is confirmed. Its own ₹10 lakh paper account and trade record (data/nifty_cross/). The timeframe list shows the Jan 2023 – Dec 2026
+        backtest of EMA 9 / SMA 50, buying 10:00–15:00, stop loss 30%, no half-selling (modelled premiums, per lot, after charges).
       </p>
     </div>
   );

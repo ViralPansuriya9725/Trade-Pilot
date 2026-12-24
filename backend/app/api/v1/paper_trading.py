@@ -96,7 +96,7 @@ nifty_xo_engine = PaperTradingEngine(
     initial_capital=nifty_xo_settings.capital,
     history_path=NIFTY_XO_HISTORY_FILE,
 )
-nifty_xo_engine.half_book = True    # same as the Paper Trading Terminal: half at +10%, the rest at break-even
+nifty_xo_engine.half_book = False   # no half at +10% since 25 Dec 2026: it cost money on every setting, 2023 - 2026
 
 # MCX EMA 9 / EMA 18 crossover in a price range: its own paper account (data/mcx_cross/). Paper only, never live.
 MCX_XO_HISTORY_FILE = DEFAULT_HISTORY_FILE.parent / "mcx_cross" / "trade_history.jsonl"

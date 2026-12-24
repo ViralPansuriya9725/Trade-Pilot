@@ -18,6 +18,9 @@ a day; 5m -Rs 89k to -Rs 1L; 3m -Rs 3.5L; 30m -Rs 24k; 1h +Rs 4k. Pick it on the
 15m -Rs 19k (9/18 +Rs 79k); 30m +Rs 8k; 1h +Rs 29k on only 25 trades.
 21 Dec 2026, 9/50 with half sold at +10% as this account trades: 5m +Rs 23k, PF 1.12 (+Rs 87k without the half);
 3m -Rs 80k; 15m -Rs 3k; 30m -Rs 2k; 1h +Rs 33k on 37 trades. Buying from 09:20 instead of 10:00: 5m about zero.
+25 Dec 2026, Jan 2023 - Dec 2026, half-selling off: 15m 9/50 +Rs 1.47L, PF 1.42, up in all four calendar years but
+-Rs 5k over Oct 2025 - Oct 2026; 5m 9/50 +Rs 35k; 5m 9/18 -Rs 3.18L (-Rs 5.88L with the half). The half cost money on
+all 20 settings tried, so this account no longer sells it.
 
 The day's crosses come from the candles alone, so a restart never trades an old one, and a candle
 counts only once its final price is confirmed (see mcx_chandelier).
@@ -42,9 +45,9 @@ logger = logging.getLogger("tradepilot")
 
 STRATEGY = "NIFTY_XO"
 TIMEFRAMES = {"3m": 3, "5m": 5, "15m": 15, "30m": 30, "1h": 60}
-# Oct 2025 - Oct 2026 backtest of the rules as traded (EMA 9 / SMA 50, from 10:00, SL 30%, half sold at +10% and the
-# rest at cost, premiums modelled, 1 lot), shown with the choice. Rerun 21 Dec 2026: the older figures had no half-selling.
-BACKTEST = {"3m": "-₹80k", "5m": "+₹23k", "15m": "-₹3k", "30m": "-₹2k", "1h": "+₹33k (only 37 trades)"}
+# Jan 2023 - Dec 2026 backtest of the rules as traded (EMA 9 / SMA 50, from 10:00, SL 30%, no half-selling, premiums
+# modelled, 1 lot, after charges), shown with the choice. Run 25 Dec 2026. EMA 9 / SMA 18 on 5m lost in all four years.
+BACKTEST = {"3m": "-₹91k", "5m": "+₹35k", "15m": "+₹1.47L", "30m": "+₹92k", "1h": "+₹85k (only 130 trades)"}
 SESSION_START = 9 * 60 + 15  # NSE candles start at 09:15
 CANDLES = 150
 SETTINGS_CHANGED = "came before you changed this panel's settings"
