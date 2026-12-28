@@ -74,4 +74,10 @@ def _no_real_account_files(monkeypatch):
     from app.strategies.skip_reverse import skip_reverse
     monkeypatch.setattr(skip_reverse, "path", None)
     monkeypatch.setattr(skip_reverse, "queue", [])
+    from app.paper_trading.arjun_calls import arjun_calls
+    from app.paper_trading.bib_calls import bib_calls
+    for calls in (arjun_calls, bib_calls):
+        monkeypatch.setattr(calls, "path", None)
+        monkeypatch.setattr(calls, "messages", [])
+        monkeypatch.setattr(calls.prices, "folder", None)
     yield

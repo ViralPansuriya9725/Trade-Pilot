@@ -22,6 +22,7 @@ from app.api.v1.swifttrend import router as swifttrend_router, _st_engine, _sign
 from app.api.v1.options import router as options_router
 from app.api.v1.usd_index import router as usd_index_router
 from app.api.v1.telegram import router as telegram_router
+from app.api.v1.arjun import router as arjun_router
 from app.api.v1.paper_trading import router as paper_router, paper_engine, mcx_ce_engine, mcx_rb_engine, nifty_bk_engine, \
     nifty_xo_engine, mcx_xo_engine, skip_rev_engine, hv_engine, manual_engine, hv_panel, cap_test
 from app.api.v1.charts import router as charts_router
@@ -938,6 +939,7 @@ app.include_router(news_router, prefix="/api/v1")
 app.include_router(brokers_router, prefix="/api/v1")
 app.include_router(usd_index_router, prefix="/api/v1")
 app.include_router(telegram_router, prefix="/api/v1")
+app.include_router(arjun_router, prefix="/api/v1")
 
 # Mount WebSocket Router
 app.include_router(ws_router)

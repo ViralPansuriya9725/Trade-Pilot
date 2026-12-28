@@ -1405,3 +1405,62 @@ export const setTelegramPanel = (key: string, on: boolean): Promise<TelegramStat
   tgCall("/panels", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key, on }) });
 export const sendTelegramTest = () => tgCall("/test", { method: "POST" });
 export const unpairTelegram = () => tgCall("/unpair", { method: "POST" });
+
+/** Calls of a Telegram channel (Arjun Options) or WhatsApp group (Best in Business), followed as paper trades. */
+export type CallSource = "arjun" | "bib";
+
+export interface ArjunTrade {
+  id: string;
+  contract: string;
+  called_at: string;
+  call_price: number;
+  stop_loss: number;
+  target: number | null;
+  status: "OPEN" | "WAITING" | "NO_PRICE" | "CLOSED" | "SKIPPED";
+  reason: string;
+  qty?: number;
+  expiry?: string;
+  buy_price?: number;
+  bought_at?: string;
+  sold_at?: string;
+  price?: number;
+  price_at?: string;
+  price_source?: "live" | "minute";
+  invested?: number;
+  charges?: number;
+  net?: number;
+  net_pct?: number;
+}
+
+export interface ArjunData {
+  as_of: string;
+  open: ArjunTrade[];
+  closed: ArjunTrade[];
+  summary: {
+    open_count: number; open_net: number; invested: number; today_net: number;
+    closed_count: number; closed_net: number; wins: number; win_rate: number | null;
+  };
+}
+
+export async function fetchArjun(source: CallSource): Promise<ArjunData> {
+  const res = await fetch(`${API_BASE}/${source}`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch the calls");
+  return res.json();
+}
+
+export async function addArjunMessages(source: CallSource, text: string, at?: string):
+  Promise<{ added: number; already_there: number; ignored: number; problems: string[] }> {
+  const res = await fetch(`${API_BASE}/${source}/messages`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, at: at || null }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Could not add the message");
+  return data;
+}
+
+export async function removeArjunCall(source: CallSource, id: string): Promise<{ message: string }> {
+  const res = await fetch(`${API_BASE}/${source}/calls/${encodeURIComponent(id)}`, { method: "DELETE" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Could not remove the call");
+  return data;
+}

@@ -88,6 +88,7 @@ import NiftyCrossPanel from "@/components/NiftyCrossPanel";
 import UsdIndexPanel from "@/components/UsdIndexPanel";
 import TerminalCloseBar from "@/components/TerminalCloseBar";
 import CapitalTestPanel from "@/components/CapitalTestPanel";
+import ArjunPanel from "@/components/ArjunPanel";
 import SkippedTradesBox from "@/components/SkippedTradesBox";
 import { setTheme, useTheme } from "@/lib/theme";
 import PositionChartModal from "@/components/PositionChartModal";
@@ -109,6 +110,8 @@ export default function TradePilotDashboard() {
     | "niftyxo"
     | "usdix"
     | "captest"
+    | "arjun"
+    | "bib"
     | "paper"
     | "manual"
     | "news"
@@ -1105,6 +1108,8 @@ export default function TradePilotDashboard() {
           { id: "usdix", label: "USD Index", icon: DollarSign },
           { id: "paper", label: "Paper Trading Terminal", icon: Shield },
           { id: "captest", label: "Capital Test · 25K vs 75K", icon: Scale },
+          { id: "arjun", label: "Arjun Options", icon: Radio },
+          { id: "bib", label: "Best in Business", icon: Radio },
           { id: "manual", label: "Manual Trading", icon: DollarSign },
           { id: "news", label: "Live News", icon: Radio },
           { id: "history", label: "Trade History & P&L", icon: History },
@@ -1383,6 +1388,18 @@ export default function TradePilotDashboard() {
         {activeTab === "captest" && (
           <div className="max-w-7xl mx-auto">
             <CapitalTestPanel />
+          </div>
+        )}
+
+        {activeTab === "arjun" && (
+          <div className="max-w-7xl mx-auto">
+            <ArjunPanel source="arjun" />
+          </div>
+        )}
+
+        {activeTab === "bib" && (
+          <div className="max-w-7xl mx-auto">
+            <ArjunPanel source="bib" />
           </div>
         )}
 
