@@ -9,6 +9,7 @@ In (only from the paired chat):
   tap "Paper trade" under a signal      buys that side's ATM option, 1 or 2 lots
   /buy NIFTY 25650 CE 2                 your own trade: symbol, strike (or ATM), CE/PE, lots
       optional: sl 30  tgt 50  exp 2026-12-29
+  an Arjun channel message, or /arjun   goes into the Arjun Options tab (see arjun_bot.py)
   /positions  /exit 2 [half]  /exitall  /sl 2 120  /target 2 200 (or off)  /pnl  /status  /alerts  /help
 Every trade taken here goes into the Manual Trading account, labelled "Telegram · <signal>" or
 "Telegram · my trade", and is PAPER ONLY: it is never sent to a broker, even with Live Trading on.
@@ -31,6 +32,7 @@ from typing import Any, Dict, List, Optional
 import httpx
 import pytz
 
+from app.notify.arjun_bot import ArjunBot, is_forward, looks_like_call, sent_at
 from app.paper_trading import events
 
 logger = logging.getLogger("tradepilot")
@@ -122,6 +124,7 @@ SIGNAL_TTL = 15 * 60          # a signal's Paper trade button works this long
 MENU = [{"command": c, "description": d} for c, d in (
     ("ce", "Buy NIFTY ATM call, 1 lot (/ce 2, /ce goldm, /ce 25700 2)"),
     ("pe", "Buy NIFTY ATM put, 1 lot (/pe 2, /pe goldm, /pe 25600 2)"),
+    ("arjun", "Arjun Options calls: list, or add one"),
     ("orders", "Waiting limit / trigger orders (/ce 2 @150, /ce if nifty > 25750)"),
     ("cancel", "Cancel a waiting order: /cancel 1 (or all)"),
     ("positions", "Your trades, numbered"), ("exit", "Exit a trade: /exit 1 (or /exit 1 half)"),
@@ -160,6 +163,11 @@ HELP = (
     "/ce goldm if &gt; 135000 · MCX: trigger on the future\n"
     "/orders · your waiting orders, numbered\n"
     "/cancel 1 · cancel order 1 (/cancel all)\n\n"
+    "<b>Arjun Options calls</b> (or forward / paste the channel's message here)\n"
+    "/arjun CGPOWER 29 DEC 770 PE 6.5 sl 2.5 tgt 10.5 · add a call (end with 12:45 if it was posted then)\n"
+    "/arjun · open calls, numbered, and today's results\n"
+    "/arjun sl 1 5 · move call 1's stop loss to 5\n"
+    "/arjun exit 1 · the channel said exit (/arjun remove 1 for a typing mistake)\n\n"
     "<b>Your trades</b> (Manual Trading)\n"
     "/positions · open trades, numbered, with P&amp;L\n"
     "/exit 1 · exit trade 1 (/exit 1 half for half)\n"
@@ -419,6 +427,7 @@ class TelegramBot:
         self.last_error: Optional[str] = None
         self.sent = 0
         self._logged_in: Optional[bool] = None
+        self.arjun = ArjunBot()
 
     # ---- saved state (data/telegram/state.json, never committed)
     def load(self) -> None:
@@ -698,12 +707,13 @@ class TelegramBot:
             return
         msg = u.get("message") or {}
         chat = (msg.get("chat") or {}).get("id")
-        text = (msg.get("text") or "").strip()
-        if not chat or not text:
+        text = (msg.get("text") or msg.get("caption") or "").strip()
+        forward = is_forward(msg)
+        if not chat or not (text or forward):
             return
-        words = text.split()
+        words = text.split() or [""]
         cmd = words[0].lower().split("@")[0].lstrip("/")
-        if cmd == "pair":
+        if cmd == "pair" and not forward:
             if self.paired and chat != self.state["chat_id"]:
                 return                                   # already someone else's: say nothing
             if len(words) > 1 and secrets.compare_digest(words[1], self.pair_code):
@@ -719,7 +729,15 @@ class TelegramBot:
                           "Telegram card.", chat_id=chat)
             return
         try:
-            reply = await self.command(cmd, words[1:])
+            if forward and not text:
+                reply = "❌ That message has no text to read. Type the call: /arjun CGPOWER 29 DEC 770 PE 6.5 sl 2.5 tgt 10.5"
+            elif forward or looks_like_call(text):       # never run a forwarded message as a command
+                reply = await self.arjun.add(text, sent_at(msg))
+            elif cmd == "arjun":
+                reply = await self.arjun.command(words[1:], sent_at(msg),
+                                                 self.provider_getter() if self.provider_getter else None)
+            else:
+                reply = await self.command(cmd, words[1:])
         except ValueError as exc:
             reply = f"❌ {esc(exc)}"
         if reply:

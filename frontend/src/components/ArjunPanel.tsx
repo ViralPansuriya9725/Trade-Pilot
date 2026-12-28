@@ -246,6 +246,12 @@ export default function ArjunPanel({ source }: { source: CallSource }) {
             {busy ? "Adding…" : "Add"}
           </button>
         </form>
+        {source === "arjun" && (
+          <p className="mt-3 text-xs text-mutedText">
+            From your phone: send the message to your TradePilot bot, or type{" "}
+            <span className="font-mono text-lightText">/arjun CGPOWER 29 DEC 770 PE 6.5 sl 2.5 tgt 10.5</span>
+          </p>
+        )}
         {note && (
           <div role="status" className={`mt-3 text-xs font-mono ${note.ok ? "text-bullish" : "text-warning"}`}>
             {note.lines.map((l, i) => <div key={i}>{l}</div>)}
