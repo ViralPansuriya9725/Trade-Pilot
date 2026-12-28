@@ -159,3 +159,38 @@ def test_a_range_never_reached_is_not_bought():
     add(b, "Bse 4200 ce 155-60 sl 138")
     assert "comes down to 160" in b.rows(NOW)[0]["reason"]
     assert b.rows(T("2026-12-28 10:00"))[0]["reason"] == "never came down to 160 that day"
+
+
+def rising_then(*after):
+    """A steady climb from 09:15 (one minute a step), the call at 10:15, then the given closes."""
+    bars = [(f"{9 + (15 + i) // 60:02d}:{(15 + i) % 60:02d}", 100 + i, 101 + i, 99 + i, 100 + i) for i in range(81)]
+    for i, px in enumerate(after):
+        m = 36 + i
+        bars.append((f"10:{m:02d}", px, px, px, px))
+    return book(bars)
+
+
+def test_holds_past_the_target_while_strong_and_sells_when_it_turns_weak():
+    call = "BUY NIFTY 25400 PE at 160 SL 100 target 170"
+    b = rising_then(182, 183)
+    add(b, call)
+    r = b.rows(NOW)[0]
+    assert (r["status"], r["buy_price"]) == ("OPEN", 161) and 155 < r["exit_line"] < 165        # 170 did not sell it
+    b = rising_then(165, 160, 158, 156, 154, 153, 152, 151)
+    add(b, call)
+    r = b.rows(NOW)[0]
+    assert (r["status"], r["reason"], r["sold_at"][11:16], r["price"]) == ("CLOSED", "Turned weak", "10:40", 154)
+
+
+def test_a_dip_inside_a_five_minute_candle_does_not_sell():
+    b = rising_then(150, 150, 185, 186)
+    add(b, "BUY NIFTY 25400 PE at 160 SL 100")
+    assert b.rows(NOW)[0]["status"] == "OPEN"
+
+
+def test_the_stop_still_comes_first_and_arjun_keeps_the_channels_target():
+    from app.paper_trading.arjun_calls import ArjunCalls
+    b = rising_then(95)
+    add(b, "BUY NIFTY 25400 PE at 160 SL 100")
+    assert (b.rows(NOW)[0]["reason"], b.rows(NOW)[0]["price"]) == ("Stop loss", 95)
+    assert ArjunCalls.auto_exit is False and BibCalls.auto_exit is True

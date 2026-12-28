@@ -163,7 +163,14 @@ export default function ArjunPanel({ source }: { source: CallSource }) {
                     {t.price ?? "—"}
                     {t.price_source === "minute" && <div className="text-[10px] font-normal text-mutedText">{when(t.price_at)}</div>}
                   </td>
-                  <td className="py-2 px-2 text-right text-bearish">{t.stop_loss}</td>
+                  <td className="py-2 px-2 text-right text-bearish">
+                    {t.stop_loss}
+                    {t.exit_line != null && (
+                      <div className="text-[10px] text-warning" title="Sells when a 5-minute candle closes below this average of the option's price. It moves with the price.">
+                        auto exit &lt; {t.exit_line.toFixed(1)}
+                      </div>
+                    )}
+                  </td>
                   <td className="py-2 px-2 text-right text-bullish">{t.target ?? <span className="text-mutedText">none</span>}</td>
                   <td className="py-2 px-2 text-right">{net(t)}</td>
                   <td className="py-2 px-2">
@@ -280,8 +287,10 @@ export default function ArjunPanel({ source }: { source: CallSource }) {
       </div>
 
       <p className="text-[10px] text-mutedText">
-        Buys 1 lot at the first price in the minute after the call, not at the advertised price. Sells at the stop loss, at Target 1, or one minute
-        after an exit alert.{g.above && " An “above” call buys only if the price trades there the same day. Without an expiry, the nearest one is used. Without a target, it sells at the stop loss, on an exit, or at expiry."} Prices are Upstox&apos;s; without an Upstox login they are the last 1-minute prices. Never sent to a broker, even with Live Trading on.
+        Buys 1 lot at the first price in the minute after the call, not at the advertised price.{" "}
+        {d?.auto_exit
+          ? "Holds while the option stays strong and sells when a 5-minute candle closes below its 9-candle average, at the stop loss, or one minute after an exit alert. Targets are shown but do not sell."
+          : "Sells at the stop loss, at Target 1, or one minute after an exit alert."}{g.above && " An “above” call buys only if the price trades there the same day. Without an expiry, the nearest one is used."} Prices are Upstox&apos;s; without an Upstox login they are the last 1-minute prices. Never sent to a broker, even with Live Trading on.
       </p>
     </div>
   );

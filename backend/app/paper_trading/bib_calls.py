@@ -8,8 +8,8 @@ Only the reading differs. WhatsApp calls are short and often name no expiry:
   SL NIFTY 25400 PE 150          moves the stop loss
   EXIT NIFTY 25400 PE
   Bse 4200 ce 155-60 sl 138                            a buy range (155 to 160): bought at 160 or less, that day
-No expiry named: the nearest one whose real price fits the call (late in a month groups often mean the next month). The first target is used; with none, the trade ends at the stop
-loss, on an exit message or at expiry. A message that could mean two things
+No expiry named: the nearest one whose real price fits the call (late in a month groups often mean the next month). The exit is found from the option's own prices (ExitLine in
+arjun_calls.py): held while strong, sold when it turns weak, at the stop loss, or on an exit message. A target is shown only. A message that could mean two things
 is reported and not saved. Nothing here can reach a broker.
 """
 
@@ -71,6 +71,7 @@ def range_top(low: str, rest: str) -> Optional[float]:
 
 class BibCalls(ArjunCalls):
     name = "Best in Business"
+    auto_exit = True
 
     def __init__(self, folder: Optional[Path] = DATA_DIR):
         super().__init__(folder)

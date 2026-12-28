@@ -207,8 +207,51 @@ def write(path: Path, data) -> None:
     tmp.replace(path)
 
 
-def replay(call: dict, updates: List[dict], c: Optional[dict], prices, now: datetime) -> dict:
-    """What 1 lot bought on this call did. status: WAITING, OPEN, CLOSED or SKIPPED."""
+class ExitLine:
+    """Hold while strong: sell once a 5-minute candle closes below the 9-candle average (EMA) of the option's own price.
+
+    Chosen on 81 real calls of Nov-Dec 2026 (1 lot, after charges): about break-even, against -47,000 with the
+    channel's own exits and -35,000 holding to 15:15 with a 15% stop. Three trades made most of it: not proof of profit."""
+
+    LENGTH, WARM_UP = 9, 15
+
+    def __init__(self):
+        self.ema: Optional[float] = None
+        self.count = 0
+        self.candle: Optional[list] = None           # [5-minute slot, last price, held during it]
+
+    def feed(self, ts: datetime, close: float, held: bool) -> bool:
+        """Add one minute. True: the 5-minute candle that just ended was held and closed below the average."""
+        if ts.time() >= CLOSE:
+            return False
+        slot, broke = (ts.date(), ts.hour, ts.minute // 5), False
+        if self.candle and self.candle[0] != slot:
+            last = self.candle[1]
+            self.count += 1
+            self.ema = last if self.ema is None else self.ema + (last - self.ema) * 2 / (self.LENGTH + 1)
+            broke = self.candle[2] and self.count >= self.WARM_UP and last < self.ema
+            self.candle = None
+        self.candle = [slot, close, held or bool(self.candle and self.candle[2])]
+        return broke
+
+    @property
+    def level(self) -> Optional[float]:
+        return round(self.ema, 2) if self.ema is not None and self.count >= self.WARM_UP else None
+
+
+def day_before(prices, cid: str, day: date, now: datetime) -> List[list]:
+    """The previous trading day's candles, so the average is ready from the open."""
+    for back in range(1, 6):
+        d = day - timedelta(days=back)
+        rows = prices.candles(cid, d, now) if d.weekday() < 5 else []
+        if rows:
+            return rows
+    return []
+
+
+def replay(call: dict, updates: List[dict], c: Optional[dict], prices, now: datetime, auto_exit: bool = False) -> dict:
+    """What 1 lot bought on this call did. status: WAITING, OPEN, CLOSED or SKIPPED. auto_exit: the exit line decides
+    when to sell instead of the target; the stop loss and exit alerts still count."""
     t: Dict[str, Any] = {"contract": label(call["key"]), "called_at": call["when"].isoformat(), "call_price": call["price"],
                          "stop_loss": call["stop"], "target": call["target"], "status": "WAITING", "reason": ""}
     if not c:
@@ -219,10 +262,17 @@ def replay(call: dict, updates: List[dict], c: Optional[dict], prices, now: date
     target = t["target"] or float("inf")                             # some groups give no target
     todo, last, day, first = list(updates), None, call["when"].date(), None
     start = call["when"] + timedelta(minutes=1)
+    line = ExitLine() if auto_exit else None
+    if line and day <= now.date():
+        for r in day_before(prices, c["id"], day, now):
+            line.feed(r[0], r[4], False)
     while day <= min(expiry, now.date()):
         for ts, o, h, l, cl in (prices.candles(c["id"], day, now) if day.weekday() < 5 else []):
             if ts < start:
+                if line:
+                    line.feed(ts, cl, False)
                 continue
+            minute_close, had = cl, "buy_price" in t
             first = first or ts.date()
             leave = False
             while todo and todo[0]["when"] < ts:                    # an update acts from the next minute
@@ -239,6 +289,8 @@ def replay(call: dict, updates: List[dict], c: Optional[dict], prices, now: date
                     if ts.date() > first:
                         return dict(t, status="SKIPPED", reason=f"never traded at {call['price']:g} that day")
                     if h < call["price"]:
+                        if line:
+                            line.feed(ts, cl, False)
                         continue
                     px = max(o, call["price"])
                     if o <= t["stop_loss"]:                         # that low came before the purchase
@@ -248,6 +300,8 @@ def replay(call: dict, updates: List[dict], c: Optional[dict], prices, now: date
                     if ts.date() > first:
                         return dict(t, status="SKIPPED", reason=f"never came down to {call['price']:g} that day")
                     if l > call["price"]:
+                        if line:
+                            line.feed(ts, cl, False)
                         continue
                     if o > call["price"]:
                         h = cl                                      # that high came before the purchase
@@ -258,16 +312,21 @@ def replay(call: dict, updates: List[dict], c: Optional[dict], prices, now: date
                 if px <= t["stop_loss"] or px >= target:
                     return dict(t, status="SKIPPED", reason=f"price {px:g} was already past the stop or target")
                 t.update(buy_price=px, bought_at=ts.isoformat(), status="OPEN")
+            weak = line.feed(ts, minute_close, True) if line else False
             px = why = None
             if leave:
                 px, why = o, "Exit alert"
+            elif weak and had:
+                px, why = o, "Turned weak"
             elif l <= t["stop_loss"]:
                 px, why = min(o, t["stop_loss"]), "Stop loss"
-            elif h >= target:
+            elif h >= target and not line:
                 px, why = max(o, target), "Target"
             if px is not None:
                 return priced(dict(t, status="CLOSED", reason=why, sold_at=ts.isoformat()), px)
             last = (ts, cl)
+            if line:
+                t["exit_line"] = line.level
         day += timedelta(days=1)
     for u in todo:                                                  # sent after the last price so far
         if u["kind"] == "stop":
@@ -295,6 +354,7 @@ def priced(t: dict, price: float) -> dict:
 
 class ArjunCalls:
     name = "Arjun Options"
+    auto_exit = False           # True: the exit line sells (see ExitLine), not the target
 
     def __init__(self, folder: Optional[Path] = DATA_DIR):
         self.prices = Prices(folder)
@@ -390,7 +450,7 @@ class ArjunCalls:
             groups = self.groups()
         for b, ups in groups:
             try:
-                r = replay(b, ups, self.prices.contract(b["key"], b["when"]), self.prices, now)
+                r = replay(b, ups, self.prices.contract(b["key"], b["when"]), self.prices, now, self.auto_exit)
             except (httpx.HTTPError, ValueError, KeyError) as exc:
                 logger.warning("%s: no prices for %s: %s", self.name, label(b["key"]), type(exc).__name__)
                 r = {"contract": label(b["key"]), "called_at": b["when"].isoformat(), "call_price": b["price"],
@@ -418,7 +478,7 @@ class ArjunCalls:
             opened = [r for r in rows if r["status"] == "OPEN"]
             wins = sum(r["net"] > 0 for r in closed)
             data = {
-                "as_of": now.isoformat(), "open": [r for r in rows if r["status"] in ("OPEN", "WAITING", "NO_PRICE")],
+                "as_of": now.isoformat(), "auto_exit": self.auto_exit, "open": [r for r in rows if r["status"] in ("OPEN", "WAITING", "NO_PRICE")],
                 "closed": [r for r in rows if r["status"] in ("CLOSED", "SKIPPED")],
                 "summary": {"open_count": len(opened), "open_net": round(sum(r["net"] for r in opened), 2),
                             "invested": round(sum(r["invested"] for r in opened), 2),

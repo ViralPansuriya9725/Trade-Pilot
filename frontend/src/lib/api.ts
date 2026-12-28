@@ -1430,10 +1430,12 @@ export interface ArjunTrade {
   charges?: number;
   net?: number;
   net_pct?: number;
+  exit_line?: number | null;
 }
 
 export interface ArjunData {
   as_of: string;
+  auto_exit: boolean;
   open: ArjunTrade[];
   closed: ArjunTrade[];
   summary: {
